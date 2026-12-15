@@ -37,6 +37,9 @@ kbd{font:500 12px/1.2 "Segoe UI",monospace;letter-spacing:.035em;display:inline-
 #readout{letter-spacing:.096em;font:500 14px "Segoe UI",sans-serif;font-variant-numeric:tabular-nums}
 #tools>button:hover,#flyKeys button:hover{background:#142322be}
 #tools .on{color:#ffd698}
+#stats{position:fixed;top:var(--edge);left:var(--edge);padding:7px 11px;z-index:3;background:#091616b8;border-radius:5px;color:#fffce6;font-size:12px;letter-spacing:.045em;font-variant-numeric:tabular-nums;pointer-events:none}
+.clean #stats,.opened #stats{display:none}
+#perf{font-variant-numeric:tabular-nums}
 #tips,#toast,#place{position:fixed;left:50%;bottom:5vh;max-width:calc(100% - 44px);transform:translateX(-50%);padding:10px 18px;background:#0e1b1bd4;backdrop-filter:blur(10px);border-radius:6px;color:#fffaeb;pointer-events:none;transition:opacity .31s;letter-spacing:.09em;z-index:9;font-size:13px;text-align:center}
 #place{bottom:auto;top:5vh;margin:0;font:19px var(--song);letter-spacing:.28em;background:none;padding:7px 4px 7px 10px;border-radius:0;backdrop-filter:none;border-bottom:1px solid #ffefd2ad;text-shadow:0 2px 6px #000;filter:drop-shadow(0 1px 4px #0006)}
 #toast,#place,#tips{opacity:0}
@@ -131,6 +134,7 @@ details .row span{display:flex;gap:4px}
 </defs></svg>
 <canvas id="world" tabindex="0" aria-label="东风新村 3D 场景，点击进入。按 M 打开地图，按 Esc 打开设置。"></canvas>
 <div class="veil"></div>
+<output id="stats" hidden></output>
 <div id="title">
   <div class="date">东风新村<i></i>一九九八年七月</div>
   <h1>夏日回声</h1>
@@ -159,7 +163,7 @@ details .row span{display:flex;gap:4px}
     <div class="row"><h3>移动方式</h3><button class="textbutton" id="mapLink"><svg><use href="#i-map"/></svg>地图选点</button></div>
     <div class="segment" id="mode"><button data-fly="0">步行</button><button data-fly="1">自由飞行</button></div>
     <div class="row option"><h3>画质</h3><small id="perf"></small></div>
-    <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button></div>
+    <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡">电影</button></div>
     <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle">水面与玻璃反射<input type="checkbox" id="reflect" checked></label></div>
     <div class="row option"><label class="toggle">环境声<input type="checkbox" id="ambient"></label><button id="screen" class="textbutton">切换全屏</button></div>
   </section>
@@ -168,6 +172,7 @@ details .row span{display:flex;gap:4px}
     <div class="row"><span><kbd>F</kbd><kbd>E</kbd><kbd>Q</kbd></span>飞行开关 · 上升 · 下降</div>
     <div class="row"><span><kbd>M</kbd><kbd>0 – 9</kbd></span>地图 · 跳转地点</div>
     <div class="row"><span><kbd>T</kbd><kbd>P</kbd><kbd>C</kbd></span>时段 · 暂停时间 · 天气</div>
+    <div class="row"><span><kbd>F3</kbd></span>帧率与渲染分辨率</div>
     <div class="row"><span><kbd>B</kbd><kbd>K</kbd><kbd>H</kbd></span>声音 · 拍照 · 隐藏界面</div>
     <div class="row"><span><kbd>Esc</kbd><kbd>Home</kbd></span>设置 · 回到梧桐里</div>
     <p>拖动画面也可环顾。移动端用左下摇杆行走，右侧滑动转向。</p>

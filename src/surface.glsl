@@ -1,7 +1,7 @@
 // UV derivatives are taken on the original unwrapped face. Sampling after a
 // random offset or a relief intersection must not change the mip level.
 uniform sampler2DArray uMaps,uNorm;
-uniform sampler2D uPaving,uRoof,uGlassA,uGlassB;
+uniform sampler2D uPaving,uRoof,uGlass;
 uniform vec4 uPaneA,uPaneB,uWindowClip;
 uniform vec2 uPaneBlend;
 uniform float uMirror;
@@ -25,12 +25,12 @@ float altitude(vec2 coord,vec2 shift,float m,float weight,float level){
 // Ray / height-field intersection in tangent space. Compensation for the
 // mean elevation leaves details aligned with the edges of the actual mesh.
 vec2 relief(vec2 start,vec2 shift,float m,float weight,vec3 v,float amount,float level){
-  float layers=mix(12.,6.,v.z)+3.*(uQuality-1.);
+  float layers=uQuality>2.5?mix(28.,13.,v.z):mix(12.,6.,v.z)+3.*(uQuality-1.);
   vec2 ray=-v.xy*(amount/max(.23,v.z));
   float stepSize=1./layers;
   vec2 from=start-ray*.492;
   float before=1.,t=0.,delta=1.;
-  for(int k=0;k<16;k++){
+  for(int k=0;k<32;k++){
     delta=1.-t-altitude(from+ray*t,shift,m,weight,level);
     if(delta<=0.||t>=1.)break;
     before=delta;
@@ -56,7 +56,8 @@ vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,bo
   if(!mirror&&uQuality>.5&&dist<9.5&&mat!=10&&mat!=11&&mat!=13&&mat!=14){
     float height=mat>=16?.00185:mat==0?.0046:mat==1?.0038:mat==2?.005:mat==3?.0022:mat==5?.0047:mat==6?.0093:mat==9?.0086:mat==12?.0016:.0046;
     height*=smoothstep(.051,.253,vt.z)*(1.-smoothstep(4.4,9.5,dist));
-    float lod=clamp(.5*log2(texDeriv*1048576.)-.7,.0,3.);
+    float res=float(textureSize(uNorm,0).x);
+    float lod=clamp(.5*log2(texDeriv*res*res)-.7,.0,3.);
     uv=relief(uv,offset,m,blend,vt,height,lod);
   }
   vec3 sampleCoord=vec3(uv,m);
@@ -94,6 +95,35 @@ vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,bo
     data.xy*=1.-smoothstep(58.,72.,dist);
   }else data.xy=vec2(0.);
   return data;
+}
+// Continuous world-space bark over the Y-junctions. Project from three
+// axes to keep the grain unbroken as a limb turns through horizontal.
+vec4 barkSample(vec3 p,vec3 dx,vec3 dy,vec3 face,float dist,float lime,inout vec3 albedo,inout vec3 normal){
+  vec3 w=face*face;w=w*w*w;w/=max(.0001,dot(w,vec3(1.)));
+  vec3 freq=vec3(.797,-.597,.84);
+  vec3 xyz=p*freq,gx=dx*freq,gy=dy*freq;
+  vec3 u=textureGrad(uMaps,vec3(xyz.zy,9.),gx.zy,gy.zy).rgb;
+  vec3 v=textureGrad(uMaps,vec3(xyz.xz,9.),gx.xz,gy.xz).rgb;
+  vec3 z=textureGrad(uMaps,vec3(xyz.xy,9.),gx.xy,gy.xy).rgb;
+  vec3 value=(u*w.x+v*w.y+z*w.z)*uScale[9];
+  float grooves=.5;
+  if(uMirror<.5&&dist<44.){
+    vec4 a=textureGrad(uNorm,vec3(xyz.zy,9.),gx.zy,gy.zy);
+    vec4 b=textureGrad(uNorm,vec3(xyz.xz,9.),gx.xz,gy.xz);
+    vec4 c=textureGrad(uNorm,vec3(xyz.xy,9.),gx.xy,gy.xy);
+    vec3 tilt=vec3(0.,a.y-.5,a.x-.5)*w.x+vec3(b.x-.5,0.,.5-b.y)*w.y+vec3(c.x-.5,c.y-.5,0.)*w.z;
+    normal=normalize(face+1.56*(tilt-face*dot(tilt,face))*(1.-smoothstep(23.,44.,dist)));
+    grooves=dot(vec3(a.w,b.w,c.w),w);
+  }
+  float stain=field(p.xy*vec2(.243,.076)+p.z*.25);
+  float chip=field(p.zy*.727+p.x*.615);
+  float dry=smoothstep(.263,.572,grooves+chip*.232+stain*.165);
+  float border=lime+.029*(chip-.5)+.086*(stain-.5)+.014*sin(9.*p.x+3.*p.z);
+  float coat=(1.-smoothstep(border-.016,border+.017,p.y))*(.348+.632*dry);
+  albedo=mix(albedo,vec3(.784,.775,.696),coat)*mix(vec3(1.),value,1.014-.236*coat);
+  albedo*=vec3(.903+.19*stain,.906+.214*stain,.898+.168*stain);
+  albedo*=.592+.408*smoothstep(.062,.33+.25*chip,p.y);
+  return vec4(0.,0.,.832-.209*stain*uWet,grooves);
 }
 float mainRoad(vec3 p,vec3 dx,vec3 dy,inout vec3 albedo,inout vec4 ns){
   vec2 st=p.xz;
@@ -182,7 +212,8 @@ vec3 glazing(vec3 p,vec3 face,vec3 V,float nv,float fres,vec3 room,float recess,
       vec2 uv=gl_FragCoord.xy/uSize;
       vec2 warp=vec2(field(p.xy*.171+p.z*.041),field(p.yz*.192+p.x*.063))-.5;
       uv+=warp*.0023;
-      vec3 scene=decodeColor(match.x>match.y?textureLod(uGlassA,uv,0.).rgb:textureLod(uGlassB,uv,0.).rgb);
+      uv.y=.5*(clamp(uv.y,.001,.999)+(match.x>match.y?0.:1.));
+      vec3 scene=decodeColor(textureLod(uGlass,uv,0.).rgb);
       reflection=mix(reflection,scene*vec3(.895,.982,1.),influence*.935);
       gloss=mix(gloss,.131+.72*fres,influence);
     }

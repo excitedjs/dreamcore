@@ -41,7 +41,7 @@ async function arrayTexture(name,size,count=scales.length){
   atlas.minFilter=T.LinearMipmapLinearFilter
   atlas.magFilter=T.LinearFilter
   atlas.wrapS=atlas.wrapT=T.RepeatWrapping
-  atlas.generateMipmaps=true;atlas.anisotropy=4;atlas.needsUpdate=true
+  atlas.generateMipmaps=true;atlas.anisotropy=size>1024?8:4;atlas.needsUpdate=true
   return atlas
 }
 async function inflate(name){
@@ -93,6 +93,26 @@ async function irradiance(){
   volume.minFilter=volume.magFilter=T.LinearFilter;volume.needsUpdate=true
   return volume
 }
+// The on-disk representation is RGB565. Unpack once so ANGLE can use a
+// filterable 3D RGBA8 texture even on drivers without a 565 volume format.
+async function sunBounce(){
+  const raw=await inflate('sunbounce')
+  if(raw.length!==96*216*96*2)throw Error('日照数据不完整')
+  const data=new Uint8Array(raw.length*2)
+  for(let i=0,j=0;i<raw.length;i+=2,j+=4){
+    const c=raw[i]|raw[i+1]<<8
+    const r=c>>11,g=c>>5&63,b=c&31
+    data[j]=(r<<3)|(r>>2)
+    data[j+1]=(g<<2)|(g>>4)
+    data[j+2]=(b<<3)|(b>>2)
+    data[j+3]=255
+  }
+  const volume=new T.Data3DTexture(data,96,216,96)
+  volume.format=T.RGBAFormat
+  volume.minFilter=volume.magFilter=T.LinearFilter
+  volume.needsUpdate=true
+  return volume
+}
 function noise(){
   // Periodic, five-octave value noise. All water and weather use the same field.
   const size=512,n=new Uint8Array(size*size)
@@ -116,9 +136,9 @@ function noise(){
   return tex
 }
 export async function resources(compact=false){
-  const [uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,visibility]=await Promise.all([
-    arrayTexture('m',compact?640:1280),arrayTexture('n',compact?512:1024),irradiance(),
-    texture('atlas',false,4),texture('canopy',false,4),cloudVolume(),texture('luna',true),texture('contact'),texture('paving'),inflate('corners')
+  const [uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,visibility,uSunBounce]=await Promise.all([
+    arrayTexture('m',compact?640:1792),arrayTexture('n',compact?512:1344),irradiance(),
+    texture('atlas',false,4),texture('canopy',false,4),cloudVolume(),texture('luna',true),texture('contact'),texture('paving'),inflate('corners'),sunBounce()
   ])
-  return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,uDither:dither(),uNoise:noise()}
+  return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uSunBounce,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,uDither:dither(),uNoise:noise()}
 }

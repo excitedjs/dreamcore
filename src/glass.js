@@ -38,16 +38,17 @@ export class PaneCameras {
     this.VP=new T.Matrix4()
     this.camera=view.camera.clone()
     this.forward=v3()
+    this.atlas=new T.WebGLRenderTarget(4,8,{depthBuffer:true,stencilBuffer:false})
     this.slots=[0,1].map(i=>({
-      target:new T.WebGLRenderTarget(4,4,{depthBuffer:true,stencilBuffer:false}),
-      plane:view.u[i===0?'uPaneA':'uPaneB'],map:view.u[i===0?'uGlassA':'uGlassB'],
+      target:this.atlas,
+      plane:view.u[i===0?'uPaneA':'uPaneB'],
       index:i,tick:-1,old:null
     }))
   }
   size(w,h,q){
-    const ratio=[.01,.393,.596][q]
+    const ratio=Math.min([.01,.393,.596,.78][q],this.view.r.capabilities.maxTextureSize/(2*h))
+    this.atlas.setSize(Math.max(4,Math.round(w*ratio)),Math.max(4,Math.round(h*ratio))*2)
     for(const slot of this.slots){
-      slot.target.setSize(Math.max(4,Math.round(w*ratio)),Math.max(4,Math.round(h*ratio)))
       slot.tick=-1;slot.old=null
     }
   }
@@ -89,11 +90,12 @@ export class PaneCameras {
   render(stationary){
     const view=this.view, cam=view.camera,u=view.u,quality=view.quality
     // Avoid a framebuffer feedback loop, even in shader branches not taken.
-    for(const s of this.slots){s.map.value=u.uContact.value;s.plane.value.set(0,0,0,0)}
+    u.uGlass.value=u.uContact.value
+    for(const s of this.slots)s.plane.value.set(0,0,0,0)
     u.uPaneBlend.value.set(0,0)
     if(!quality||!view.reflect)return
     const groups=this.candidates()
-    const count=Math.min(groups.length,quality)
+    const count=Math.min(groups.length,quality,2)
     const m=this.camera
     for(let i=0;i<count;i++){
       const group=groups[i],slot=this.slots[i]
@@ -111,10 +113,12 @@ export class PaneCameras {
       m.projectionMatrix.elements[0]*=-1
       m.projectionMatrixInverse.copy(m.projectionMatrix).invert()
       const x=Math.floor(Math.max(0,bounds[0]-.017)*target.width)
-      const y=Math.floor(Math.max(0,bounds[1]-.017)*target.height)
+      const height=target.height/2
+      const y=Math.floor(Math.max(0,bounds[1]-.017)*height)
       const w=Math.ceil(Math.min(1,bounds[2]+.017)*target.width)-x
-      const h=Math.ceil(Math.min(1,bounds[3]+.017)*target.height)-y
-      target.scissor.set(x,y,w,h);target.scissorTest=true
+      const h=Math.ceil(Math.min(1,bounds[3]+.017)*height)-y
+      target.viewport.set(0,i*height,target.width,height)
+      target.scissor.set(x,y+i*height,w,h);target.scissorTest=true
       u.uWindowClip.value.copy(plane)
       for(const obj of view.static){
         const sphere=obj.geometry.boundingSphere
@@ -124,7 +128,7 @@ export class PaneCameras {
       view.motion.rain.visible=false;view.motion.dust.visible=false
       view.cameraPass(m,target,2)
     }
-    for(let i=0;i<count;i++)this.slots[i].map.value=this.slots[i].target.texture
+    if(count)u.uGlass.value=this.atlas.texture
     for(const o of view.static)if(!o.range)o.visible=true
   }
 }

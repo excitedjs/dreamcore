@@ -39,4 +39,7 @@ if(process.argv[2]!=='--export'){
   const contact=spawnSync(python,['tools/contact.py'],{stdio:'inherit'})
   if(contact.status)throw Error('Near-field bake failed')
   await sharp(fs.readFileSync('work/contact.bin'),{raw:{width:2048,height:2048,channels:1}}).webp({quality:91}).toFile('assets/contact.webp')
+  const transport=spawnSync(python,['tools/transport.py','512'],{stdio:'inherit'})
+  if(transport.error)throw transport.error
+  if(transport.status)throw Error('Time-varying bounced sunlight bake failed')
 }

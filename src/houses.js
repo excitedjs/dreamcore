@@ -1,4 +1,4 @@
-import {stockShelves} from './stock.js'
+﻿import {stockShelves} from './stock.js'
 import {merchandise} from './merchandise.js'
 import {roofDetail} from './rooftops.js'
 import {shopLettering} from './lettering.js'
@@ -220,11 +220,26 @@ function bottles(x,y,z,rows,num){
   for(let k=0;k<rows;k++)for(let j=0;j<num;j++){
     const X=x+j*.088,Z=z+k*.091
     const c=pick([0xca5810,0x29734c,0xb84515,0x4c351f])
-    column(X,y,Z,.039,.164,c,-1,8,.037,6)
-    column(X,y+.164,Z,.037,.065,c,-1,8,.016,6)
-    column(X,y+.229,Z,.014,.05,c,-1,8,.013,6)
-    column(X,y+.279,Z,.018,.013,0xe5d7a1,-1,8)
-    column(X,y+.074,Z,.04,.05,pick([0xe6c05e,0xf0ddb3,0xb13825]),-1,8)
+    const label=pick([0xe6c05e,0xf0ddb3,0xb13825])
+    column(X,y,Z,.038,.164,c,-1,8,.036,17)
+    column(X,y+.164,Z,.036,.065,c,-1,8,.016,17)
+    column(X,y+.229,Z,.016,.05,c,-1,8,.014,17)
+    column(X,y+.279,Z,.018,.013,0xc0aa75,-1,8,.018,FX.metal)
+    column(X,y+.074,Z,.039,.05,label,-1,8,.039,18)
+    lod(2,()=>{
+      column(X,y+.004,Z,.0385,.011,c,-1,8,.0385,17)
+      column(X,y+.267,Z,.017,.009,c,-1,8,.017,17)
+      column(X,y+.286,Z,.0185,.006,0xd2bf91,-1,12,.0185,FX.metal)
+      for(let t=0;t<4;t++){
+        const a=t*TAU/4
+        column(X+Math.cos(a)*.018,y+.279,Z+Math.sin(a)*.018,.002,.01,0x887958,-1,4)
+      }
+      const accent=label===0xb13825?0xe7d6ac:0x9a3e2c
+      panel(X,y+.111,Z+.0396,.043,.004,-1,accent,18)
+      panel(X,y+.087,Z+.0397,.043,.003,-1,accent,18)
+      panel(X,y+.1,Z+.0398,.023,.013,-1,accent,18)
+      panel(X-.013,y+.08,Z+.0399,.008,.002,-1,0x8f8169,18)
+    })
   }
 }
 function cooler(x,z){

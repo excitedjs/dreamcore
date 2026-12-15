@@ -1,6 +1,6 @@
 in vec2 vUV;
-uniform sampler2D uMain,uDepth;
-uniform sampler2DShadow uShadow;
+uniform sampler2D uMain,uDepth,uFog;
+uniform sampler2D uShadow;
 uniform sampler3D uIrr;
 // A second integration follows the occluded lamp field, preserving warm
 // sodium light separately from the cooler fluorescent shop lights.
@@ -8,14 +8,15 @@ vec3 lampFog(vec2 uv){
   if(uLamps<.015)return vec3(0.);
   vec3 view=worldPos(uv,textureLod(uDepth,uv,0.).r)-uEye;
   float distance=length(view);
-  float count=uQuality<.5?8.:uQuality>1.5?24.:16.;
+  float count=uQuality<.5?8.:uQuality>2.5?48.:uQuality>1.5?24.:16.;
   float stride=min(distance,52.)/count;
   vec3 extent=vec3(164.,25.5,164.);
   vec3 eye=(uEye+vec3(82.,.085,82.))/extent;
   vec3 dir=view/(max(.01,distance)*extent);
   vec2 glow=vec2(0.);
   float start=fract(52.982*fract(dot(gl_FragCoord.yx,vec2(.06711056,.00583715))));
-  for(int i=0;i<24;i++){
+  start=fract(start+.61803399*uFrame);
+  for(int i=0;i<48;i++){
     if(float(i)>=count)break;
     float t=(float(i)+start)*stride;
     vec3 q=eye+dir*t;
@@ -42,15 +43,16 @@ float shafts(vec2 v){
   float march=min(62.,total);
   vec3 p0=(uLightVP*vec4(uEye,1.)).xyz*.5+.5;
   vec3 delta=(uLightVP*vec4(dir,0.)).xyz*.5;
-  float stride=march/(uQuality<.5?8.:uQuality<1.5?16.:24.);
+  float stride=march/(uQuality<.5?8.:uQuality<1.5?16.:uQuality<2.5?24.:56.);
   float offset=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
   float optical=0.;
-  for(int i=0;i<24;i++){
+  offset=fract(offset+.61803399*uFrame);
+  for(int i=0;i<56;i++){
     float dist=(float(i)+offset)*stride;
     if(dist>=march)break;
     vec3 sc=p0+delta*dist;
     if(max(abs(sc.x-.5),abs(sc.y-.5))>=.498)break;
-    float sun=texture(uShadow,sc);
+    float sun=testDepth(uShadow,sc);
     float height=max(0.,uEye.y+dist*dir.y);
     float sigma=exp(-height*.069-dist*.016);
     optical+=sun*sigma;
@@ -59,12 +61,17 @@ float shafts(vec2 v){
   return clamp(column*forward*1.37*(1.-uCloud*.86)*uDay*smoothstep(.0,.07,uSun.y),0.,1.);
 }
 void main(){
-  vec2 v=vUV,d=vec2(2.66)/uSize;
+  vec2 v=vUV,d=vec2(uQuality>.5?1.345:2.66)/uSize;
   vec3 lit=vec3(0.);
   for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++){
     vec3 c=decodeColor(texture(uMain,v+vec2(x,y)*d).rgb);
     float luma=dot(c,vec3(.25,.611,.139));
-    lit+=min(vec3(8.),c)*smoothstep(.79,1.812,luma);
+    float level=uQuality>.5?mix(.293,.844,uDay):.79;
+    lit+=min(vec3(13.),c)*smoothstep(level,level*2.08,luma);
   }
-  frag=vec4(encodeColor(lit/9.+lampFog(v)),shafts(v));
+  if(uQuality<.5)frag=vec4(encodeColor(lit/9.+lampFog(v)),shafts(v));
+  else{
+    float trans=textureLod(uFog,v,0.).a;
+    frag=vec4(encodeColor(lit*(.046+.065*trans)),0.);
+  }
 }

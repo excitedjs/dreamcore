@@ -5,15 +5,15 @@ import rects from '../assets/atlas.json' with { type: 'json' }
 // is used for the off-line visibility probes and the browser scene.
 export const PI=Math.PI, Q=PI/2, TAU=PI*2
 export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3,moss:4,brick:5,redbrick:6,stone:7,soil:8,bark:9,iron:10,roof:11,paint:12,shutter:13,tile:14,floor:15,wood:16,grain:17}
-export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16}
+export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16,bottle:17,paper:18,bark:19}
 export const stride=16
 let seed=583, frame=[0,0,0,1,0], detail=0
-let chunks, collision, levels, lights, clocks
+let chunks, collision, levels, lights, clocks, budSites
 const sizes=[3.65,2.75,3.2,3.3,4.7,3.45,1.23,2.8,2.6,1.5,2,2.1,1.7,2.25,3.8,4.5,.84,1.37]
 const white=0xffffff
 export function begin(){
   seed=583;frame=[0,0,0,1,0];detail=0
-  chunks=new Map;collision=[];levels=[];lights=[];clocks=[]
+  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[]
 }
 export function finish(){
   const meshes=[]
@@ -22,7 +22,7 @@ export function finish(){
     ch.i=null
   }
   chunks=null
-  return {meshes,collision,levels,lights,clocks}
+  return {meshes,collision,levels,lights,clocks,budSites}
 }
 export function rand(a=0,b=1){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return a+(b-a)*(seed/4294967296)}
 // Decorative detail must not change placement decisions in neighbouring districts.
@@ -83,6 +83,22 @@ function vertex(ch,pos,n,u,v,color,m,fx,glow,s=0,t=0){
   data[i++]=m;data[i++]=fx;data[i++]=glow
   data[i++]=s;data[i++]=t
   ch.n=i
+}
+// A shoot always starts at a real junction on the woody skeleton. Save its
+// anchor in world space for the optional close-up leaf geometry.
+export function bud(start,dir){
+  budSites.push([at(...start),rot(...dir)])
+}
+// One batch per tree and LOD, shared vertices at each bark facet. UVs on the
+// swept twigs follow their length. The thick wood uses triplanar mapping.
+export function woodMesh(pos,normals,index,tint,whitewash,shell,uv=null){
+  const pos0=at(...pos[0]),ch=batch(pos0[0],pos0[2],2)
+  const start=reserve(ch,pos.length)
+  for(let i=0;i<pos.length;i++){
+    const p=at(...pos[i])
+    vertex(ch,p,rot(...normals[i]),uv?uv[i][0]:p[0],uv?uv[i][1]:-p[1],tint,M.bark,FX.bark,shell?whitewash:0)
+  }
+  for(const i of index)ch.i.push(start+i)
 }
 function pushQuad(ch,a,b,c,d,n,col,m,fx,glow,u,v,U,V){
   const i=reserve(ch,4)

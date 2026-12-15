@@ -1,5 +1,6 @@
 import * as T from 'three'
 import {stride} from './geometry.js'
+import {fineLeaves} from './leafdetail.js'
 import {Motion} from './motion.js'
 import common from './common.glsl'
 import sceneVertex from './scene.vert'
@@ -10,11 +11,17 @@ import sky from './sky.glsl'
 import volume from './volume.glsl'
 import skyline from './skyline.glsl'
 import {PaneCameras} from './glass.js'
+import {Practicals} from './practicals.js'
+import lampLibrary from './practicals.glsl'
+import airShader from './fog.glsl'
 import {Dome} from './dome.js'
 import sao from './sao.glsl'
 import blur from './blur.glsl'
+import halation from './halation.glsl'
 import light from './light.glsl'
 import combine from './combine.glsl'
+import waves from './water.glsl'
+import basin from './refraction.glsl'
 import finish from './finish.glsl'
 import temporal from './temporal.glsl'
 
@@ -27,8 +34,9 @@ function target(depth=false,shadow=false,size=8){
     const tex=new T.DepthTexture(size,size,T.UnsignedIntType)
     tex.format=T.DepthFormat
     if(shadow){
-      tex.compareFunction=T.LessEqualCompare
-      tex.minFilter=tex.magFilter=T.LinearFilter
+      rt.texture.format=T.RedFormat
+      // Raw 24-bit depths are needed for blocker searches and explicit PCF.
+      tex.minFilter=tex.magFilter=T.NearestFilter
     }
     rt.depthTexture=tex
   }
@@ -37,6 +45,17 @@ function target(depth=false,shadow=false,size=8){
 const multiplyVP=(mat,cam)=>mat.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
 // Subpixel sequence shared by static accumulation and motion reprojection.
 const pattern=[[-3,1],[1,-3],[3,5],[-5,-5],[-1,7],[7,-1],[-7,3],[5,-7]]
+// Paired Halton samples keep the centroid at the centre of a pixel, even
+// with a short history right after a camera cut.
+function halton(i,base){
+  let x=0,k=1
+  for(;i;i=Math.floor(i/base))x+=(i%base)*(k/=base)
+  return x
+}
+const cinePattern=Array.from({length:12},(_,i)=>{
+  const x=16*(halton(i+1,2)-.5),y=16*(halton(i+1,3)-.5)
+  return [[x,y],[-x,-y]]
+}).flat()
 
 export function graphics(canvas){
   const gl=canvas.getContext('webgl2',{alpha:false,antialias:false,depth:true,powerPreference:'high-performance',preserveDrawingBuffer:false})
@@ -69,22 +88,25 @@ export class View{
     this.quadCam=ortho(2,2)
     this.lastLight=V3();this.tick=0
     this.near=[];this.static=[];this.sao=true;this.reflect=true
-    this.main=target(true);this.reflectTex=target(false);this.reflectTex.depthBuffer=true
-    this.ambient=target();this.bloom=target();this.small=target();this.mix=target()
+    this.main=target(true);this.reflectTex=target(true)
+    this.aerial=target();this.ambient=target();this.bloom=target();this.small=target();this.mix=target()
+    this.wideBloom=Array.from({length:4},()=>target())
+    this.softBloom=Array.from({length:3},()=>target())
     this.history=target();this.film=target();this.stableVP=M4();this.previousEye=V3();this.previousRot=new T.Quaternion()
     this.temporal=true;this.samples=0;this.lastHour=-1
     this.roof=target(true,false,1024)
-    this.shadow=target(true,true,[2048,3072,4096][quality])
-    this.detailShadow=target(true,true,[8,1536,2048][quality])
+    this.shadow=target(true,true,Math.min(r.capabilities.maxTextureSize,[2048,3072,4096,6144][quality]))
+    this.detailShadow=target(true,true,[8,1536,2048,3072][quality])
     this.quality=quality;this.scale=1
+    this.floatTargets=r.extensions.has('EXT_color_buffer_float')
     const {visibility,...maps}=tex
-    const values={...maps,uPaneA:new T.Vector4(),uPaneB:new T.Vector4(),uPaneBlend:V2(),uWindowClip:new T.Vector4(),
-      uGlassA:maps.uContact,uGlassB:maps.uContact,uNearVP:M4(),uNearShadow:this.detailShadow.depthTexture,uNearRes:this.detailShadow.width,uNearCenter:this.nearCenter,uCloudPrevious:null,uCloudNext:null,uCloudBlend:1,uWindDelta:V2(),uCloudSun:V3(),uCloudTime:0,uCoverage:0,uCloudSteps:24,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
+    const values={...maps,uFrame:0,uSunPhase:0,uBounceGain:1,uHazeGain:1,uShaftGain:1,uFog:this.aerial.texture,uLightView:V3(),uPaneA:new T.Vector4(),uPaneB:new T.Vector4(),uPaneBlend:V2(),uWindowClip:new T.Vector4(),
+      uGlass:maps.uContact,uNearVP:M4(),uNearShadow:this.detailShadow.depthTexture,uNearRes:this.detailShadow.width,uNearCenter:this.nearCenter,uCloudPrevious:null,uCloudNext:null,uCloudBlend:1,uWindDelta:V2(),uCloudSun:V3(),uCloudTime:0,uCoverage:0,uCloudSteps:24,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
       uReproject:M4(),uHistory:0,uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),
       uSize:V2(),uInvVP:M4(),uVP:M4(),uLightVP:M4(),uRoofVP:M4(),uMirror:0,uAxis:V2(),uClip:new T.Vector2(this.camera.near,this.camera.far),
       uShowAO:1,uReflect:1,uAOsize:V2(),uProj:1,uImage:this.mix.texture,uPrevious:this.history.texture,uWeight:0,
       uRoof:this.roof.depthTexture,uShadow:this.shadow.depthTexture,uMain:this.main.texture,uDepth:this.main.depthTexture,
-      uReflection:this.reflectTex.texture,uAO:this.ambient.texture,uBloom:this.bloom.texture}
+      uWaterVP:M4(),uWaterDepth:this.reflectTex.depthTexture,uReflection:this.reflectTex.texture,uAO:this.ambient.texture,uBloom:this.bloom.texture,uSpread:0,uFine:this.bloom.texture}
     const u=this.u=Object.fromEntries(Object.entries(values).map(([k,v])=>[k,{value:v}]))
     const shader=(frag,name,vertex=VS,depthTest=false)=>new T.RawShaderMaterial({
       uniforms:u,glslVersion:T.GLSL3,name,
@@ -92,7 +114,8 @@ export class View{
       depthTest,depthWrite:depthTest
     })
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
-    this.surface=shader(skyline+'\n'+surfaceLib+'\n'+material,'Patina',sceneVertex,true)
+    this.atmosphere=shader(lampLibrary+'\n'+airShader,'Scattering')
+    this.surface=shader(lampLibrary+'\n'+waves+'\n'+skyline+'\n'+surfaceLib+'\n'+basin+'\n'+material,'Patina',sceneVertex,true)
     this.occluder=shader(depth,'Shadow',sceneVertex,true)
     this.occluder.colorWrite=false
     this.sky=shader(sky,'Clouds',VS.replace('position.xy,0.,1.','position.xy,1.,1.'))
@@ -105,7 +128,8 @@ export class View{
     this.zPass=true
     this.motionResolve=shader(temporal,'Reprojection')
     this.halo=shader(light,'Glow');this.gauss=shader(blur,'Blur')
-    this.grade=shader(combine,'Reflection rays');this.fastGrade=shader('#define FAST\n'+combine,'Reflections');this.finish=shader(finish,'AA')
+    this.filter=shader(halation,'Lens diffusion')
+    this.grade=shader(waves+'\n'+combine,'Reflection rays');this.fastGrade=shader('#define FAST\n'+waves+'\n'+combine,'Reflections');this.finish=shader(finish,'AA')
     let offset=0
     const matching=visibility?.length===data.meshes.reduce((n,m)=>n+m.data.length/stride,0)
     for(const {data:vertices,index,detail} of data.meshes){
@@ -126,6 +150,14 @@ export class View{
       this.static.push(obj)
       if(detail){obj.range=detail===2?22:52;this.near.push(obj)}
     }
+    for(const g of fineLeaves(data)){
+      const obj=new T.Mesh(g,this.surface)
+      obj.matrixAutoUpdate=false
+      obj.layers.set(1);obj.range=31
+      this.static.push(obj);this.near.push(obj)
+      this.scene.add(obj)
+    }
+    this.lamps=new Practicals(this,data)
     this.motion=new Motion(this.scene,data.clocks,u)
     this.panes=new PaneCameras(this,data.meshes)
     this.pass=(target,mat)=>{
@@ -137,8 +169,8 @@ export class View{
   setQuality(q){
     this.quality=q;this.scale=1
     this.u.uQuality.value=q
-    const size=Math.min(this.r.capabilities.maxTextureSize,[2048,3072,4096][q])
-    const near=[8,1536,2048][q]
+    const size=Math.min(this.r.capabilities.maxTextureSize,[2048,3072,4096,6144][q])
+    const near=[8,1536,2048,3072][q]
     if(near!==this.detailShadow.width){
       this.detailShadow.setSize(near,near)
       this.u.uNearRes.value=near
@@ -157,19 +189,74 @@ export class View{
     this.camera.fov=65+Math.max(0,1-this.camera.aspect)*27
     this.camera.updateProjectionMatrix()
     const quality=this.quality
-    const pixelCap=[1080000,2350000,4200000][quality]
-    const pr=Math.min(devicePixelRatio||1,Math.sqrt(pixelCap/(width*height)),quality===0?.84:quality===1?1.34:1.85)*this.scale
+    for(const c of [this.camera,this.mapCamera,this.nearCamera]){
+      if(quality===3)c.layers.enable(1)
+      else c.layers.disable(1)
+    }
+    const hdr=quality===3&&this.floatTargets
+    const type=hdr?T.HalfFloatType:T.UnsignedByteType
+    for(const rt of [this.main,this.mix,this.history,this.film,this.bloom,this.small,this.aerial,...this.softBloom,...this.wideBloom]){
+      if(rt.texture.type!==type){
+        rt.dispose()
+        rt.texture.type=type
+      }
+    }
+    const mipReflection=quality>=2
+    if(mipReflection!==this.reflectTex.texture.generateMipmaps){
+      this.reflectTex.dispose()
+      this.reflectTex.texture.generateMipmaps=mipReflection
+      this.reflectTex.texture.minFilter=mipReflection?T.LinearMipmapLinearFilter:T.LinearFilter
+    }
+    const pixelCap=[1080000,2350000,4200000,8294400][quality]
+    const requested=Math.max(quality===3?2:0,devicePixelRatio||1)
+    const limit=Math.min(this.r.capabilities.maxTextureSize,this.r.getContext().getParameter(this.r.getContext().MAX_RENDERBUFFER_SIZE))
+    const pr=Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
     this.r.setSize(w,h,false)
     this.main.setSize(w,h);this.mix.setSize(w,h)
     this.lastMirror=-1;this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
-    const aoRatio=[.42,.57,.7375][quality],mirrorRatio=[.282,.477,.636][quality]
+    const aoRatio=[.42,.57,.7375,.65][quality],mirrorRatio=[.282,.477,.636,.725][quality]
     this.panes.size(w,h,quality)
+    const fogRatio=[0,.269,.421,1][quality]
+    this.aerial.setSize(Math.max(2,Math.round(w*fogRatio)),Math.max(2,Math.round(h*fogRatio)))
     this.ambient.setSize(Math.floor(w*aoRatio),Math.floor(h*aoRatio))
     this.reflectTex.setSize(Math.floor(w*mirrorRatio),Math.floor(h*mirrorRatio))
     this.bloom.setSize(Math.floor(w/4),Math.floor(h/4))
     this.small.setSize(this.bloom.width,this.bloom.height)
+    for(let j=0;j<4;j++){
+      const sz=8<<j
+      const sw=Math.max(2,Math.floor(w/sz)),sh=Math.max(2,Math.floor(h/sz))
+      this.wideBloom[j].setSize(sw,sh)
+      this.softBloom[j]?.setSize(sw,sh)
+    }
     this.u.uSize.value.set(w,h);this.u.uAOsize.value.set(this.ambient.width,this.ambient.height)
+  }
+  bloomPass(){
+    const u=this.u
+    this.pass(this.bloom,this.halo)
+    if(!this.quality){
+      u.uImage.value=this.bloom.texture;u.uAxis.value.set(1.276/this.bloom.width,0)
+      this.pass(this.small,this.gauss)
+      u.uImage.value=this.small.texture;u.uAxis.value.set(0,1.276/this.bloom.height)
+      this.pass(this.bloom,this.gauss)
+      u.uBloom.value=this.bloom.texture
+      return
+    }
+    const levels=this.quality===1?3:4
+    u.uImage.value=u.uFine.value=this.bloom.texture
+    u.uSpread.value=0
+    for(let i=0;i<levels;i++){
+      this.pass(this.wideBloom[i],this.filter)
+      u.uImage.value=this.wideBloom[i].texture
+    }
+    for(let i=levels-1;i>=0;i--){
+      u.uFine.value=(i?this.wideBloom[i-1]:this.bloom).texture
+      u.uSpread.value=i===0?.715:.678
+      const target=i?this.softBloom[i-1]:this.small
+      this.pass(target,this.filter)
+      u.uImage.value=target.texture
+    }
+    u.uBloom.value=this.small.texture
   }
   shadowPass(target,camera,mat){
     camera.updateMatrixWorld()
@@ -218,8 +305,12 @@ export class View{
     this.lastCloud=s.cloud;this.lastWet=s.wet
     this.lastAO=this.sao;this.lastRef=this.reflect
     this.previousEye.copy(cam.position);this.previousRot.copy(cam.quaternion);this.lastHour=s.hour
-    this.samples=still?Math.min(7,this.samples+1):0
-    const jitter=pattern[this.tick%8]
+    const cinema=this.quality===3
+    const sequence=cinema?cinePattern:pattern
+    this.samples=still?Math.min(sequence.length-1,this.samples+1):0
+    const jitter=sequence[this.tick%sequence.length]
+    u.uFrame.value=cinema&&(still||tracking)?(this.tick%24)+1:0
+    u.uSunPhase.value=Math.max(0,Math.min(8,(s.hour-6)/1.5))
     cam.projectionMatrix.elements[8]=still||tracking?jitter[0]/(8*this.main.width):0
     cam.projectionMatrix.elements[9]=still||tracking?jitter[1]/(8*this.main.height):0
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
@@ -255,11 +346,13 @@ export class View{
       c.lookAt(center)
       this.shadowPass(this.detailShadow,c,u.uNearVP.value)
     }
+    this.lamps.update(s)
     this.motion.update(s)
     this.panes.render(continuous&&distance<1e-9&&turn<.000001)
     this.motion.update(s)
     const horizon=.5-.5*Math.tan(cam.rotation.x)*cam.projectionMatrix.elements[5]
-    const useMirror=this.reflect&&horizon>-.04&&(s.wet>.074||(cam.position.x-45)**2+(cam.position.z+40)**2<64*64)
+    const poolDistance=(cam.position.x-45)**2+(cam.position.z+40)**2
+    const useMirror=this.reflect&&horizon>-.04&&(s.wet>.074||poolDistance<64*64)
     const keepMirror=continuous&&distance<1e-10&&turn<1e-7&&this.quality===0&&this.lastMirror>=0&&this.tick-this.lastMirror<3
     if(useMirror&&!keepMirror){
       this.lastMirror=this.tick
@@ -278,11 +371,12 @@ export class View{
       m.copy(cam)
       m.projectionMatrix.elements[9]*=-1
       m.projectionMatrixInverse.copy(m.projectionMatrix).invert()
-      m.position.y=.084-cam.position.y
+      m.position.y=(poolDistance<24*24?.16:.018)-cam.position.y
       m.rotation.x=-cam.rotation.x
       m.rotation.z=-cam.rotation.z
       this.motion.rain.visible=false;this.motion.dust.visible=false
       this.cameraPass(m,this.reflectTex,true)
+      u.uWaterVP.value.copy(u.uVP.value)
       this.motion.update(s)
     }else if(!useMirror)this.lastMirror=-1
     for(const obj of this.near){
@@ -291,17 +385,15 @@ export class View{
       obj.visible=cam.position.distanceToSquared(sphere.center)<(range+sphere.radius)**2
     }
     this.cameraPass(cam,this.main,false)
+    u.uLightView.value.copy(s.light).transformDirection(cam.matrixWorldInverse)
     u.uShowAO.value=this.sao?1:0;u.uReflect.value=useMirror?1:0
     u.uProj.value=cam.projectionMatrix.elements[5]
     if(this.sao)this.pass(this.ambient,this.ao)
-    this.pass(this.bloom,this.halo)
-    u.uImage.value=this.bloom.texture;u.uAxis.value.set(1.276/this.bloom.width,0)
-    this.pass(this.small,this.gauss)
-    u.uImage.value=this.small.texture;u.uAxis.value.set(0,1.276/this.bloom.height)
-    this.pass(this.bloom,this.gauss)
+    if(this.quality>0)this.pass(this.aerial,this.atmosphere)
+    this.bloomPass()
     const old=this.history;this.history=this.mix;this.mix=old
     u.uPrevious.value=this.history.texture
-    u.uWeight.value=Math.min(this.samples/(1+this.samples),.804)
+    u.uWeight.value=Math.min(this.samples/(1+this.samples),cinema?.932:.804)
     // Reconstruct unjittered camera transforms so a static wall retains
     // subpixel detail even while the foreground passes across the screen.
     const stable=u.uReproject.value.copy(cam.projectionMatrix)

@@ -65,7 +65,7 @@ void main(){
   float T=1.,sun=0.,ambient=0.;
   vec3 shift=vec3(.114,.341,.498);
   float limit=mix(.659,.372,uCoverage);
-  for(int i=0;i<144;i++){
+  for(int i=0;i<184;i++){
     if(i>=num||T<.008)break;
     float h=clamp((p.y+dot(p.xz,p.xz)*.0000785-1.13)/1.65,.0,1.);
     vec3 wp=p+wind+vec3(.168*h,.0,0.);

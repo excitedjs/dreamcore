@@ -35,10 +35,10 @@ export class Dome {
   }
   configure(){
     const q=this.quality=this.view.quality
-    this.size=[912,1536,2304][q]
-    this.count=[32,56,76][q]
-    this.rows=[38,48,63][q]
-    const initial=[512,737,964][q]
+    this.size=[912,1536,2304,3072][q]
+    this.count=[32,56,76,94][q]
+    this.rows=[38,48,63,84][q]
+    const initial=[512,737,964,1296][q]
     this.small.setSize(initial,initial)
     for(const t of [this.work,...this.tiles])t.setSize(this.size,this.size)
   }
@@ -66,7 +66,7 @@ export class Dome {
   }
   refresh(s,full=false){
     if(this.quality!==this.view.quality)this.configure()
-    this.setConditions(s,full?this.count:[21,31,37][this.quality])
+    this.setConditions(s,full?this.count:[21,31,37,51][this.quality])
     const target=full?this.tiles[0]:this.small
     if(full){
       this.work.scissorTest=false

@@ -53,7 +53,7 @@ await browserTest(async p=>{
     // Compare a full dispatch and identically lit strips. Neither the
     // meridian nor a tile boundary may introduce an extra line.
     const sky=[]
-    for(const q of [0,1,2]){
+    for(const q of [0,1,2,3]){
       v.setQuality(q)
       s.time=5
       v.dome.refresh(s,false)

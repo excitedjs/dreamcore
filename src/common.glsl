@@ -3,9 +3,10 @@ precision highp int;
 precision highp sampler2D;
 precision highp sampler3D;
 precision highp sampler2DArray;
-precision highp sampler2DShadow;
+
 
 uniform float uTime, uDay, uDusk, uLamps, uWet, uRain, uCloud, uMist, uQuality;
+uniform float uFrame;
 uniform vec3 uSun, uMoon, uLight, uKey, uFill, uHaze, uEye;
 uniform vec2 uSize;
 uniform mat4 uInvVP, uVP, uLightVP;
@@ -32,6 +33,19 @@ float hash(vec2 p){
   return fract((d.x+d.y)*d.z);
 }
 float noise(vec2 p){return texture(uNoise,p).r;}
+float testDepth(sampler2D map,vec3 sc){
+  return step(sc.z,textureLod(map,sc.xy,0.).r);
+}
+// Manual bilinear PCF. The raw depth is shared with blocker searches in the
+// same shader. No implicit texture gradients inside a visibility loop.
+float pcf(sampler2D map,vec2 uv,float z,vec2 size){
+  vec2 p=uv*size-.5,a=fract(p);
+  ivec2 o=ivec2(clamp(floor(p),vec2(0.),size-2.));
+  vec4 d=vec4(texelFetch(map,o,0).x,texelFetch(map,o+ivec2(1,0),0).x,
+              texelFetch(map,o+ivec2(0,1),0).x,texelFetch(map,o+ivec2(1,1),0).x);
+  vec4 vis=step(vec4(z),d);
+  return mix(mix(vis.x,vis.y,a.x),mix(vis.z,vis.w,a.x),a.y);
+}
 vec3 worldPos(vec2 uv,float d){
   vec4 p=uInvVP*vec4(uv*2.-1.,d*2.-1.,1.);
   return p.xyz/p.w;

@@ -1,6 +1,6 @@
 import * as T from 'three'
 export const weatherNames=['晴朗','多云','夏雨','薄雾']
-const targets=[[.016,0,.015,.019],[.725,.0,.076,.31],[.984,1,.171,1],[.44,.0,.988,.558]]
+const targets=[[.016,0,.015,.019],[.725,.0,.076,.31],[.984,1,.171,1],[.324,.0,.715,.558]]
 export const clamp=(p,a=0,b=1)=>Math.max(a,Math.min(b,p))
 const ramp=(v,a,b)=>{const k=clamp((v-a)/(b-a));return k*k*(3-2*k)}
 const mix=(a,b,k)=>a*(1-k)+b*k

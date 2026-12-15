@@ -2,7 +2,7 @@
 
 // Called in shop()'s local frame. Shelf and counter heights follow houses.js.
 export function merchandise(){
-  seeded(981207,()=>lod(1,()=>{
+  seeded(981207,()=>lod(2,()=>{
     const paper=[0xc7b58d,0xd4c5a0,0xbba983,0xd2bda0]
     const ink=[0x8c4233,0x53675d,0x6e5945,0x485b64]
     function pack(x,y,z,w,h,d){
@@ -50,6 +50,24 @@ export function merchandise(){
       column(x,y+.205,.16,.008,.05,0x827b6c,M.iron,6)
       column(x,y+.195,.16,.105,.014,0xaaa28a,M.iron,10,undefined,FX.metal)
     }
+    // Hanging pans, small iron weights and a pointer for the counter scale.
+    for(const x of [-.54,-.18]){
+      for(const dx of [-.065,.065])box(x+dx,y+.23,.16,.004,.05,.004,0x77766b,M.iron,FX.metal)
+      column(x,y+.208,.16,.095,.006,0xc0b59b,M.iron,12,.09,FX.metal)
+    }
+    column(-.54,y+.214,.16,.025,.027,0x605e54,M.iron,8,.018,FX.metal)
+    column(-.54,y+.241,.16,.008,.009,0x68665a,M.iron,8)
+    panel(-.36,y+.242,.177,.008,.072,-1,0x4f5049)
+    // A squat tinted sweets jar with a paper label and metal screw lid.
+    const jarX=.72, jarZ=.16
+    column(jarX,y,jarZ,.105,.17,0x8a8d6d,-1,12,.105,17)
+    column(jarX,y+.17,jarZ,.105,.035,0x929576,-1,12,.075,17)
+    column(jarX,y+.205,jarZ,.078,.024,0x846b50,M.iron,12,.078,FX.metal)
+    column(jarX,y+.229,jarZ,.075,.006,0xa39170,M.iron,12,.075,FX.metal)
+    panel(jarX,y+.092,jarZ+.106,.12,.066,-1,0xd3c49e,18)
+    panel(jarX,y+.104,jarZ+.107,.09,.005,-1,0x955244,18)
+    panel(jarX,y+.084,jarZ+.108,.055,.005,-1,0x6c6753,18)
+    pack(.43,y,.15,.105,.13,.085)
     // A folded slip on the counter, clear of the scale and bottles.
     flat(.16,y+.002,.23,.22,.13,0xd2c39e)
     for(let i=0;i<3;i++)flat(.13,y+.003,.20+i*.026,.12-i*.018,.003,0x8b7159)

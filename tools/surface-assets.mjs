@@ -5,7 +5,7 @@ import sharp from 'sharp'
 import {get} from './choose.mjs'
 const names=JSON.parse(fs.readFileSync('assets/credits.json')).map(m=>m.name)
 fs.mkdirSync('work',{recursive:true})
-const faces=[]
+const faces=[0,2,3,6,7]
 const list=names.map((name,i)=>({name,i})).filter(({i})=>!process.env.RESURFACE||faces.includes(i))
 async function worker(){
   while(list.length){

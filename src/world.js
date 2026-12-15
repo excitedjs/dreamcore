@@ -3,6 +3,7 @@ import {tree,bush,verge,tuft,grove,lamp,bench,bicycle,laundry,powerLines,notice,
 import {house,shop} from './houses.js'
 import {school} from './school.js'
 import {cloudStair,ball} from './cloudstair.js'
+import {poolMemory} from './poolmemory.js'
 import {pool} from './pool.js'
 import {station} from './station.js'
 import {meadow} from './meadow.js'
@@ -96,7 +97,7 @@ function street(){
   for(const z of [16.66,41.997]){
     wire([-4.54,7.387,z],[12.45,9.536,z-5.563],1.258,.017)
     wire([-4.54,7.217,z],[12.45,9.441,z-5.433],1.334,.014)
-    wire([-4.54,5.38,z],[-10.212,6.266,z-3.454],.874,.023)
+    wire([-4.54,5.38,z],[-10.674,6.266,z<20?19.58:z-3.454],.874,.023)
   }
   wire([-4.536,8.54,-10.675],[12.453,9.594,9.186],1.62,.017)
   local(-4.81,0,6.41,Q*.28,()=>{
@@ -279,6 +280,6 @@ function background(){
 }
 export function makeWorld(){
   begin()
-  street();estate();north();school();pool();station();planting();background();cloudStair();ball();streetlife();groundlife();meadow()
+  street();estate();north();school();pool();station();planting();background();cloudStair();ball();streetlife();groundlife();meadow();poolMemory()
   return finish()
 }

@@ -1,4 +1,6 @@
 import {Q,PI,TAU,hangingFabric,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
+import {growWood} from './arbor.js'
+import {bikeDetail} from './bikedetail.js'
 const dark=0x363936,steel=0x858987,fern=0x385635
 export function tuft(x,y,z,size=.6){
   local(x,y,z,rand(0,TAU),()=>{
@@ -47,51 +49,51 @@ export function pot(x,y,z,s=.34){
   bush(x,y+s*.85,z,s*1.26)
 }
 export function tree(x,z,h=9,width=1,coarse=false){
-  const r=h*.021*rand(.76,1.32),bark=vary(0x68533e),base=[x,h*.67,z]
-  const split=[x+rand(-.24,.24),h*rand(.25,.4),z+rand(-.24,.24)]
-  const foot=[x,0,z],stem=vadd(vmul(foot,.72),vmul(split,.28))
-  rod(foot,stem,r*1.45,0xc7c6ab,M.bark,8,r)
-  rod(stem,split,r,bark,M.bark,8,r*.79)
+  const r=h*.021*rand(.76,1.32),bark=vary(0x73604c),base=[x,h*.67,z]
+  const split=[x+rand(-.22,.22),h*rand(.25,.4),z+rand(-.23,.23)]
   if(!coarse){
     solid(x,1.2,z,r*1.67,2.6,r*1.67)
-    for(let i=0;i<5;i++){
-      const a=rand(0,TAU)
-      rod([x,.28,z],[x+Math.cos(a)*r*2.3,.04,z+Math.sin(a)*r*2.3],r*.8,0x9b9676,9,6,r*.16)
-    }
-    // Shallow buttress roots merge the trunk into the ground without adding
-    // collision or expanding the planted footprint.
-    lod(1,()=>{for(let i=0;i<4;i++){
-      const a=i*TAU/4+x*.37+z*.19
-      rod([x+Math.cos(a)*r*.5,.32,z+Math.sin(a)*r*.5],
-        [x+Math.cos(a)*r*2.05,.025,z+Math.sin(a)*r*2.05],r*.38,0x92866d,M.bark,5,r*.04,0,0,false)
-    }})
+    // The original five random draws reserved for the roots remain here.
+    for(let i=0;i<5;i++)rand()
     lod(1,()=>{for(let i=0;i<6;i++)tuft(x+rand(-.45,.45),.06,z+rand(-.45,.45),rand(.2,.61))})
   }
   const turns=coarse?5:7
   const start=rand(0,TAU)
+  const branches=[]
+  const western=x< -7&&x> -9.8&&z>6&&z<40
+  const eastern=x>7.8&&x<11&&z>26&&z<40
+  function prune(p){
+    if(western&&p[0]<x){
+      const depth=x-p[0],space=-x<8.7?8.78+x:.18
+      p[0]=x-space*Math.tanh(depth/space)
+      p[2]+=Math.sign(p[2]-z)*depth*.39
+    }
+    if(eastern&&p[0]>x){
+      const depth=p[0]-x,space=10.789-x
+      p[0]=x+space*Math.tanh(depth/space)
+      p[2]+=Math.sign(p[2]-z)*depth*.41
+    }
+    return p
+  }
   for(let i=0;i<turns;i++){
     const a=i*2.4+start,dx=Math.cos(a)*width,dz=Math.sin(a)*width
-    const w=rand(.13,.29)*(i===0?.3:1),top=i===0?.93:rand(.58,.87)
-    const mid=[x+h*dx*w*.49,h*(top*.46+.22),z+h*dz*w*.42]
-    const end=[x+h*dx*w,h*top,z+h*dz*w]
-    rod(split,mid,r*.57,bark,9,coarse?4:6,r*.35,0,0,false)
-    rod(mid,end,r*.35,bark,9,5,r*.09,0,0,false)
+    const w=rand(.13,.29)*(i===0?.3:1.097),top=i===0?.93:rand(.58,.87)
+    const end=prune([x+h*dx*w,h*top,z+h*dz*w])
+    const sides=[],sprays=[]
     if(!coarse)for(let j=0;j<3;j++){
-      const side=vadd(end,[rand(-.132,.132)*h*width,rand(-.136,.111)*h,rand(-.136,.136)*h*width])
-      rod(mid,side,r*.19,bark,9,4,r*.013,0,0,false)
-      lod(1,()=>{
-        const axis=vsub(side,mid),out=unit([axis[0],0,axis[2]])
-        const fork=vadd(mid,vmul(axis,.68))
-        const tip=vadd(side,[out[2]*h*.055,h*.035,-out[0]*h*.055])
-        rod(fork,tip,r*.065,bark,M.bark,4,r*.008,0,0,false)
-      })
+      const side=prune(vadd(end,[rand(-.132,.132)*h*width,rand(-.136,.111)*h,rand(-.136,.136)*h*width]))
+      sides.push(side)
     }
+    const tips=[end,...sides]
     for(let j=0;j<(coarse?5:14);j++){
-      const extent=(j===0?.02:.123)*h
-      const v=vadd(end,[rand(-extent,extent)*width,rand(-extent,extent),rand(-extent,extent)*width])
-      branchLeaves(...v,(coarse?.38:rand(.172,.282))*h*Math.min(1,width+.15),base)
+      const extent=(j===0?.018:coarse?.127:.074)*h
+      const v=prune(vadd(tips[j%tips.length],[rand(-extent,extent)*width,rand(-extent,extent),rand(-extent,extent)*width]))
+      sprays.push(v)
+      branchLeaves(...v,(coarse?.391:rand(.153,.256))*h*Math.min(1,width+.15),base)
     }
+    branches.push({end,sides,sprays})
   }
+  growWood(x,z,h,r,bark,split,branches,coarse)
 }
 export function grove(x,z,w,d,count,h=8){
   const raised=Math.abs(x)<10&&z>0
@@ -102,7 +104,7 @@ export function grove(x,z,w,d,count,h=8){
     if(raised){
       const Z=z+((i+.5+b*.39)/count-.5)*d
       const landmark=z<18&&i===1
-      tree(x+w*a*.49,Z,landmark?12.92:height,landmark?1.31:spread)
+      tree(x<0?Math.max(-8.31,x+w*a*.49+.299):x+w*a*.49,Z,landmark?12.15:height,landmark?1.21:spread)
     }else tree(x+w*a,z+d*b,height,spread)
   }
   for(let i=0;i<count*2;i++)bush(x+rand(-w*.45,w*.45),.04,z+rand(-d*.45,d*.45),rand(.6,1.82))
@@ -205,6 +207,7 @@ export function bicycle(x,z,angle=0,col=0x243d3a){
     rod([-.11,.26,0],[-.23,.006,.16],.014,rim)
     for(const y of [.832,.94,1.025])for(const s of [-1,1])tube([[.356,y,s*.159],[.677,y,s*.159],[.677,y,0]],.007,dark,-1,4)
     for(let j=0;j<=4;j++)for(const k of [-1,1])rod([.36+.079*j,.83,k*.16],[.36+.079*j,1.03,k*.16],.005,dark,-1,4)
+    bikeDetail(x,z,col)
     solid(0,.49,0,1.68,.91,.366)
   })
 }
