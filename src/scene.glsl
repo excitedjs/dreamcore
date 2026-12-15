@@ -4,7 +4,8 @@ in vec4 vEdge;
 in float vVisibility;
 flat in vec3 vParams;
 out vec4 frag;
-uniform sampler2D uAtlas,uLeaf,uContact;
+uniform sampler2D uAtlas,uContact;
+uniform highp sampler2DArray uLeaf;
 uniform sampler3D uIrr,uSunBounce;
 uniform float uSunPhase,uBounceGain;
 uniform sampler2D uShadow,uNearShadow;
@@ -160,7 +161,10 @@ void main(){
         recess=(.327+.673*smoothstep(back*.74,back+.00001,stop+.00001))*(.47+.53*smoothstep(.012,.126,min(reveal.x,reveal.y)));
       }
       texel=textureGrad(uAtlas,at,du,dv);
-    }else texel=textureGrad(uLeaf,vUv,du,dv);
+    }else{
+      texel=textureGrad(uLeaf,vec3(vUv,vParams.z),du,dv);
+      texel.rgb/=max(texel.a,.01);
+    }
     if(texel.a<.413)discard;
     albedo*=texel.rgb;
   }

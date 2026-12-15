@@ -8,12 +8,12 @@ export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3
 export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16,bottle:17,paper:18,bark:19}
 export const stride=16
 let seed=583, frame=[0,0,0,1,0], detail=0
-let chunks, collision, levels, lights, clocks, budSites
+let chunks, collision, levels, lights, clocks, budSites, stand
 const sizes=[3.65,2.75,3.2,3.3,4.7,3.45,1.23,2.8,2.6,1.5,2,2.1,1.7,2.25,3.8,4.5,.84,1.37]
 const white=0xffffff
 export function begin(){
   seed=583;frame=[0,0,0,1,0];detail=0
-  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[]
+  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[];stand=[]
 }
 export function finish(){
   const meshes=[]
@@ -22,7 +22,7 @@ export function finish(){
     ch.i=null
   }
   chunks=null
-  return {meshes,collision,levels,lights,clocks,budSites}
+  return {meshes,collision,levels,lights,clocks,budSites,stand}
 }
 export function rand(a=0,b=1){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return a+(b-a)*(seed/4294967296)}
 // Decorative detail must not change placement decisions in neighbouring districts.
@@ -86,8 +86,35 @@ function vertex(ch,pos,n,u,v,color,m,fx,glow,s=0,t=0){
 }
 // A shoot always starts at a real junction on the woody skeleton. Save its
 // anchor in world space for the optional close-up leaf geometry.
-export function bud(start,dir){
-  budSites.push([at(...start),rot(...dir)])
+export function bud(start,dir,kind){
+  budSites.push([at(...start),rot(...dir),kind])
+}
+export function recordTree(model){
+  stand.push(model)
+}
+// A curved foliage fan, pinned to its tip of wood at (u=.5,v=1). The
+// curvature and nonparallel supporting fans survive side and overhead views.
+export function cluster(root,u,v,bend,normal,tint,species,rows=2,cols=2){
+  const origin=at(...root),ch=batch(origin[0],origin[2],1)
+  const first=reserve(ch,(rows+1)*(cols+1))
+  const edge=unit(u),tip=unit(v)
+  for(let j=0;j<=rows;j++){
+    const t=j/rows
+    for(let i=0;i<=cols;i++){
+      const a=i/cols-.5
+      const arch=Math.sin(t*PI)*.75+3.1*a*a*(.29+.73*t)
+      const p=vadd(root,vadd(vmul(u,a),vadd(vmul(v,t),vmul(bend,arch))))
+      const n=unit(vadd(normal,vadd(vmul(edge,.628*a),vmul(tip,.518*(t-.29)))))
+      const index=first+j*(cols+1)+i
+      // The plane-tree image includes a small transparent border below the stem.
+        const stem=species===0?(1.-t)*(1.-2.*Math.abs(a)):0
+        vertex(ch,at(...p),rot(...n),a+.5-.0128*stem,1.-t-.0097*stem,tint,M.leaves,FX.leaf,species)
+      if(i&&j){
+        const k=index-cols-1
+        ch.i.push(k-1,k,index,index,index-1,k-1)
+      }
+    }
+  }
 }
 // One batch per tree and LOD, shared vertices at each bark facet. UVs on the
 // swept twigs follow their length. The thick wood uses triplanar mapping.

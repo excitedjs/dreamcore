@@ -1,4 +1,4 @@
-// Structural wood for the estate's plane trees. The root flare, bole and first
+// Structural wood for the estate's trees. The root flare, bole and first
 // forks are one implicit surface. The smaller limbs use parallel-transport rings
 // whose centres are embedded in a parent, including the tips that carry leaves.
 import {TAU,woodMesh,bud,unit,vsub,vadd,vmul,cross,lod} from './geometry.js'
@@ -167,24 +167,23 @@ function sweep(paths,sides,col,paint,core=false){
   if(pos.length)woodMesh(pos,normal,index,col,paint,core,uv)
 }
 
-export function growWood(x,z,h,r,bark,split,branches,coarse){
-  const phase=x*2.734+z*1.615
+export function growWood({x,z,h,r,bark,split,branches,coarse,form}){
+  const {phase,first,last,kind,lean,curve,sweepOut,paint}=form
   const wave=(k)=>Math.sin(phase+k*3.2867)
-  const paint=1.01+.17*wave(.67)
   const dense=Math.abs(x)<15&&z<50
-  const trunkY=clamp(split[1]/h,.265,.35)
   const drift=split[0]-x,sway=split[2]-z
   const trunk=(t,rad)=>{
-    const s=clamp(t/.29,0,1)
-    const a=wave(.443)*.069*h*Math.max(0,t-.2)
-    return [x+drift*s+s*.113*Math.sin(14*t+phase)+a,h*t,z+sway*s+s*.129*Math.sin(11*t+phase*.75),rad*r]
+    const s=clamp(t/Math.max(.23,first+.035),0,1)
+    const bend=Math.max(0,t-.13)*h
+    return [x+drift*s+s*curve*.133*Math.sin(13.62*t+phase)+lean[0]*bend,
+      h*t,z+sway*s+s*curve*.166*Math.sin(11*t+phase*.75)+lean[1]*bend,rad*r]
   }
-  const axial=[trunk(-.014,1.52),trunk(.008,1.4),trunk(.039,1.09),trunk(.092,.972),trunk(.174,.935),trunk(.218,.945)]
+  const axial=[trunk(-.014,1.52),trunk(.008,1.4),trunk(.039,1.09),trunk(.087,.972),trunk(first*.657,.962),trunk(first*.846,.944)]
   const parts=[axial],slender=[],twigs=[]
   const order=branches.slice(1).sort((a,b)=>a.end[1]-b.end[1])
   order.forEach((b,i)=>{
-    const t=trunkY-.022+i*.042+.008*wave(i+.72)
-    b.joint=trunk(t,1.032-.081*i)
+    const t=first+(last-first)*(i+.138*wave(i+.72))/(order.length-1)
+    b.joint=trunk(t,(kind===1?.94:1.012)-.415*i/(order.length-1))
     axial.push(b.joint)
   })
   branches[0].joint=axial.at(-1)
@@ -199,15 +198,15 @@ export function growWood(x,z,h,r,bark,split,branches,coarse){
     const line=[],d=vsub(end,joint)
     const out=unit([d[0],0,d[2]]),perp=[-out[2],0,out[0]]
     const dir=Math.sin(i*2.225+phase)
-    const start=(i===0?.617:.566+.074*wave(i*.232))*r
+    const start=(i===0?.63:kind===1?.468:.563+.088*wave(i*.232))*r
     // Scaffolds bow out from the trunk, then turn upward into the crown.
     for(let k=0;k<=9;k++){
       const t=k/9,g=Math.sin(Math.PI*t)
       const p=mix(joint,end,t)
-      const bend=g*h*(.028*dir+.011*Math.sin(9*t+phase+i))
-      const turn=g*h*(i===0?.008:.023+.011*wave(i+.121))
+      const bend=g*h*curve*(.025*dir+.012*Math.sin(9*t+phase+i))
+      const turn=g*h*(i===0?.008:sweepOut*(.024+.014*wave(i+.121)))
       p[0]+=out[0]*turn+perp[0]*bend
-      p[1]+=d[1]*g*(-.097+.069*dir)+.048*g*Math.sin(13*t+i)
+      p[1]+=d[1]*g*((kind===4?.129:-.078)+.107*dir)*curve+.048*g*Math.sin(13*t+i)
       p[2]+=out[2]*turn+perp[2]*bend
       const radius=k===9?.057*r:k<4?start+(r*.443-start)*(k/3):r*(.443-.053*(k-3))
       line.push(width(p,radius))
@@ -219,7 +218,7 @@ export function growWood(x,z,h,r,bark,split,branches,coarse){
     }
     const limbs=[line]
     for(let j=0;j<sides.length;j++){
-      const p=place(line,3.95+j*1.403+.32*wave(j+i))
+      const p=place(line,3.75+j*3.548/(sides.length-1)+.33*wave(j+i))
       const q=sides[j],arm=[]
       for(let k=0;k<=4;k++){
         const t=k*.25,w=Math.sin(t*Math.PI)
@@ -228,7 +227,7 @@ export function growWood(x,z,h,r,bark,split,branches,coarse){
         t0[0]+=perp[0]*offset+w*out[0]*.075
         t0[2]+=perp[2]*offset+w*out[2]*.075
         t0[1]-=w*.131
-        arm.push(width(t0,r*(.169-.032*j)*(.99-.833*t)))
+        arm.push(width(t0,r*(.185-.084*j/(sides.length-1))*(.99-.833*t)))
       }
       twigs.push(arm);limbs.push(arm)
     }
@@ -239,8 +238,8 @@ export function growWood(x,z,h,r,bark,split,branches,coarse){
         const q=sprays[j]
         const centre=mix(p,q,.534)
         centre[0]+=wave(j+.23)*.069;centre[1]-=.07;centre[2]+=.058*wave(j+.66)
-        twigs.push([width(p,r*.067),width(centre,r*.042),width(q,r*.016)])
-        bud(q,unit(vsub(q,centre)))
+        twigs.push([width(p,r*.077),width(centre,r*.051),width(q,r*.021)])
+        bud(q,unit(vsub(q,centre)),kind)
       }
     }
   })

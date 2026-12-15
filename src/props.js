@@ -1,5 +1,5 @@
 import {Q,PI,TAU,hangingFabric,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
-import {growWood} from './arbor.js'
+import {plant} from './stand.js'
 import {bikeDetail} from './bikedetail.js'
 const dark=0x363936,steel=0x858987,fern=0x385635
 export function tuft(x,y,z,size=.6){
@@ -49,51 +49,7 @@ export function pot(x,y,z,s=.34){
   bush(x,y+s*.85,z,s*1.26)
 }
 export function tree(x,z,h=9,width=1,coarse=false){
-  const r=h*.021*rand(.76,1.32),bark=vary(0x73604c),base=[x,h*.67,z]
-  const split=[x+rand(-.22,.22),h*rand(.25,.4),z+rand(-.23,.23)]
-  if(!coarse){
-    solid(x,1.2,z,r*1.67,2.6,r*1.67)
-    // The original five random draws reserved for the roots remain here.
-    for(let i=0;i<5;i++)rand()
-    lod(1,()=>{for(let i=0;i<6;i++)tuft(x+rand(-.45,.45),.06,z+rand(-.45,.45),rand(.2,.61))})
-  }
-  const turns=coarse?5:7
-  const start=rand(0,TAU)
-  const branches=[]
-  const western=x< -7&&x> -9.8&&z>6&&z<40
-  const eastern=x>7.8&&x<11&&z>26&&z<40
-  function prune(p){
-    if(western&&p[0]<x){
-      const depth=x-p[0],space=-x<8.7?8.78+x:.18
-      p[0]=x-space*Math.tanh(depth/space)
-      p[2]+=Math.sign(p[2]-z)*depth*.39
-    }
-    if(eastern&&p[0]>x){
-      const depth=p[0]-x,space=10.789-x
-      p[0]=x+space*Math.tanh(depth/space)
-      p[2]+=Math.sign(p[2]-z)*depth*.41
-    }
-    return p
-  }
-  for(let i=0;i<turns;i++){
-    const a=i*2.4+start,dx=Math.cos(a)*width,dz=Math.sin(a)*width
-    const w=rand(.13,.29)*(i===0?.3:1.097),top=i===0?.93:rand(.58,.87)
-    const end=prune([x+h*dx*w,h*top,z+h*dz*w])
-    const sides=[],sprays=[]
-    if(!coarse)for(let j=0;j<3;j++){
-      const side=prune(vadd(end,[rand(-.132,.132)*h*width,rand(-.136,.111)*h,rand(-.136,.136)*h*width]))
-      sides.push(side)
-    }
-    const tips=[end,...sides]
-    for(let j=0;j<(coarse?5:14);j++){
-      const extent=(j===0?.018:coarse?.127:.074)*h
-      const v=prune(vadd(tips[j%tips.length],[rand(-extent,extent)*width,rand(-extent,extent),rand(-extent,extent)*width]))
-      sprays.push(v)
-      branchLeaves(...v,(coarse?.391:rand(.153,.256))*h*Math.min(1,width+.15),base)
-    }
-    branches.push({end,sides,sprays})
-  }
-  growWood(x,z,h,r,bark,split,branches,coarse)
+  plant(x,z,h,width,coarse,tuft)
 }
 export function grove(x,z,w,d,count,h=8){
   const raised=Math.abs(x)<10&&z>0

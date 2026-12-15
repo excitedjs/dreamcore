@@ -15,11 +15,11 @@ function basis(n){const a=Math.abs(n.y)<.9?V(0,1,0):V(1,0,0);return a.cross(n).n
  */
 export function fineLeaves(world){
   const candidates=[]
-  for(const [[x,y,z],axis] of world.budSites){
+  for(const [[x,y,z],axis,kind] of world.budSites){
     const n=V(...axis).normalize()
     const key=hash((Math.round(x*1000)*73856093)^(Math.round(y*1000)*19349663)^(Math.round(z*1000)*83492791))
     const r=random(key), alley=Math.abs(x)<=13&&z>=-60&&z<=46
-    candidates.push({x,y,z,n,key,rank:-Math.log(Math.max(r(),1e-9))/(alley?5:1)})
+    candidates.push({x,y,z,n,key,kind,rank:-Math.log(Math.max(r(),1e-9))/(alley?5:1)})
   }
   candidates.sort((a,b)=>a.rank-b.rank||a.key-b.key)
   const chunks=new Map()
@@ -60,8 +60,13 @@ export function fineLeaves(world){
       for(let j=0;j<6;j++){
         const s=(j+.6)/6, base=fork.clone().lerp(tip,s), orient=dir.clone().multiplyScalar(.48).addScaledVector(side,(j%2?1:-1)*(.7+r()*.3)).addScaledVector(n,(r()-.5)*.3).normalize()
         const normal=n.clone().addScaledVector(side,(r()-.5)*.5).addScaledVector(dir,(r()-.5)*.3).normalize()
-        const shade=.88+r()*.24, col=[.40*shade,.61*shade,.32*shade]
-        leaf(ch,base,orient,normal,.065+r()*.065,.019+r()*.016,col,f*.73*(1-s)+s)
+        const shade=.88+r()*.24
+        const palette=[[.40,.61,.32],[.56,.697,.417],[.43,.586,.284],[.304,.50,.266],[.538,.691,.274]][c.kind]
+        const col=palette.map(t=>t*shade)
+        const len=(.065+r()*.065)*[1,.94,.63,.903,1.43][c.kind]
+        const width=len*(.216+r()*.133)*[1,1.16,.765,.82,.25][c.kind]
+        if(c.kind===4)orient.addScaledVector(V(0,-1,0),1.37).normalize()
+        leaf(ch,base,orient,normal,len,width,col,f*.73*(1-s)+s)
       }
     }
   }

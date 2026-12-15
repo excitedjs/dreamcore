@@ -1,9 +1,28 @@
 // Verify attachment without relying on leaves to hide seams.
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {makeWorld} from '../src/world.js'
 import {stride as S,FX} from '../src/geometry.js'
 import {fineLeaves} from '../src/leafdetail.js'
 const world=makeWorld()
+const trees=world.stand, walkable=trees.filter(t=>!t.coarse)
+const species=['plane','poplar','pagoda','camphor','willow']
+const stats=Object.fromEntries(species.map((name,i)=>[name,walkable.filter(t=>t.kind===i).length]))
+assert(Object.values(stats).every(n=>n>1))
+assert.equal(new Set(trees.map(t=>t.seed)).size,trees.length,'Reused tree seed')
+assert.equal(new Set(trees.map(t=>[t.curve,t.limbs,t.first,t.last,...t.lean].join())).size,trees.length)
+assert.equal(walkable.reduce((n,t)=>n+t.shoots,0),world.budSites.length)
+const widths=walkable.map(t=>t.limbs)
+assert(Math.max(...widths)-Math.min(...widths)>=4)
+assert.equal(world.budSites.filter(b=>!species[b[2]]).length,0)
+const digest=w=>{
+  const hash=createHash('sha256')
+  for(const m of w.meshes)hash.update(m.data).update(m.index)
+  return hash.update(JSON.stringify([w.stand,w.budSites,w.lights,w.collision,w.levels])).digest('hex')
+}
+const fingerprint=digest(world)
+assert.equal(fingerprint,digest(makeWorld()),'The scene changes on reload')
+console.log({trees:trees.length,walkable:walkable.length,stats,fingerprint})
 const roots=world.collision.filter(([,y,,,h])=>y===1.2&&h===1.3)
 let shells=0,facets=0,unmatched=0,extra=0,thin=0
 for(const {data:a,index,detail} of world.meshes){
@@ -51,6 +70,7 @@ for(const {data:a,index,detail} of world.meshes){
   for(const v of edges.values()){if(v%2)unmatched++;if(v>2)extra++}
 }
 console.log({shells,facets,openEdges:unmatched,ambiguousEdges:extra,thin,shoots:world.budSites.length})
+assert.equal(walkable.length,roots.length)
 assert.equal(shells,roots.length)
 assert.equal(unmatched,0)
 assert.equal(extra,0)
@@ -79,3 +99,21 @@ for(const geo of fineLeaves(world)){
 }
 console.log({leafSprays:count,missing,maxJunctionErrorMm:worst*1000})
 assert.equal(missing,0)
+assert(count>0)
+// Every near leaf fan starts at the middle of its first row. Check the
+// geometric attachment even when its alpha-tested tip is seen edge-on.
+let fans=0
+for(const {data:a} of world.meshes){
+  if(a[11]!==-3||a[12]!==FX.leaf)continue
+  for(let i=0;i<a.length;i+=S){
+    const u=a[i+6],v=a[i+7],species=a[i+13]
+    if(v<.989||Math.abs(u-.5)>.02)continue
+    const p=[a[i],a[i+1],a[i+2]]
+    const near=buds.get(key(p))
+    const matches=q=>Math.hypot(q[0]-p[0],q[1]-p[1],q[2]-p[2])<.00002
+    if(!near?.some(matches)&&!world.budSites.some(([q,,kind])=>kind===species&&matches(q)))throw Error('Floating foliage at '+p)
+    fans++
+  }
+}
+assert.equal(fans,world.budSites.length*3)
+console.log({anchoredFans:fans})
