@@ -86,7 +86,7 @@ export class View{
     this.screenQuad.frustumCulled=false
     this.quadScene.add(this.screenQuad)
     this.quadCam=ortho(2,2)
-    this.lastLight=V3();this.tick=0
+    this.lastLight=V3();this.lastShadow=-1;this.lastNear=-1;this.tick=0
     this.near=[];this.static=[];this.sao=true;this.reflect=true
     this.main=target(true);this.reflectTex=target(true)
     this.aerial=target();this.ambient=target();this.bloom=target();this.small=target();this.mix=target()
@@ -323,16 +323,23 @@ export class View{
       c.position.set(0,60,0);c.up.set(0,0,-1);c.lookAt(0,0,0)
       this.shadowPass(this.roof,c,u.uRoofVP.value)
     }
-    const newDirection=this.lastLight.distanceToSquared(s.light)>.0000057
+    // At sunset a tiny angular step can move a shadow several decimetres.
+    // Bound the projected motion of the far cascade and always follow the
+    // animated canopy in the near cascade on the cinema setting.
+    const elevation=Math.max(.1,s.light.y)
+    const threshold=cinema?Math.max(.000035,.00134*elevation*elevation):.00239
+    const newDirection=this.lastLight.distanceToSquared(s.light)>threshold*threshold||
+      cinema&&Math.abs(s.time-this.lastShadow)>.123
     if(newDirection){
       const c=this.mapCamera
       const target=V3().set(0,7,0)
       c.position.copy(s.light).multiplyScalar(165).add(target)
       c.lookAt(target)
       this.shadowPass(this.shadow,c,u.uLightVP.value)
-      this.lastLight.copy(s.light)
+      this.lastLight.copy(s.light);this.lastShadow=s.time
     }
-    if(this.quality>0&&(newDirection||cam.position.distanceToSquared(this.nearCenter)>3.24)){
+    if(this.quality>0&&(newDirection||cam.position.distanceToSquared(this.nearCenter)>3.24||cinema&&s.time!==this.lastNear)){
+      this.lastNear=s.time
       // Snap in light space so walking cannot make stationary shadows crawl.
       const c=this.nearCamera, center=this.nearCenter.copy(cam.position)
       const units=38/this.detailShadow.width

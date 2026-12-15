@@ -197,7 +197,7 @@ float visibleSky(vec3 p,vec3 R){
 vec3 glazing(vec3 p,vec3 face,vec3 V,float nv,float fres,vec3 room,float recess,float emission,float shade){
   vec3 R=reflect(-V,face);
   float sky=visibleSky(p+face*.31,R);
-  vec4 cloud=cloudsAt(R);
+  vec4 cloud=cloudsAt(cloudDirection(p,R));
   vec3 reflection=mix(vec3(.034,.063,.066),vec3(.167,.366,.575)+cloud.r*vec3(.574,.454,.336),sky);
   reflection=mix(reflection,vec3(.42,.311,.217),sky*uDusk*.71);
   reflection*=(.017+.899*uDay)*(.53+.47*shade);

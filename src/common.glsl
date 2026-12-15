@@ -24,6 +24,29 @@ vec4 cloudsAt(vec3 dir){
   vec2 uv1=domeCoord(normalize(dir+wind*uWindDelta.y));
   return mix(textureLod(uCloudPrevious,uv0,0.),textureLod(uCloudNext,uv1,0.),uCloudBlend);
 }
+// The hemispherical optical-depth field is projected onto the middle of
+// the cloud layer, about 1.5 km above the estate. Use the same projection for
+// the visible sky and the source of a directional light anywhere in the world.
+vec3 cloudDirection(vec3 origin,vec3 ray){
+  vec2 q=(origin.xz*ray.y-origin.y*ray.xz)/1490.;
+  return normalize(ray+vec3(q.x,0.,q.y)*smoothstep(.008,.086,ray.y));
+}
+float sunTransmission(vec3 p){
+  if(uSun.y<=.001)return 1.;
+  vec3 ray=cloudDirection(p,uSun);
+  vec2 shade=cloudsAt(ray).rg;
+  if(uQuality>2.5&&shade.x>.018&&shade.x<.987){
+    // Filter the solar disc at cloud edges. The cone greatly reduces
+    // shimmer in the shadows of thin, moving clouds.
+    vec3 a=normalize(cross(ray,vec3(.0,1.,.0)))*.00424;
+    vec3 b=cross(ray,a);
+    shade=.36*shade+.16*(cloudsAt(ray+a).rg+cloudsAt(ray-a).rg+
+                         cloudsAt(ray+b).rg+cloudsAt(ray-b).rg);
+  }
+  float block=smoothstep(.023,.991,shade.x);
+  // Sky fill is separate. A residual diffuse lobe survives a thin cloud.
+  return 1.-block*(.806-.139*shade.y-.127*uCloud);
+}
 const float PI = 3.14159265359;
 float sat(float a){ return clamp(a,0.,1.); }
 vec3 sq(vec3 a){return a*a;}

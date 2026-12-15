@@ -27,7 +27,7 @@ float airmass(vec3 p,vec3 advect){
   float banks=smoothstep(.338,.792,c);
   float profile=exp(-y*.109);
   float low=exp(-y*.32)*smoothstep(.325,.816,c);
-  float dry=(.00289+.00269*uDusk+.0013*uCloud)*(.309+.691*profile)*(.764+.568*banks);
+  float dry=(.00252+.00217*uDusk+.0013*uCloud)*(.309+.691*profile)*(.764+.568*banks);
   float rain=uRain*(.0072+.0062*profile);
   float mist=uMist*(.0051+.015*profile+low*.0304)*(.563+.973*banks);
   return (dry+rain+mist)*uHazeGain;
@@ -60,11 +60,7 @@ void main(){
   float scatter=.624*aerosolPhase(c,.676)+.263*aerosolPhase(c,.27)+.113*aerosolPhase(c,-.192);
   // Forward Mie lobe, with a weak wide-angle contribution from dust.
   float phase=(.068+.181*scatter)*(1.+.357*uDusk+.616*uMist);
-  vec3 beam=uKey*phase*uShaftGain;
-  if(uSun.y>.013){
-    vec4 cloud=cloudsAt(uSun);
-    beam*=1.-(.16+.34*smoothstep(.12,.5,uSun.y))*(cloud.r-.25*cloud.g)*(1.-uCloud);
-  }
+  vec3 beam=uKey*phase*uShaftGain*sunTransmission(uEye+dir*min(16.,reach*.35));
   vec3 farO=(uLightVP*vec4(uEye,1.)).xyz*.5+.5;
   vec3 farD=(uLightVP*vec4(dir,0.)).xyz*.5;
   vec3 nearO=(uNearVP*vec4(uEye,1.)).xyz*.5+.5;
@@ -92,7 +88,7 @@ void main(){
     // Enclosed rooms contain dust, but admit little outdoor fog. Sunlight
     // through an opening remains visible where the shadow ray clears the wall.
     float dust=(1.-ventilation)*(.0122+.00514*uDusk);
-    float rays=smoothstep(.42,.908,c)*exp(-max(0.,p.y-8.)*.19)*(.00387+.0055*uDusk);
+    float rays=smoothstep(.42,.908,c)*exp(-max(0.,p.y-8.)*.19)*(.00242+.0039*uDusk);
     float sigma=density*mix(.254,1.,ventilation)+(dust+rays)*light*uDay*(1.-.83*uRain)*uHazeGain;
     float pass=exp(-sigma*(to-from));
     vec3 source=ambient*(.106+.894*ventilation)+beam*light*(1.+.47*(1.-ventilation));

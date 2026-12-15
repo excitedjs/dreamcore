@@ -235,11 +235,13 @@ void main(){
   if(!leaf&&nl>0.&&shadow>.0&&fx!=1){
     spec=directSpecular(N,V,nv,nl,rough,F0);
   }
+  float cloudLight=sunTransmission(p);
+  shadow*=cloudLight;
   vec3 diffuse=uFill*max(.089,ao)*(.679+.319*N.y);
   diffuse+=vec3(1.,.713,.438)*(.041+ir.y*1.37)*(.028+.828*uDay);
   if(uSun.y>.001&&dist<93.&&uQuality>.5){
     vec3 scatter=bouncedSun(p+face*.597,face);
-    diffuse+=scatter*uKey*(.41+.59*ao)*(1.-smoothstep(57.,93.,dist));
+    diffuse+=scatter*uKey*mix(.166,1.,cloudLight)*(.41+.59*ao)*(1.-smoothstep(57.,93.,dist));
   }
   if(p.x< -21.6 && p.x> -70.1 && p.z< -62.36 && p.z> -71.15 && p.y<7.3){
     float toWindow=abs(p.z+66.775)*.228;
@@ -253,15 +255,7 @@ void main(){
   vec3 env=uFill*envShape*ao+localLight*(.037+.76*uLamps);
   vec3 specularSky=env*(F0+(1.-F0)*fres)*(1.-rough*.875)*corner;
   if(fx==2)specularSky*=.78-.68*puddle;
-  float cloudLight=1.;
-  if(uQuality>.5&&uMirror<.5&&uSun.y>.02&&shadow>.02){
-    // Project receivers back onto the same cloud field used to draw the sun.
-    vec3 ray=normalize(uSun+vec3(p.x,0.,p.z)*(uSun.y/1490.));
-    vec4 cloud=cloudsAt(ray);
-    float strength=mix(.144,.438,smoothstep(.17,.69,uSun.y));
-    cloudLight-=strength*(1.-uCloud*.77)*(cloud.x-cloud.y*.31);
-  }
-  vec3 direct=uKey*shadow*(.927+.073*vVisibility)*cloudLight;
+  vec3 direct=uKey*shadow*(.927+.073*vVisibility);
   vec3 color=base*(diffuse+direct*nl)*(1.-metal*.59)+spec*direct+specularSky;
   if(fx==17){
     // Coloured glass on the shop counter. The broad storefront and overhead

@@ -58,7 +58,7 @@ float shafts(vec2 v){
     optical+=sun*sigma;
   }
   float column=optical*stride*.0315;
-  return clamp(column*forward*1.37*(1.-uCloud*.86)*uDay*smoothstep(.0,.07,uSun.y),0.,1.);
+  return clamp(sunTransmission(uEye)*column*forward*1.37*(1.-uCloud*.86)*uDay*smoothstep(.0,.07,uSun.y),0.,1.);
 }
 void main(){
   vec2 v=vUV,d=vec2(uQuality>.5?1.345:2.66)/uSize;

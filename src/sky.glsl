@@ -80,7 +80,7 @@ void main(){
   float disc=smoothstep(.999947,.999968,mu);
   sky+=solar*(17.*disc+.0026/max(.00024,1.00004-mu))*smoothstep(-.013,.025,uSun.y)*(1.-grey);
 
-  vec4 density=cloudsAt(v);
+  vec4 density=cloudsAt(cloudDirection(uEye,v));
   float op=density.x;
   float visibility=density.y/max(.001,op);
   float height=density.z/max(.001,op);
