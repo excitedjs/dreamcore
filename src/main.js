@@ -40,7 +40,12 @@ function updateClock(){
   const label=weatherNames[state.weather]
   if($('weatherLabel').textContent!==label)$('weatherLabel').textContent=label
 }
+function updateReflectionMode(){
+  const el=$('reflectionMode')
+  if(el.textContent!==view.rayMode)el.textContent=view.rayMode
+}
 function updatePanel(){
+  updateReflectionMode()
   updateClock()
   toggle('period',state.period);toggle('weather',state.autoWeather?-1:state.weather)
   toggle('night',state.nightGain)
@@ -217,7 +222,11 @@ function controls(){
   })
   by('fly',(el,n)=>el.onclick=()=>{if(walker.flying!==!!n)fly()})
   $('ao').onchange=e=>view.sao=e.target.checked
-  $('reflect').onchange=e=>view.reflect=e.target.checked
+  $('reflect').onchange=e=>{
+    view.reflect=e.target.checked
+    view.prepareRays()
+    updateReflectionMode()
+  }
   $('screen').hidden=!document.fullscreenEnabled
   $('screen').onclick=async()=>{
     try{if(document.fullscreenElement)await document.exitFullscreen()
@@ -366,7 +375,8 @@ function adaptive(now){
   }
   const stats=['流畅','均衡','精细','电影'][view.quality]+' · '+view.main.width+'×'+view.main.height+' · '+fps+' FPS'
   $('perf').textContent=stats
-  $('stats').textContent=stats
+  $('stats').textContent=stats+' · '+view.rayMode
+  updateReflectionMode()
 }
 function loop(now){
   if(!active)return
@@ -405,10 +415,7 @@ async function start(){
   })
   canvas.addEventListener('webglcontextrestored',()=>{
     clearTimeout(lostTimer);contextPending=false;updateLookHint()
-    if(view){
-      view.tick=0;view.lastLight.set(0,0,0)
-      view.size(innerWidth,innerHeight)
-    }
+    if(view){view.restore();updateReflectionMode()}
     lastTime=0
   })
   status.textContent='正在准备夏日的光影…'

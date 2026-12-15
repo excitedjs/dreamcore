@@ -4,9 +4,9 @@ import assert from 'node:assert/strict'
 await browserTest(async p=>{
   const metrics=await p.evaluate(()=>{
     const {view:v,state:s,walker:w}=window.__tour
-    const read=target=>{
+    const read=(target,attachment=0)=>{
       const d=new Uint8Array(4*target.width*target.height)
-      v.r.readRenderTargetPixels(target,0,0,target.width,target.height,d)
+      v.r.readRenderTargetPixels(target,0,0,target.width,target.height,d,0,attachment)
       return d
     }
     const diff=(a,b,epsilon=0)=>{
@@ -24,14 +24,20 @@ await browserTest(async p=>{
       const cam=v.camera
       cam.position.set(-7.61,1.6,z);cam.lookAt(-10.22,1.68,26.3)
       v.reflect=true;v.render(s)
-      const enabled=read(v.main)
-      const a=v.panes.slots[0].old
-      const anchor=a.panes.find(p=>p.center.distanceTo(cam.position)<7).center
-      const error=anchor.clone().project(cam).sub(anchor.clone().project(v.panes.camera))
-      // The mirror pass for puddles is not yet composited into v.main, so
-      // only the planar glazing contribution should change on this buffer.
+      // Reflected light reaches the final composite. Inspect only pixels
+      // identified as glazing by the camera's second colour attachment.
+      if(!v.worldRays)throw Error('Expected scene ray tracing at balanced quality')
+      const enabled=read(v.mix),surface=read(v.main,1)
       v.reflect=false;v.render(s)
-      glass.push({z,changed:diff(enabled,read(v.main),2),align:Math.hypot(error.x,error.y)})
+      const disabled=read(v.mix)
+      let changed=0,panes=0
+      for(let i=0;i<surface.length;i+=4){
+        if((surface[i+3]&7)!==3)continue
+        panes++
+        if(Math.max(Math.abs(enabled[i]-disabled[i]),Math.abs(enabled[i+1]-disabled[i+1]),
+          Math.abs(enabled[i+2]-disabled[i+2]))>2)changed++
+      }
+      glass.push({z,panes,changed})
     }
     v.reflect=true;v.temporal=true
     const pass=v.pass
@@ -76,7 +82,7 @@ await browserTest(async p=>{
   })
   console.log('Optical tests',JSON.stringify(metrics))
   assert.equal(metrics.gl,0)
-  assert(metrics.glass.every(x=>x.changed>500&&x.align<.003))
+  assert(metrics.glass.every(x=>x.panes>500&&x.changed>500),'Missing ray-traced window reflections')
   assert.equal(metrics.movingCount,9)
   assert.equal(metrics.reprojected,9)
   assert(metrics.cut<=10,'History leaked across a map jump')

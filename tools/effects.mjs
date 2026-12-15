@@ -42,7 +42,7 @@ await browserTest(async p=>{
     function rain(){
       const a=pixels(v.main)
       v.motion.rain.visible=false
-      v.cameraPass(v.camera,v.main,false)
+      v.cameraPass(v.camera,v.main)
       const b=pixels(v.main)
       v.motion.rain.visible=true
       return difference(a,b)
@@ -62,7 +62,7 @@ await browserTest(async p=>{
     const vp=v.u.uLightVP.value
     vp.elements[12]+=20
     v.u.uNearVP.value.elements[12]+=20
-    v.cameraPass(v.camera,v.main,false)
+    v.cameraPass(v.camera,v.main)
     const streetShadow=difference(a,pixels(v.main))
     vp.elements[12]-=20
     v.u.uNearVP.value.elements[12]-=20

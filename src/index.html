@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
 <meta name="description" content="一九九八年，东风新村。一个可以漫步的夏日傍晚。">
-<title>夏日回声 · 东风新村</title>
+<title>夏日回声 · 东风新村 · 场景光追版</title>
 <style>
 *{box-sizing:border-box}
 :root{--ink:#fff6de;--dull:#d6d5c6;--line:#ffffff2a;--soft:#f7e9c0;--warm:#f6be77;--edge:clamp(20px,3.4vw,68px);--song:"STSong","Songti SC","SimSun",serif}
@@ -168,8 +168,8 @@ details .row span{display:flex;gap:4px}
     <div class="segment" id="mode"><button data-fly="0">步行</button><button data-fly="1">自由飞行</button></div>
     <div class="row option"><h3>画质</h3><small id="perf"></small></div>
     <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡" aria-describedby="qualityNote">电影</button></div>
-    <small id="qualityNote">电影为最高画质，渲染分辨率最高约 4K。</small>
-    <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle">水面与玻璃反射<input type="checkbox" id="reflect" checked></label></div>
+    <small id="qualityNote">电影为最高画质，支持约 4K　·　<span id="reflectionMode" aria-live="polite"></span></small>
+    <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle" title="泳池、积水、窗玻璃、金属和玻璃瓶">光追反射<input type="checkbox" id="reflect" aria-describedby="reflectionMode" checked></label></div>
     <div class="row option"><label class="toggle">环境声<input type="checkbox" id="ambient"></label><button id="screen" class="textbutton">切换全屏</button></div>
   </section>
   <details id="shortcuts"><summary>操作指南</summary>
