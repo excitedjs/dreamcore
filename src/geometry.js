@@ -8,12 +8,12 @@ export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3
 export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16,bottle:17,paper:18,bark:19}
 export const stride=16
 let seed=583, frame=[0,0,0,1,0], detail=0
-let chunks, collision, levels, lights, clocks, budSites, stand
+let chunks, collision, levels, lights, clocks, budSites, stand, rayWood
 const sizes=[3.65,2.75,3.2,3.3,4.7,3.45,1.23,2.8,2.6,1.5,2,2.1,1.7,2.25,3.8,4.5,.84,1.37]
 const white=0xffffff
 export function begin(){
   seed=583;frame=[0,0,0,1,0];detail=0
-  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[];stand=[]
+  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[];stand=[];rayWood=[]
 }
 export function finish(){
   const meshes=[]
@@ -22,7 +22,7 @@ export function finish(){
     ch.i=null
   }
   chunks=null
-  return {meshes,collision,levels,lights,clocks,budSites,stand}
+  return {meshes,collision,levels,lights,clocks,budSites,stand,rayWood}
 }
 export function rand(a=0,b=1){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return a+(b-a)*(seed/4294967296)}
 // Decorative detail must not change placement decisions in neighbouring districts.
@@ -88,6 +88,17 @@ function vertex(ch,pos,n,u,v,color,m,fx,glow,s=0,t=0){
 // anchor in world space for the optional close-up leaf geometry.
 export function bud(start,dir,kind){
   budSites.push([at(...start),rot(...dir),kind])
+}
+// Secondary rays use the same tapered axes as the bark surface. Recording
+// them in world coordinates leaves the mesh order and baked lighting intact.
+export function recordWood(paths,bark,paint){
+  for(const path of paths){
+    for(let i=1;i<path.length;i++){
+      const a=path[i-1],b=path[i]
+      if(Math.max(a[3],b[3])<.014)continue
+      rayWood.push(...at(a[0],a[1],a[2]),...at(b[0],b[1],b[2]),a[3],b[3],bark,paint)
+    }
+  }
 }
 export function recordTree(model){
   stand.push(model)

@@ -1,7 +1,7 @@
 // Structural wood for the estate's trees. The root flare, bole and first
 // forks are one implicit surface. The smaller limbs use parallel-transport rings
 // whose centres are embedded in a parent, including the tips that carry leaves.
-import {TAU,woodMesh,bud,unit,vsub,vadd,vmul,cross,lod} from './geometry.js'
+import {TAU,woodMesh,recordWood,bud,unit,vsub,vadd,vmul,cross,lod} from './geometry.js'
 
 const mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2])]
 const clamp=(x,l,r)=>Math.max(l,Math.min(x,r))
@@ -243,6 +243,9 @@ export function growWood({x,z,h,r,bark,split,branches,coarse,form}){
       }
     }
   })
+  recordWood(parts,bark,paint)
+  recordWood(slender,bark,paint)
+  recordWood(twigs,bark,paint)
   if(coarse)sweep(parts,7,bark,paint,true)
   else{
     forkMesh(parts,Math.max(.034,r*(dense?.244:.324)),r,bark,paint)
