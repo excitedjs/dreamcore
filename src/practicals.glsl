@@ -78,7 +78,8 @@ float practicalSurfaceShadow(vec3 delta,vec3 N,vec4 tile,float nl,float apparent
 }
 
 // Add to linear surface color. N and V are unit vectors, base is linear albedo.
-vec3 lampDirect(vec3 p,vec3 N,vec3 V,float rough,vec3 base){
+vec3 lampDirect(vec3 p,vec3 N,vec3 V,float rough,vec3 base,out vec2 covered){
+  covered=vec2(0.);
   vec3 sum=vec3(0.);
   float nv=max(.035,dot(N,V));
   float alpha=max(.028,rough*rough);
@@ -88,6 +89,9 @@ vec3 lampDirect(vec3 p,vec3 N,vec3 V,float rough,vec3 base){
     vec3 delta=p-source.xyz,L;
     float energy=practicalBeam(delta,source.w,optics,L);
     if(energy<.0001)continue;
+    // Shadowed direct lighting progressively replaces the blurred lamp field
+    // inside the cone. The weight also follows the cache residency fade.
+    covered+=energy*vec2((1.-optics.y)*.556,optics.y*.725);
     float nl=dot(N,L);
     if(nl<=0.)continue;
     float aperture=optics.w;
@@ -106,7 +110,7 @@ vec3 lampDirect(vec3 p,vec3 N,vec3 V,float rough,vec3 base){
     float spec=min(.48,F*D*.5/max(.002,gv+gl));
     sum+=practicalColor(optics.y)*(energy*nl*shadow)*(base*(.962/PI)+spec);
   }
-  return sum*uLamps;
+  return sum*uLamps*1.38;
 }
 
 // Incident light with a mild forward phase. The caller applies density,
@@ -128,5 +132,5 @@ vec3 lampMedium(vec3 p,vec3 viewDir){
     forward*=forward;
     sum+=practicalColor(optics.y)*(energy*visible*(.38+.62*forward*forward));
   }
-  return sum*uLamps;
+  return sum;
 }

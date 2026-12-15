@@ -14,6 +14,7 @@ import {PaneCameras} from './glass.js'
 import {Practicals} from './practicals.js'
 import lampLibrary from './practicals.glsl'
 import airShader from './fog.glsl'
+import medium from './medium.glsl'
 import {Dome} from './dome.js'
 import sao from './sao.glsl'
 import blur from './blur.glsl'
@@ -41,6 +42,20 @@ function target(depth=false,shadow=false,size=8){
     rt.depthTexture=tex
   }
   return rt
+}
+// A skipped pass (near shadows at quality 0, or a dry reflection) may
+// still have its depth sampler bound. Give the new framebuffer its own
+// storage even if the old depth texture was uploaded without its colour target.
+function resizeWithDepth(rt,w,h,uniform){
+  if(rt.width===w&&rt.height===h)return
+  const old=rt.depthTexture
+  rt.setSize(w,h)
+  old.dispose()
+  const depth=new T.DepthTexture(w,h,old.type)
+  depth.format=old.format
+  depth.minFilter=old.minFilter;depth.magFilter=old.magFilter
+  rt.depthTexture=depth
+  uniform.value=depth
 }
 const multiplyVP=(mat,cam)=>mat.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
 // Subpixel sequence shared by static accumulation and motion reprojection.
@@ -114,7 +129,8 @@ export class View{
       depthTest,depthWrite:depthTest
     })
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
-    this.atmosphere=shader(lampLibrary+'\n'+airShader,'Scattering')
+    const airLibrary=lampLibrary+'\n'+medium+'\n'
+    this.atmosphere=shader(airLibrary+airShader,'Scattering')
     this.surface=shader(lampLibrary+'\n'+waves+'\n'+skyline+'\n'+surfaceLib+'\n'+basin+'\n'+material,'Patina',sceneVertex,true)
     this.occluder=shader(depth,'Shadow',sceneVertex,true)
     this.occluder.colorWrite=false
@@ -129,7 +145,7 @@ export class View{
     this.motionResolve=shader(temporal,'Reprojection')
     this.halo=shader(light,'Glow');this.gauss=shader(blur,'Blur')
     this.filter=shader(halation,'Lens diffusion')
-    this.grade=shader(waves+'\n'+combine,'Reflection rays');this.fastGrade=shader('#define FAST\n'+waves+'\n'+combine,'Reflections');this.finish=shader(finish,'AA')
+    this.grade=shader(airLibrary+waves+'\n'+combine,'Reflection rays');this.fastGrade=shader('#define FAST\n'+waves+'\n'+combine,'Reflections');this.finish=shader(finish,'AA')
     let offset=0
     const matching=visibility?.length===data.meshes.reduce((n,m)=>n+m.data.length/stride,0)
     for(const {data:vertices,index,detail} of data.meshes){
@@ -172,12 +188,12 @@ export class View{
     const size=Math.min(this.r.capabilities.maxTextureSize,[2048,3072,4096,6144][q])
     const near=[8,1536,2048,3072][q]
     if(near!==this.detailShadow.width){
-      this.detailShadow.setSize(near,near)
+      resizeWithDepth(this.detailShadow,near,near,this.u.uNearShadow)
       this.u.uNearRes.value=near
       this.lastLight.set(0,0,0)
     }
     if(size!==this.shadow.width){
-      this.shadow.setSize(size,size)
+      resizeWithDepth(this.shadow,size,size,this.u.uShadow)
       this.lastLight.set(0,0,0)
       this.u.uShadowRes.value=size
     }
@@ -213,14 +229,14 @@ export class View{
     const pr=Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
     this.r.setSize(w,h,false)
-    this.main.setSize(w,h);this.mix.setSize(w,h)
+    resizeWithDepth(this.main,w,h,this.u.uDepth);this.mix.setSize(w,h)
     this.lastMirror=-1;this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
     const aoRatio=[.42,.57,.7375,.65][quality],mirrorRatio=[.282,.477,.636,.725][quality]
     this.panes.size(w,h,quality)
     const fogRatio=[0,.269,.421,1][quality]
     this.aerial.setSize(Math.max(2,Math.round(w*fogRatio)),Math.max(2,Math.round(h*fogRatio)))
     this.ambient.setSize(Math.floor(w*aoRatio),Math.floor(h*aoRatio))
-    this.reflectTex.setSize(Math.floor(w*mirrorRatio),Math.floor(h*mirrorRatio))
+    resizeWithDepth(this.reflectTex,Math.floor(w*mirrorRatio),Math.floor(h*mirrorRatio),this.u.uWaterDepth)
     this.bloom.setSize(Math.floor(w/4),Math.floor(h/4))
     this.small.setSize(this.bloom.width,this.bloom.height)
     for(let j=0;j<4;j++){

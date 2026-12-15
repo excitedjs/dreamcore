@@ -57,7 +57,8 @@ float obscurance(vec2 uv,float z){
 }
 // Trace a reflection ray against the current frame's depth field. Refine a hit
 // by binary search. Rays that leave the camera frustum use the mirrored view.
-vec4 traceRay(vec3 origin,vec3 dir,float jitter){
+vec4 traceRay(vec3 origin,vec3 dir,float jitter,out float hitDistance){
+  hitDistance=0.;
   float stepSize=uQuality>2.5?.055:.115;
   float distance=(uQuality>2.5?.067:.131)+jitter*stepSize;
   float prev=.0;
@@ -81,6 +82,7 @@ vec4 traceRay(vec3 origin,vec3 dir,float jitter){
         vec2 t=q.xy/q.w*.5+.5;
         if(q.w>linearZ(textureLod(uDepth,t,0.).x)){hi=mid;uv=t;}else lo=mid;
       }
+      hitDistance=hi;
       vec2 fade=1.-smoothstep(vec2(.351),vec2(.5),abs(uv-.5));
       return vec4(decodeColor(textureLod(uMain,uv,0.).rgb),fade.x*fade.y*.76);
     }
@@ -138,11 +140,29 @@ vec3 reflectWater(vec3 diffuse,vec3 p,float micro,float z){
   float roughLevel=pool?.124+1.26*length(shift):.12+4.42*(1.-gloss)+uRain*.692;
   float lod=uQuality>1.5?min(4.25,roughLevel*min(1.,z*.243+.19)):0.;
   vec3 mirror=decodeColor(textureLod(uReflection,uv,lod).rgb);
+  float confidence=0.,hitDistance=0.;
   if(gloss>.28&&z<48.){
-    vec4 hit=traceRay(p+vec3(0.,pool?.018:.029,0.),dir,j);
-    float confidence=hit.a*(1.-smoothstep(.25,2.31,lod));
-    mirror=mix(mirror,hit.rgb,confidence*(pool?.752:.862));
+    vec4 hit=traceRay(p+vec3(0.,pool?.018:.029,0.),dir,j,hitDistance);
+    confidence=hit.a*(1.-smoothstep(.25,2.31,lod))*(pool?.752:.862);
+    mirror=mix(mirror,hit.rgb,confidence);
   }
+  #ifndef FAST
+  if(gloss>.038){
+    float sceneZ=textureLod(uWaterDepth,uv,0.).r;
+    float start=(uWaterVP*vec4(p,1.)).w;
+    float projected=(uWaterVP*vec4(dir,0.)).w;
+    float range=clamp((linearZ(sceneZ)-start)/max(.06,projected),0.,154.);
+    bool sky=sceneZ>.999999;
+    // A miss sees sky. Only ground-level haze lies in front of that sky.
+    float leg=mix(sky?91.:range,hitDistance,confidence);
+    if(uQuality>1.5){
+      vec4 mist=integrateAir(p,dir,leg,sky,j,true);
+      mirror=mirror*mist.a+mist.rgb;
+    }else{
+      mirror=air(mirror,p+dir*leg*.5,-dir,leg);
+    }
+  }
+  #endif
   float f=pow(1.-sat(-dot(ray,N)),5.);
   float reflectivity=gloss*(pool?.052+.904*f:.096+.801*f);
   vec3 surface=mix(diffuse,mirror,reflectivity);

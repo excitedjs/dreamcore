@@ -247,6 +247,12 @@ void main(){
     float toWindow=abs(p.z+66.775)*.228;
     diffuse+=vec3(.131,.153,.164)*(.513+toWindow)*(.039+.826*uDay);
   }
+  vec3 lit=vec3(0.);
+  if(uPracticalCount>0&&fx!=3&&fx!=7&&fx!=12){
+    vec2 covered;
+    lit=lampDirect(p,N,V,rough,base,covered);
+    ir.zw=max(ir.zw*.223,ir.zw-covered);
+  }
   vec3 localLight=vec3(1.,.533,.216)*ir.z+vec3(.824,.968,.849)*ir.w;
   diffuse+=localLight*(.019+uLamps*1.102);
   diffuse*=corner;
@@ -292,10 +298,9 @@ void main(){
     color*=1.-weight*(1.-contact*contact)*.899;
     if(fx!=7)micro*=1.-.51*weight*(1.-contact);
   }
-  if(uPracticalCount>0&&fx!=3&&fx!=7&&fx!=12){
-    vec3 lit=lampDirect(p,N,V,rough,base);
-    color+=lit*(.61+.34*corner);
-  }
-  if(uMirror>.5||uQuality<.5)color=air(color,p,V,dist);
+  color+=lit*(.61+.34*corner);
+  // Apply the reflected leg for pools and puddles in the water pass, after
+  // deciding how much of the hit came from screen space or the planar view.
+  if(uMirror>1.5||uQuality<.5)color=air(color,p,V,dist);
   frag=vec4(encodeColor(color),micro*.68);
 }
