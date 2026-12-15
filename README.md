@@ -4,7 +4,7 @@
 
 ## 直接打开
 
-下载并双击 **[dist/夏日回声.html](dist/夏日回声.html)**。推荐使用开启硬件加速的新版桌面 Chrome 或 Edge。可单独复制这个文件，离线运行，无需安装、解压、开启服务器或加载外部资源。浏览器需要 WebGL 2 和 gzip 解压支持。画面卡顿时，在设置里选择「流畅」。
+**[下载单文件《夏日回声》](https://github.com/excitedjs/dreamcore/raw/refs/heads/main/dist/%E5%A4%8F%E6%97%A5%E5%9B%9E%E5%A3%B0.html)**。下载后双击打开，仓库内的文件位于 [dist/夏日回声.html](dist/夏日回声.html)。推荐使用开启硬件加速的新版桌面 Chrome 或 Edge。可单独复制这个文件，离线运行，无需安装、解压、开启服务器或加载外部资源。浏览器需要 WebGL 2 和 gzip 解压支持。画面卡顿时，在设置里选择「流畅」。
 
 点击「进入漫游」开始。浏览器未允许自动锁定鼠标时，按住左键拖动画面也能环顾。触摸屏用左下角摇杆移动，画面右侧滑动转向。
 
@@ -17,7 +17,8 @@
 | 切换自由飞行、升降 | F、E / Q |
 | 切换时段、暂停或继续时钟、切换天气 | T、P、C |
 | 环境声、拍照、隐藏界面 | B、K、H |
-| 回到梧桐里 | Home |
+| 显示帧率与渲染分辨率 | F3 |
+| 回到梧桐里 | Home 或 R |
 
 默认每 12 分钟走完一天，可以改为 3 或 30 分钟。手动选择时刻会暂停时钟，按 P 恢复。天气独立变化，可固定为晴朗、多云、夏雨或薄雾。雨停后地面会慢慢变干。声音初始关闭。拍照导出不含界面的 PNG。
 
@@ -29,7 +30,9 @@
 - 通过 Embree 对场景三角网格离线追踪天空可见度、一次漫反射间接光和灯具遮挡。光照体共有 164 × 34 × 164 个探针，另有 2048 × 2048 近地遮蔽图。浏览时根据时段和天气更新各路光照。
 - 太阳与月亮的动态阴影使用经过滤波的深度贴图。实时 SAO 根据深度重建邻域，按深度差抑制边缘串色。水面与积水反射用屏幕空间射线追踪，在视野外用镜像渲染补全。整幅画面采用混合渲染，无需硬件光追功能。
 - 天空、灯光、水面、雨丝与涟漪均随场景变化。顶视深度图遮挡屋顶下面的雨丝。Web Audio 合成风、雨、蝉鸣、脚步和校园铃声。
-- 画质默认自动调节。静止时累积多个亚像素采样以改善电线等细节，移动、转向、瞬移和显著切换时间时清除历史采样。
+- 默认自动调节画质。按 Esc 可手动切换流畅、均衡、精细和电影。电影档最高约 4K，支持更细的树叶、局部灯影、体积雾、接触阴影及最多 24 个静止采样。移动时使用时间重投影，瞬移和大幅切换时段会清除历史采样。
+- 158 棵树按位置分配独立随机种子，包含梧桐、杨树、国槐、香樟和垂柳五种树形。主干、根部和粗枝由连续曲面连接。树形在重新打开后保持一致。
+- 天空使用三维噪声场和半球投影计算体积云。太阳光穿过云层与枝叶后在雾中散射。九个时段的光照探针用于插值间接日照，水面反射沿两段光路处理雾效。
 
 ## 从源文件构建
 
@@ -44,6 +47,9 @@ npm run build
 
 | 验证命令 | 内容 |
 | --- | --- |
+| `npm run test:trees` | 树形复现、树干闭合、枝叶连接 |
+| `npm run test:sky` | 不同仰角和时段的天空接缝 |
+| `npm run test:optics` | 窗面反射、移动重投影和云层更新 |
 | `npm run test:walk` | 三角形、碰撞、地图落点和 28 条路线 |
 | `npm test` | 重建成品、完整昼夜与天气模拟、Chrome 和 Edge 本地断网加载、交互、触屏模拟及 WebGL 上下文恢复 |
 | `npm run test:effects` | 固定相机和时刻，比较 SAO、反射、动态阴影和室内外雨丝的实际渲染像素 |
@@ -53,7 +59,7 @@ npm run build
 
 ### 按需更新素材
 
-修改建筑或静态灯具后，可在 Windows 执行以下命令重新预计算光照。也可以将环境变量 `TRACE_PYTHON` 指向装好依赖的 Python 解释器。
+修改树木、建筑、网格顺序或静态灯具后，可在 Windows 执行以下命令重新预计算光照。也可以将环境变量 `TRACE_PYTHON` 指向装好依赖的 Python 解释器。
 
 ```powershell
 uv venv --python 3.13 work/.venv
@@ -62,12 +68,12 @@ npm run bake
 npm run build
 ```
 
-`tools/materials.mjs` 和 `tools/atlas.mjs` 用于重新制作材质、天空和招牌图集。首次重制需要联网获取原始素材，并需要中文字体，如黑体和楷体。项目自带已生成的图集。
+`tools/materials.mjs` 和 `tools/atlas.mjs` 用于重新制作材质和招牌图集。`node tools/tree-art.mjs` 生成四组树叶贴图，`work/.venv/Scripts/python.exe tools/clouds.py` 生成三维云层噪声。首次重制需要联网获取原始素材，并需要中文字体，如黑体和楷体。项目自带已生成的图集。
 
 ### 素材记录
 
-- 树冠、窗内景、货架和怀旧海报使用内置图像生成工具创作。四张原图保存在 [tools/art/](tools/art/)，对应的完整提示词在 [tools/prompts.json](tools/prompts.json)。汉字招牌、校牌、路牌和仪表由图集脚本绘制。
-- 地面、墙体等材质来自 [Poly Haven](https://polyhaven.com/license)，各项作者见 [assets/credits.json](assets/credits.json)。晴空使用 Jarod Guest 和 Sergej Majboroda 的 [Evening Road 01 (Pure Sky)](https://polyhaven.com/a/evening_road_01_puresky)，阴天使用 Greg Zaal 的 [Kloofendal Overcast (Pure Sky)](https://polyhaven.com/a/kloofendal_overcast_puresky)。
+- 树冠、窗内景、货架和怀旧海报使用内置图像生成工具创作。五张原图保存在 [tools/art/](tools/art/)，对应的完整提示词在 [tools/prompts.json](tools/prompts.json)。汉字招牌、校牌、路牌和仪表由图集脚本绘制。
+- 地面、墙体等材质来自 [Poly Haven](https://polyhaven.com/license)，各项作者见 [assets/credits.json](assets/credits.json)。天空和云层由程序生成。
 - 月面纹理由 [NASA CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) 的 LRO WAC 数据制作。致谢 NASA SVS、Ernie Wright、NASA GSFC 与 Arizona State University。
 - Three.js 的 MIT 许可与素材署名保留在成品 HTML 末尾。
 
