@@ -6,14 +6,15 @@ import {Atmosphere,weatherNames,clockText,clamp} from './atmosphere.js'
 import {Soundscape} from './sound.js'
 
 const $=id=>document.getElementById(id), body=document.body
-const canvas=$('world'),loading=$('loading')
+const canvas=$('world'),loading=$('loading'),lookHint=$('lookHint')
 const status=loading.querySelector('p')
 const retry=loading.querySelector('button')
 retry.onclick=()=>location.reload()
 const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<820
 body.classList.toggle('touch',touch)
 const state=new Atmosphere(),sound=new Soundscape()
-let view,walker,renderer,playing=false,opened='',drag=null,locked=false,ignoreUnlock=false
+let view,walker,renderer,playing=false,opened='',drag=null,locked=false
+let unlocking=false,lockAfterUnlock=false,panelOpener=null
 let autoQuality=true,active=false,pendingPhoto=false,sounding=false
 let fps=0,count=0,slowFrames=0,fastFrames=0,attemptedHigh=0,lastMeasure=0,lastTime=0
 let contextPending=false,lostTimer=0,readyOnce=false
@@ -50,58 +51,88 @@ function updatePanel(){
   $('flyKeys').hidden=!walker.flying
   $('pin').style.cssText='left:'+((walker.x+80)/1.6)+'%;top:'+((walker.z+80)/1.6)+'%;transform:translate(-50%,-50%) rotate('+(-walker.yaw)+'rad)'
 }
+function updateLookHint(){
+  lookHint.hidden=!playing||touch||!!opened||locked||!!drag||contextPending||body.classList.contains('clean')
+}
+function updateFocusTargets(){
+  const modal=!!opened,clean=body.classList.contains('clean')
+  canvas.inert=modal
+  $('title').inert=modal||playing||clean
+  $('tools').inert=modal||locked||clean
+  $('touch').inert=modal||clean
+}
+function setLocked(value){
+  locked=value;body.classList.toggle('locked',locked)
+  updateLookHint();updateFocusTargets()
+}
 function setPlaying(){
   if(!playing){
     playing=true;body.classList.add('playing')
+    updateLookHint();updateFocusTargets()
     notify(touch?'左手移动，右手环顾。点右上角可换天气。':'Shift 加速　 F 飞行　 M 地图　 Esc 设置','tips',4450)
   }
 }
 function requestMouse(){
-  if(touch||document.pointerLockElement)return
-  if(!canvas.requestPointerLock){notify('按住鼠标左键拖动画面即可环顾');return}
+  if(touch||!playing||opened||drag||contextPending||!canvas.requestPointerLock)return
+  if(document.pointerLockElement){
+    if(unlocking)lockAfterUnlock=true
+    return
+  }
+  if(unlocking){
+    // The browser has released the pointer, but its change event may still be queued.
+    lockAfterUnlock=unlocking=false
+    setLocked(false)
+  }
   try{
-    const result=canvas.requestPointerLock()
-    if(result?.catch)result.catch(()=>notify('按住鼠标左键拖动画面即可环顾'))
-  }catch{notify('按住鼠标左键拖动画面即可环顾')}
+    canvas.requestPointerLock()?.catch(updateLookHint)
+  }catch{updateLookHint()}
 }
 function release(){
-  if(document.pointerLockElement){
-    ignoreUnlock=true;document.exitPointerLock()
+  lockAfterUnlock=false
+  if(!unlocking&&document.pointerLockElement===canvas){
+    unlocking=true;document.exitPointerLock()
   }
 }
-function panel(name=''){
+function panel(name='',trigger=document.activeElement){
   walker.stop();drag=null
   $('stick').firstElementChild.style.transform=''
+  if(name&&!opened)panelOpener=trigger===body?null:trigger
   opened=name
   $('settings').hidden=name!=='settings'
   $('mapPanel').hidden=name!=='mapPanel'
   $('curtain').hidden=!name
   body.classList.toggle('opened',!!name)
-  $('tips').classList.remove('show')
   if(name){
     release();updatePanel()
     body.classList.remove('clean')
+    $('tips').classList.remove('show')
+  }
+  updateLookHint();updateFocusTargets()
+  if(name){
     $(name).scrollTop=0
     $(name).querySelector('.close').focus({preventScroll:true})
-  }else canvas.focus({preventScroll:true})
+  }else{
+    const target=panelOpener?.isConnected&&!panelOpener.closest('[hidden],[inert]')?panelOpener:canvas
+    panelOpener=null
+    target.focus({preventScroll:true})
+    if(document.activeElement!==target)canvas.focus({preventScroll:true})
+  }
 }
-function enter(lock=true){
-  panel();setPlaying()
-  if(lock)requestMouse()
+function enter(){
+  setPlaying();panel();requestMouse()
 }
 function dismissPanel(){
   panel()
-  if(playing&&!touch&&!document.pointerLockElement)notify('点击画面继续环顾，或按住鼠标左键拖动')
 }
 function go(i){
   if(!landmarks[i])return
   const fromMap=opened==='mapPanel'
-  if(opened)panel()
   setPlaying()
+  if(opened)panel()
   walker.go(i);updatePanel()
   $('tips').classList.remove('show')
   notify(landmarks[i][0],'place')
-  if(fromMap&&!touch)requestMouse()
+  if(fromMap)requestMouse()
 }
 function fly(){
   walker.fly();updatePanel()
@@ -166,8 +197,8 @@ function controls(){
   }
   $('enter').onclick=()=>enter()
   $('curtain').onclick=dismissPanel
-  $('clock').onclick=$('options').onclick=()=>panel('settings')
-  $('mapLink').onclick=$('mapBtn').onclick=()=>panel('mapPanel')
+  $('clock').onclick=$('options').onclick=e=>panel('settings',e.currentTarget)
+  $('mapLink').onclick=$('mapBtn').onclick=e=>panel('mapPanel',e.currentTarget)
   $('sound').onclick=()=>audio(!sounding)
   $('ambient').onchange=e=>audio(e.target.checked)
   $('photo').onclick=photograph
@@ -200,6 +231,7 @@ function controls(){
     canvas.focus({preventScroll:true})
     canvas.setPointerCapture(e.pointerId)
     drag={id:e.pointerId,x:e.clientX,y:e.clientY,len:0}
+    updateLookHint()
   })
   canvas.addEventListener('pointermove',e=>{
     if(opened||locked||drag?.id!==e.pointerId)return
@@ -209,17 +241,33 @@ function controls(){
   })
   canvas.addEventListener('pointerup',e=>{
     if(drag?.id!==e.pointerId)return
-    if(drag.len<5&&e.pointerType==='mouse')requestMouse()
+    const click=drag.len<5&&e.pointerType==='mouse'
     drag=null
+    updateLookHint()
+    if(click)requestMouse()
   })
-  canvas.addEventListener('pointercancel',()=>{drag=null})
+  const cancelDrag=e=>{
+    if(drag?.id!==e.pointerId)return
+    drag=null;updateLookHint()
+  }
+  canvas.addEventListener('pointercancel',cancelDrag)
+  canvas.addEventListener('lostpointercapture',cancelDrag)
   document.addEventListener('pointerlockchange',()=>{
-    locked=document.pointerLockElement===canvas;drag=null
-    body.classList.toggle('locked',locked)
-    if(!locked&&!ignoreUnlock&&document.hasFocus()&&!opened&&playing)panel('settings')
-    ignoreUnlock=false
+    const wasLocked=locked,nowLocked=document.pointerLockElement===canvas
+    if(nowLocked)drag=null
     walker.stop()
+    setLocked(nowLocked)
+    if(locked){
+      if(opened||contextPending)release()
+      else canvas.focus({preventScroll:true})
+      return
+    }
+    const resume=lockAfterUnlock,wasUnlocking=unlocking
+    lockAfterUnlock=unlocking=false
+    if(resume)requestMouse()
+    else if(wasLocked&&!wasUnlocking&&document.hasFocus()&&!opened&&playing)panel('settings')
   })
+  document.addEventListener('pointerlockerror',updateLookHint)
   document.addEventListener('mousemove',e=>{
     if(locked&&!opened)walker.turn(e.movementX*.00232,e.movementY*.00232)
   })
@@ -242,10 +290,17 @@ function controls(){
   window.addEventListener('keydown',e=>{
     if(e.metaKey||e.altKey||e.ctrlKey&&e.code!=='ControlLeft')return
     const c=e.code
+    if(opened&&c==='Tab'){
+      e.preventDefault()
+      const items=Array.from($(opened).querySelectorAll('button,input,summary')).filter(el=>!el.disabled&&el.getClientRects().length)
+      const current=items.indexOf(document.activeElement),step=e.shiftKey?-1:1
+      const next=current<0?(e.shiftKey?items.at(-1):items[0]):items[(current+step+items.length)%items.length]
+      next?.focus()
+      return
+    }
     if(c==='F3'){e.preventDefault();if(!e.repeat)$('stats').hidden=!$('stats').hidden;return}
     if(e.repeat&&!travel.includes(c))return
     if(c==='Escape'){
-      if(locked){e.preventDefault();panel('settings');return}
       e.preventDefault();if(opened)dismissPanel();else panel('settings');return
     }
     if(c==='KeyM'){if(opened==='mapPanel')dismissPanel();else panel('mapPanel');return}
@@ -259,7 +314,9 @@ function controls(){
       return
     }
     if(c==='KeyF'){setPlaying();fly()}
-    if(c==='KeyH')body.classList.toggle('clean')
+    if(c==='KeyH'){
+      body.classList.toggle('clean');updateLookHint();updateFocusTargets()
+    }
     if(c==='Home'||c==='KeyR')go(0)
     if(c==='Enter')enter()
     if(c==='KeyP')pause()
@@ -270,7 +327,7 @@ function controls(){
     }
   })
   window.addEventListener('keyup',e=>walker.keys.delete(e.code))
-  window.addEventListener('blur',()=>{walker.stop();drag=null})
+  window.addEventListener('blur',()=>{walker.stop();drag=null;lockAfterUnlock=false;updateLookHint()})
   window.addEventListener('resize',()=>{if(!contextPending)view.size(innerWidth,innerHeight)})
   document.addEventListener('visibilitychange',()=>{
     lastTime=lastMeasure=0;count=0
@@ -341,13 +398,13 @@ async function start(){
   canvas.addEventListener('webglcontextlost',e=>{
     e.preventDefault()
     contextPending=true;readyOnce=false
-    walker.stop();release()
+    walker.stop();drag=null;release();updateLookHint()
     status.textContent='正在恢复画面…'
     loading.classList.remove('ready')
     lostTimer=setTimeout(()=>{if(contextPending)fail(Error('Context unavailable'))},12500)
   })
   canvas.addEventListener('webglcontextrestored',()=>{
-    clearTimeout(lostTimer);contextPending=false
+    clearTimeout(lostTimer);contextPending=false;updateLookHint()
     if(view){
       view.tick=0;view.lastLight.set(0,0,0)
       view.size(innerWidth,innerHeight)

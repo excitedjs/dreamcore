@@ -82,7 +82,11 @@ await browserTest(async p=>{
   await p.keyboard.press('KeyB')
   await p.keyboard.press('KeyC')
   await pause(p,1640)
-  assert((await pose()).mist>.78&&!(await pose()).sound)
+  const foggy=await pose()
+  const fogTarget=new Atmosphere()
+  fogTarget.changeWeather(3,true)
+  assert.equal(foggy.weather,3)
+  assert(foggy.mist>.58&&Math.abs(foggy.mist-fogTarget.mist)<.12&&foggy.rain<.2&&!foggy.sound)
   await p.keyboard.press('KeyP')
   await pause(p)
   assert((await pose()).cycle)
@@ -183,4 +187,3 @@ await browserTest(async p=>{
   console.log('phone touch emulation passed')
 },{touch:true,width:390,height:844,args:gpu})
 console.log('All integration checks passed.')
-

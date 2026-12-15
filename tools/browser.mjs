@@ -9,7 +9,7 @@ export async function browserTest(fn,{channel='chrome',width=1440,height=810,tou
  try{
   const net=[],errors=[],logs=[]
   p.on('console',m=>{
-    if(m.type()==='error')errors.push(m.text().slice(0,3000))
+    if(m.type()==='error'||/GL_INVALID_|Framebuffer is incomplete/.test(m.text()))errors.push(m.text().slice(0,3000))
     else logs.push(m.text().slice(0,800))
     if(!process.env.QUIET)console.log(m.type(),m.text().slice(0,1200))
   })

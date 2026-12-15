@@ -44,6 +44,8 @@ kbd{font:500 12px/1.2 "Segoe UI",monospace;letter-spacing:.035em;display:inline-
 #place{bottom:auto;top:5vh;margin:0;font:19px var(--song);letter-spacing:.28em;background:none;padding:7px 4px 7px 10px;border-radius:0;backdrop-filter:none;border-bottom:1px solid #ffefd2ad;text-shadow:0 2px 6px #000;filter:drop-shadow(0 1px 4px #0006)}
 #toast,#place,#tips{opacity:0}
 #toast.show,#place.show,#tips.show{opacity:1}
+#lookHint{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);padding:5px 11px;border:1px solid #fff2d32b;border-radius:20px;background:#142222ed;color:var(--soft);font-size:12px;letter-spacing:.06em;white-space:nowrap;pointer-events:none}
+#lookHint:not([hidden])~#tips,#lookHint:not([hidden])~#toast{bottom:max(5vh,calc(env(safe-area-inset-bottom) + 48px))}
 .clean #toast.show,.clean #tips.show,.clean #place.show{opacity:0}
 .playing #title,.playing .veil,.opened #title,.opened .veil,.locked #tools,.clean #tools,.clean #title,.clean #tips,.clean #place,.clean #touch,.clean .veil{opacity:0;pointer-events:none}
 .playing #title,.opened #title{transform:translateY(12px)}
@@ -61,6 +63,8 @@ kbd{font:500 12px/1.2 "Segoe UI",monospace;letter-spacing:.035em;display:inline-
 .panel .primary:hover{background:#fff8dc}
 .segment{display:flex;background:#09131289;padding:3px;border-radius:6px;gap:3px;margin-top:10px}
 .segment button{flex:1;padding:0 2px;min-height:31px;white-space:nowrap}
+#quality [data-q="3"]:not(.selected){color:var(--warm);box-shadow:inset 0 0 0 1px #f6be7760}
+#qualityNote{display:block;margin-top:4px}
 #timeLabel{font:24px/1.3 "Segoe UI",sans-serif;font-variant-numeric:tabular-nums;letter-spacing:.046em}
 .textbutton{color:var(--warm)}
 #hours{width:100%;height:22px;margin:10px 0 0;cursor:pointer}
@@ -149,8 +153,8 @@ details .row span{display:flex;gap:4px}
 </nav>
 <div id="touch"><div id="stick"><span></span></div><div id="flyKeys" hidden><button data-key="KeyE">升</button><button data-key="KeyQ">降</button></div></div>
 <div id="curtain" hidden></div>
-<aside class="panel" id="settings" aria-label="漫游设置" hidden>
-  <div class="row"><h2>漫游设置</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+<aside class="panel" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+  <div class="row"><h2 id="settingsTitle">漫游设置</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
   <section>
     <div class="row"><span id="timeLabel">17:08</span><button class="textbutton" id="cycle">暂停时间</button></div>
     <input aria-label="时间" id="hours" type="range" min="0" max="1439" step="1" value="1028">
@@ -163,12 +167,15 @@ details .row span{display:flex;gap:4px}
     <div class="row"><h3>移动方式</h3><button class="textbutton" id="mapLink"><svg><use href="#i-map"/></svg>地图选点</button></div>
     <div class="segment" id="mode"><button data-fly="0">步行</button><button data-fly="1">自由飞行</button></div>
     <div class="row option"><h3>画质</h3><small id="perf"></small></div>
-    <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡">电影</button></div>
+    <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡" aria-describedby="qualityNote">电影</button></div>
+    <small id="qualityNote">电影为最高画质，渲染分辨率最高约 4K。</small>
     <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle">水面与玻璃反射<input type="checkbox" id="reflect" checked></label></div>
     <div class="row option"><label class="toggle">环境声<input type="checkbox" id="ambient"></label><button id="screen" class="textbutton">切换全屏</button></div>
   </section>
   <details id="shortcuts"><summary>操作指南</summary>
     <div class="row"><span><kbd>W A S D</kbd><kbd>Shift</kbd></span>移动 · 加速</div>
+    <div class="row"><span><kbd>←</kbd><kbd>→</kbd></span>左右环顾</div>
+    <div class="row"><span><kbd>Page Up</kbd><kbd>Page Down</kbd></span>向上看 · 向下看</div>
     <div class="row"><span><kbd>F</kbd><kbd>E</kbd><kbd>Q</kbd></span>飞行开关 · 上升 · 下降</div>
     <div class="row"><span><kbd>M</kbd><kbd>0 – 9</kbd></span>地图 · 跳转地点</div>
     <div class="row"><span><kbd>T</kbd><kbd>P</kbd><kbd>C</kbd></span>时段 · 暂停时间 · 天气</div>
@@ -179,7 +186,7 @@ details .row span{display:flex;gap:4px}
   </details>
   <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
 </aside>
-<aside id="mapPanel" class="panel" aria-label="东风新村地图" hidden>
+<aside id="mapPanel" class="panel" role="dialog" aria-modal="true" aria-label="东风新村地图" hidden>
   <div class="row"><h2>东风新村</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
   <div id="map">
     <svg viewBox="-80 -80 160 160" aria-hidden="true">
@@ -203,7 +210,7 @@ details .row span{display:flex;gap:4px}
   <small id="mapNote">红点是你的位置，点地名或按数字键前往。</small>
   <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
 </aside>
-<div id="tips"></div><div id="toast" role="status"></div><div id="place"></div><div id="flash"></div>
+<div id="lookHint" hidden>点击画面恢复环顾</div><div id="tips"></div><div id="toast" role="status"></div><div id="place"></div><div id="flash"></div>
 <div id="loading"><strong>夏日回声</strong><i></i><p>正在载入东风新村…</p><button hidden>重新载入</button></div>
 <noscript>请在浏览器中启用 JavaScript 后打开。</noscript>
 <script>/*app*/</script>
