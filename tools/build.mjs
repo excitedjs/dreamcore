@@ -1,10 +1,21 @@
 import fs from 'node:fs'
 import path from 'node:path'
+import {gzipSync,gunzipSync} from 'node:zlib'
+import {transformVolume,volumeLayout} from '../src/volume-codec.js'
 import {build} from 'esbuild'
 const preview=process.argv.includes('--preview')
 const template=preview?'<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>夏日回声</title><style>*{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="world"></canvas><script>/*app*/</script></body></html>':fs.readFileSync('src/index.html','utf8')
 const textures=fs.readdirSync('assets').filter(name=>/\.(webp|gz)$/.test(name)&&!['clouds.webp','overcast.webp'].includes(name)).sort()
-const assets=Object.fromEntries(textures.map(name=>[name,fs.readFileSync(path.join('assets',name)).toString('base64')]))
+function embed(name){
+  const source=fs.readFileSync(path.join('assets',name))
+  const key=path.parse(name).name
+  if(!volumeLayout(key))return source.toString('base64')
+  const bytes=gunzipSync(source)
+  const packed=gzipSync(transformVolume(key,bytes,true),{level:9})
+  if(!bytes.equals(transformVolume(key,gunzipSync(packed))))throw Error('Volume round trip failed for '+key)
+  return packed.toString('base64')
+}
+const assets=Object.fromEntries(textures.map(name=>[name,embed(name)]))
 const plugin={name:'embedded',setup(b){
   b.onResolve({filter:/^virtual:assets$/},args=>({path:args.path,namespace:'local'}))
   b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:'export default '+JSON.stringify(assets),loader:'js'}))

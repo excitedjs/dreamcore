@@ -1,5 +1,6 @@
 import * as T from 'three'
 import assets from 'virtual:assets'
+import {transformVolume,volumeLayout} from './volume-codec.js'
 import scales from '../assets/materials.json' with {type:'json'}
 function image(key){
   const img=new Image()
@@ -75,7 +76,8 @@ async function inflate(name){
   for(let i=0;i<v.length;i++)payload[i]=v.charCodeAt(i)
   const compressed=new Blob([payload]).stream()
   const buffer=await new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-  return new Uint8Array(buffer)
+  const raw=new Uint8Array(buffer)
+  return volumeLayout(name)?transformVolume(name,raw):raw
 }
 // A small high-pass rank texture. Neighbours preferentially receive
 // complementary sample offsets without a regular checkerboard or stripe.
