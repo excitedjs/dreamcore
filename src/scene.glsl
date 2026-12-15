@@ -3,11 +3,10 @@ in vec2 vUv;
 in vec4 vEdge;
 in float vVisibility;
 flat in vec3 vParams;
-out vec4 frag;
+layout(location=0) out vec4 frag;
+layout(location=1) out vec4 receiver;
 uniform sampler2D uAtlas,uContact;
 uniform highp sampler2DArray uLeaf;
-uniform sampler3D uIrr,uSunBounce;
-uniform float uSunPhase,uBounceGain;
 uniform sampler2D uShadow,uNearShadow;
 uniform mat4 uNearVP;
 uniform vec3 uNearCenter;
@@ -62,14 +61,14 @@ float shadowKernel(sampler2D tex,vec3 sc,float resolution,float radius,bool hard
   return lit/6.;
 }
 float occlusion(vec3 pos,vec3 n,float diffuse,float dist){
-  float farMix=(uMirror>.5||uQuality<.5)?1.:smoothstep(13.,17.8,length(pos-uNearCenter));
+  float farMix=(uQuality<.5)?1.:smoothstep(13.,17.8,length(pos-uNearCenter));
   float slope=1.-diffuse;
-  bool high=uQuality>2.5&&uMirror<.5;
+  bool high=uQuality>2.5;
   float farLight=1.,nearLight=1.;
   if(farMix>.0){
     vec3 sc=(uLightVP*vec4(pos+n*(high?.019+.026*slope:.033+.038*slope),1.)).xyz*.5+.5;
     sc.z-=high?.000056:.000086;
-    farLight=shadowKernel(uShadow,sc,uShadowRes,1.051,uMirror>.5||uQuality<.5||dist>59.,n,uLightVP,vec3(207.,181.,349.85));
+    farLight=shadowKernel(uShadow,sc,uShadowRes,1.051,uQuality<.5||dist>59.,n,uLightVP,vec3(207.,181.,349.85));
   }
   if(farMix<1.){
     vec3 sc=(uNearVP*vec4(pos+n*(high?.005+.013*slope:.009+.023*slope),1.)).xyz*.5+.5;
@@ -77,26 +76,6 @@ float occlusion(vec3 pos,vec3 n,float diffuse,float dist){
     nearLight=shadowKernel(uNearShadow,sc,uNearRes,1.21,false,n,uNearVP,vec3(38.,38.,284.9));
   }
   return mix(nearLight,farLight,farMix);
-}
-float skyWorld(vec3 p){
-  return sat(1.-length(max(vec3(0.),abs(p-vec3(0.,12.,0.))-vec3(78.5,11.5,78.5)))/3.5);
-}
-vec4 probe(vec3 pos){
-  vec3 uvw=(pos+vec3(82.,.085,82.))/vec3(164.,25.5,164.);
-  vec4 gi=textureLod(uIrr,uvw,0.);
-  gi.yzw*=gi.yzw;
-  gi.zw=gi.zw/max(vec2(.038),1.-gi.zw);
-  return mix(vec4(.84,.053,0.,0.),gi,skyWorld(pos));
-}
-// Nine coloured, ray-traced diffuse fields. Clamp within each 24-layer time
-// slice so a roof cell can never filter into the next slice's ground floor.
-vec3 bouncedSun(vec3 pos,vec3 normal){
-  vec3 st=(pos+vec3(82.,0.,82.))/vec3(164.,25.5,164.);
-  st=clamp(st,vec3(.5/96.,.5/24.,.5/96.),vec3(95.5/96.,23.5/24.,95.5/96.));
-  float phase=floor(uSunPhase);
-  vec3 a=textureLod(uSunBounce,vec3(st.x,(phase+st.y)/9.,st.z),0.).rgb;
-  vec3 b=textureLod(uSunBounce,vec3(st.x,(min(phase+1.,8.)+st.y)/9.,st.z),0.).rgb;
-  return mix(a*a,b*b,fract(uSunPhase))*(.391-.152*normal.y)*skyWorld(pos)*uBounceGain;
 }
 float exposed(vec3 p){
   vec3 c=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
@@ -107,8 +86,6 @@ float exposed(vec3 p){
 }
 void main(){
   vec3 p=vPosition;
-  if(uMirror>1.5){if(dot(vec4(p,1.),uWindowClip)<.037)discard;}
-  else if(uMirror>.5&&p.y<.102)discard;
   vec3 toEye=uEye-p;
   float dist=length(toEye);
   vec3 V=toEye/max(dist,.001);
@@ -135,7 +112,7 @@ void main(){
     rough=barkSample(p,dx,dy,face,dist,emission,albedo,N).z;
   }else if(mat>=0){
     mat3 frame=basis(face,dx,dy,du,dv);
-    vec4 ns=materialSample(mat,vUv,du,dv,p,V*frame,dist,uMirror>.5,albedo);
+    vec4 ns=materialSample(mat,vUv,du,dv,p,V*frame,dist,albedo);
     if(mat==0&&fx==2&&abs(p.y)<.001&&(uQuality>.5||dist<46.))depression=mainRoad(p,dx,dy,albedo,ns);
     N=normalize(face+frame[0]*ns.x-frame[1]*ns.y);
     rough=ns.z;
@@ -183,7 +160,7 @@ void main(){
     albedo*=1.+.181*(dirt-.47);
     rough=max(.22,rough-.18*(uRain+.5*uWet)*age);
   }
-  if(uMirror<.5&&dist<26.&&mat>=-1&&fx!=3&&fx!=1&&fx!=13&&fx!=16&&uQuality>.5){
+  if(dist<26.&&mat>=-1&&fx!=3&&fx!=1&&fx!=13&&fx!=16&&uQuality>.5){
     float rim=edgeNormal(vEdge,de,df,dx,dy,face,pixel,mat,N);
     if(rim>0.){
       float wear=rim*(.32+.68*field((p.xy+p.zy)*.71));
@@ -196,7 +173,7 @@ void main(){
     vec2 st=p.xz;
     float h=field(st*.0181)*.49+field(st*.0465)*.252+field(st*.116)*.136+field(st*.314)*.071+field(st*.631)*.051;
     float wet=uWet;
-    if(uMirror<.5&&dist<68.){
+    if(dist<68.){
       if(uQuality>.5)wet*=.118+.882*exposed(p);
       else {
         vec3 top=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
@@ -264,14 +241,8 @@ void main(){
   vec3 direct=uKey*shadow*(.927+.073*vVisibility);
   vec3 color=base*(diffuse+direct*nl)*(1.-metal*.59)+spec*direct+specularSky;
   if(fx==17){
-    // Coloured glass on the shop counter. The broad storefront and overhead
-    // fluorescent batten make very different shapes in the curved surface.
-    float window=smoothstep(.17,.57,-reflected.x)*(1.-smoothstep(.57,.85,abs(reflected.y)));
-    float upright=1.-smoothstep(.051,.19,abs(reflected.z+.29));
-    float tube=smoothstep(.72,.91,reflected.y)*(1.-smoothstep(.023,.13,abs(reflected.x+.1)));
-    float rim=.16+.68*fres;
-    color+=window*(.16+.72*upright)*rim*uFill;
-    color+=vec3(.78,.91,.76)*tube*rim*(.196+uLamps*.58);
+    // The bottle keeps its absorption tint. Reflected strips of light come
+    // from the actual fluorescent fittings and storefront geometry.
     color+=base*vec3(.64,.45,.27)*(.26+.74*nv)*(.42*uDay+.18*uLamps);
   }
   if(leaf){
@@ -283,13 +254,13 @@ void main(){
   }
   if(fx==16)color+=base*uKey*.324*max(0.,dot(-N,uLight))*shadow;
   if(fx==13)color+=vec3(.31,.202,.097)*emission*uLamps;
-  if(fx==1)color=glazing(p,face,V,nv,fres,base,recess,emission,shadow);
+  if(fx==1)color=windowInterior(base,recess,emission,fres);
   else if(fx==3)color+=base*emission*(.893*uLamps+.019);
   else if(fx==9)color+=base*(emission+.107)*(.23+.77*uDay);
   else if(fx==12)color+=base*emission*(.126+.671*uLamps);
   else if(fx==7){
     color=basin(p,V,dist,pixel,shadow,localLight);
-    micro=1.4;
+    micro=1.;
   }
   if(p.y<.875&&dist<66.&&max(abs(p.x),abs(p.z))<81.8){
     float contact=textureLod(uContact,p.xz/164.+.5,0.).r;
@@ -299,8 +270,33 @@ void main(){
     if(fx!=7)micro*=1.-.51*weight*(1.-contact);
   }
   color+=lit*(.61+.34*corner);
-  // Apply the reflected leg for pools and puddles in the water pass, after
-  // deciding how much of the hit came from screen space or the planar view.
-  if(uMirror>1.5||uQuality<.5)color=air(color,p,V,dist);
-  frag=vec4(encodeColor(color),micro*.68);
+  receiver=vec4(0.);
+  float amount=0.;
+  if(uReflect>.5){
+    if(fx==7||micro>.002){
+      bool pool=fx==7;
+      vec3 surface=waterNormal(p.xz,dist,micro,pool);
+      float edge=pow5(1.-sat(dot(V,surface)));
+      float blur=pool?.032:mix(.324,.049,micro)+uRain*.049;
+      amount=pool?.045+.911*edge:micro*(.082+.822*edge);
+      receiver=rayProperties(surface,blur,pool?POOL:ROAD);
+    }else if(fx==1){
+      vec2 st=vec2(dot(p,cross(vec3(0.,1.,0.),face)),p.y);
+      float stain=field(st*vec2(.519,.091));
+      float beads=uRain*smoothstep(.661,.936,field(st*vec2(1.87,.973)+vec2(0.,uTime*.047)));
+      vec3 tangent=cross(vec3(0.,1.,0.),face);
+      vec3 glassN=normalize(face+tangent*(stain-.5)*.006+vec3(0.,.012*beads,0.));
+      receiver=rayProperties(glassN,.052+.036*stain+.058*beads,WINDOW);
+      amount=(.143+.694*fres)*(.87+.21*stain+.26*beads);
+    }else if(fx==17||fx==6||(mat==10&&rough<.474)){
+      bool bottle=fx==17;
+      float gloss=bottle?.095:clamp(rough*.611,.092,.499);
+      amount=bottle?.113+.57*fres:(.135+.462*fres)*(1.-.762*gloss);
+      if(fx!=6&&!bottle)amount*=.36;
+      color=max(vec3(0.),color-specularSky*(bottle?.84:.71));
+      receiver=rayProperties(N,gloss,bottle?BOTTLE:METAL);
+    }
+  }
+  if(amount<=.006)receiver=vec4(0.);
+  frag=vec4(encodeColor(color),sat(amount));
 }

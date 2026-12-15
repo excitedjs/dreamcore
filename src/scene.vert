@@ -12,11 +12,10 @@ void main(){
   vec3 p=position;
   float code=params.y;
   if(code==4.||code==5.||code==8.||code==15.){
-    float breeze=sin(dot(position.xz,vec2(.54,.34))+uTime*1.72)+.382*sin(uTime*2.61-position.z);
     float power=code==8.?.088:code==4.?.046:code==15.?.027*(1.-uv.y):.023;
     if(code==4.&&params.x== -1.)power*=params.z;
-    if(code==4.&&params.x== -3.)power=(params.z>3.5?.12:.052)*clamp((1.-uv.y)*1.32,0.,1.);
-    p.xz+=vec2(.72,.52)*power*(breeze+uRain*.63)*(1.+.57*uRain);
+    if(code==4.&&params.x== -3.)power=canopyPower(params.z,uv.y);
+    p.xz+=windOffset(position,power,uTime,uRain);
   }
   if(code==16.){
     float x=corner.x,t=corner.y;

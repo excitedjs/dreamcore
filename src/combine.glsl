@@ -1,8 +1,7 @@
 in vec2 vUV;
 out vec4 frag;
-uniform sampler2D uMain,uDepth,uAO,uBloom,uReflection,uFog;
-uniform sampler2D uPrevious,uWaterDepth;
-uniform mat4 uWaterVP;
+uniform sampler2D uMain,uDepth,uAO,uBloom,uFog;
+uniform sampler2D uPrevious,uSurface,uRays;
 uniform float uWeight,uNightGain;
 uniform vec2 uClip,uAOsize;
 uniform float uShowAO,uReflect;
@@ -55,118 +54,47 @@ float obscurance(vec2 uv,float z){
   }
   return 1.-strength/weight;
 }
-// Trace a reflection ray against the current frame's depth field. Refine a hit
-// by binary search. Rays that leave the camera frustum use the mirrored view.
-vec4 traceRay(vec3 origin,vec3 dir,float jitter,out float hitDistance){
-  hitDistance=0.;
-  float stepSize=uQuality>2.5?.055:.115;
-  float distance=(uQuality>2.5?.067:.131)+jitter*stepSize;
-  float prev=.0;
-  float offset=.0;
-  #ifdef FAST
-  const int steps=14;
-  #else
-  int steps=uQuality>2.5?49:27;
-  #endif
-  for(int i=0;i<steps;i++){
-    vec4 clip=uVP*vec4(origin+dir*distance,1.);
-    vec2 uv=.5+.5*clip.xy/clip.w;
-    if(min(uv.x,uv.y)<.002||max(uv.x,uv.y)>.998||clip.w<.01)break;
-    float sceneDepth=linearZ(textureLod(uDepth,uv,0.).x);
-    float dz=clip.w-sceneDepth;
-    if(dz>=.0 && dz<.19+stepSize*2.16&&prev<0.){
-      float lo=offset,hi=distance;
-      for(int j=0;j<6;j++){
-        float mid=(lo+hi)*.5;
-        vec4 q=uVP*vec4(origin+dir*mid,1.);
-        vec2 t=q.xy/q.w*.5+.5;
-        if(q.w>linearZ(textureLod(uDepth,t,0.).x)){hi=mid;uv=t;}else lo=mid;
-      }
-      hitDistance=hi;
-      vec2 fade=1.-smoothstep(vec2(.351),vec2(.5),abs(uv-.5));
-      return vec4(decodeColor(textureLod(uMain,uv,0.).rgb),fade.x*fade.y*.76);
-    }
-    prev=dz;
-    offset=distance;
-    distance+=stepSize;
-    #ifdef FAST
-    stepSize*=1.39;
-    #else
-    stepSize*=uQuality>2.5?1.13:1.213;
-    #endif
+// Upsample the one-bounce radiance with the actual receiver at each tap.
+// Ignore an adjacent wall, a differently oriented pane or the far side of
+// a railing even if a bilinear filter would give that tap a large weight.
+vec3 resolveRay(vec3 color,vec2 uv,float z,float amount){
+  vec4 extra=texelFetch(uSurface,ivec2(gl_FragCoord.xy),0);
+  int kind=rayKind(extra);
+  if(kind==0)return color;
+  vec3 normal=rayNormal(extra);
+  ivec2 dims=textureSize(uRays,0);
+  vec2 q=uv*vec2(dims)-.5;
+  ivec2 corner=ivec2(floor(q));
+  vec2 f=fract(q);
+  vec3 sum=vec3(0.);
+  float weight=0.;
+  bool level=kind==ROAD||kind==POOL;
+  for(int i=0;i<4;i++){
+    ivec2 offset=ivec2(i&1,i>>1);
+    ivec2 k=clamp(corner+offset,ivec2(0),dims-1);
+    vec4 tap=texelFetch(uRays,k,0);
+    int code=int(tap.a*255.+.5)-1;
+    if(code<0)continue;
+    ivec2 anchor=rayPixel(k,dims)+ivec2(code%3-1,code/3-1);
+    vec4 surface=texelFetch(uSurface,anchor,0);
+    if(rayKind(surface)!=kind)continue;
+    float agreement=dot(normal,rayNormal(surface));
+    if(agreement<.74)continue;
+    float tapZ=linearZ(texelFetch(uDepth,anchor,0).x);
+    float dz=abs(tapZ-z)/(.032+z*(level?.092:.026));
+    float dn=max(.0,1.-agreement)*(level?256.:26.);
+    vec2 axis=1.-abs(f-vec2(offset));
+    float w=max(.002,axis.x*axis.y)/(1.+dz*dz+dn*dn);
+    sum+=decodeColor(tap.rgb)*w;
+    weight+=w;
   }
-  return vec4(0.);
-}
-vec2 raindrop(vec2 p){
-  vec2 cell=floor(p),xy=fract(p);
-  float h=hash(cell);
-  vec2 delta=xy-.26-.48*vec2(fract(h*317.04),fract(h*102.84));
-  float age=fract(uTime*1.142+17.*h);
-  float d=length(delta);
-  float wave=sin((d-.25*age)*128.)*(1.-smoothstep(.017,.094,abs(d-.25*age)));
-  return delta/(d+.01)*wave*(1.-age)*smoothstep(0.,.13,age);
-}
-vec3 reflectWater(vec3 diffuse,vec3 p,float micro,float z){
-  vec3 ray=normalize(p-uEye);
-  bool pool=micro>.9;
-  float gloss=pool?1.:clamp(micro/.68,0.,1.);
-  vec2 xy=p.xz;
-  float j=fract(hash(floor(vUV*uSize))+.61803399*uFrame);
-  float t=uTime;
-  vec2 wave=vec2(textureLod(uNoise,xy*.172+t*.015,0.).r,textureLod(uNoise,xy.yx*.259-t*.018,0.).r)-.5;
-  vec2 tiny=vec2(textureLod(uNoise,xy*.753,0.).r,textureLod(uNoise,xy.yx*1.842,0.).r)-.5;
-  vec2 shift=wave*.0037+tiny*mix(.057,.0068,gloss);
-  if(pool)shift=surfaceWave(xy,z).xz;
-  if(uRain>.004&&z<42.)shift+=.056*uRain*(raindrop(xy*2.41)+raindrop(xy*3.31+17.13));
-  vec3 N=normalize(vec3(shift.x,1.,shift.y));
-  vec3 dir=reflect(ray,N);
-  vec2 baseUV=vec2(vUV.x,1.-vUV.y);
-  vec2 uv=baseUV+shift;
-  // A reflected camera supplies geometry that is behind the viewer. Project
-  // the wave ray into that depth map and intersect twice for parallax.
-  if(uQuality>1.5){
-    vec4 start=uWaterVP*vec4(p,1.),delta=uWaterVP*vec4(dir,0.);
-    uv=baseUV;
-    for(int i=0;i<2;i++){
-      float depth=linearZ(textureLod(uWaterDepth,uv,0.).r);
-      float travel=clamp((depth-start.w)/max(.1,delta.w),0.,112.);
-      vec4 reflectPoint=start+delta*travel;
-      vec2 lookup=reflectPoint.xy/max(.024,reflectPoint.w)*.5+.5;
-      uv=mix(uv,lookup,i==0?.891:.721);
-    }
-    vec2 spill=abs(uv-.5);
-    uv=mix(uv,baseUV, smoothstep(.482,.526,max(spill.x,spill.y)));
-  }
-  float roughLevel=pool?.124+1.26*length(shift):.12+4.42*(1.-gloss)+uRain*.692;
-  float lod=uQuality>1.5?min(4.25,roughLevel*min(1.,z*.243+.19)):0.;
-  vec3 mirror=decodeColor(textureLod(uReflection,uv,lod).rgb);
-  float confidence=0.,hitDistance=0.;
-  if(gloss>.28&&z<48.){
-    vec4 hit=traceRay(p+vec3(0.,pool?.018:.029,0.),dir,j,hitDistance);
-    confidence=hit.a*(1.-smoothstep(.25,2.31,lod))*(pool?.752:.862);
-    mirror=mix(mirror,hit.rgb,confidence);
-  }
-  #ifndef FAST
-  if(gloss>.038){
-    float sceneZ=textureLod(uWaterDepth,uv,0.).r;
-    float start=(uWaterVP*vec4(p,1.)).w;
-    float projected=(uWaterVP*vec4(dir,0.)).w;
-    float range=clamp((linearZ(sceneZ)-start)/max(.06,projected),0.,154.);
-    bool sky=sceneZ>.999999;
-    // A miss sees sky. Only ground-level haze lies in front of that sky.
-    float leg=mix(sky?91.:range,hitDistance,confidence);
-    if(uQuality>1.5){
-      vec4 mist=integrateAir(p,dir,leg,sky,j,true);
-      mirror=mirror*mist.a+mist.rgb;
-    }else{
-      mirror=air(mirror,p+dir*leg*.5,-dir,leg);
-    }
-  }
-  #endif
-  float f=pow(1.-sat(-dot(ray,N)),5.);
-  float reflectivity=gloss*(pool?.052+.904*f:.096+.801*f);
-  vec3 surface=mix(diffuse,mirror,reflectivity);
-  return surface;
+  if(weight<.0001)return color;
+  vec3 light=sum/weight;
+  amount*=smoothstep(.0001,.018,weight);
+  if(level)return mix(color,light,amount);
+  if(kind==WINDOW)return color+vec3(.894,.984,1.)*light*amount;
+  if(kind==BOTTLE)return color+vec3(.932,1.,.949)*light*amount;
+  return color+light*amount;
 }
 vec3 grade(vec3 c){
   // Soft highlight shoulder, warm black point and a restrained cyan shadow grade.
@@ -189,13 +117,17 @@ void main(){
   float depth=texture(uDepth,uv).r,z=linearZ(depth);
   vec3 color=decodeColor(layer.rgb);
   if(depth<.999999){
-    if(uReflect>.5&&layer.a>.006)color=reflectWater(color,worldPos(uv,depth),layer.a,z);
+    if(uReflect>.5&&layer.a>.006)color=resolveRay(color,uv,z,layer.a);
     if(uShowAO>.5&&z<83.)color*=obscurance(uv,z);
   }
   if(uQuality>2.5){
     vec4 fog=texelFetch(uFog,ivec2(gl_FragCoord.xy),0);
     color=color*fog.a+decodeColor(fog.rgb);
   }else if(uQuality>.5)color=scatterAir(color,uv,z);
+  else if(depth<.999999){
+    vec3 p=worldPos(uv,depth);
+    color=air(color,p,normalize(uEye-p),length(p-uEye));
+  }
   vec4 bloom=texture(uBloom,uv);
   color+=decodeColor(bloom.rgb)*(uQuality>.5?.109+.313*uLamps:.081+.143*uLamps);
   color+=bloom.a*mix(vec3(.161,.156,.136),vec3(.347,.168,.072),uDusk);

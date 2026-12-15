@@ -1,5 +1,8 @@
+#ifndef SECONDARY
 in vec2 vUV;
-out vec4 frag;
+layout(location=0) out vec4 frag;
+layout(location=1) out vec4 receiver;
+#endif
 
 // Spectral extinction with finite optical path lengths near the horizon.
 float airMass(float h){return 1./(max(0.,h)+.027*exp(-max(h,0.)*13.));}
@@ -47,7 +50,11 @@ vec3 addMoon(vec3 sky,vec3 v){
   vec3 top=cross(right,uMoon);
   vec2 q=vec2(dot(v,right),dot(v,top))/mr;
   float r=length(q);
+  #ifdef SECONDARY
+  float limb=clamp(110./uSize.y,.026,.5);
+  #else
   float limb=max(.001,.5*fwidth(r));
+  #endif
   float lunarVis=(1.-smoothstep(.02,.82,uDay))*(1.-smoothstep(.18,.91,uCloud));
   if(md>0. && lunarVis>.001){
     float rim=max(r-1.,0.);
@@ -63,8 +70,7 @@ vec3 addMoon(vec3 sky,vec3 v){
   }
   return sky;
 }
-void main(){
-  vec3 v=normalize(worldPos(vUV,1.)-uEye);
+vec3 skyRadiance(vec3 origin,vec3 v){
   float up=max(v.y,0.);
   float mu=clamp(dot(v,uSun),-1.,1.);
   float low=exp(-up*6.38);
@@ -80,7 +86,7 @@ void main(){
   float disc=smoothstep(.999947,.999968,mu);
   sky+=solar*(17.*disc+.0026/max(.00024,1.00004-mu))*smoothstep(-.013,.025,uSun.y)*(1.-grey);
 
-  vec4 density=cloudsAt(cloudDirection(uEye,v));
+  vec4 density=cloudsAt(cloudDirection(origin,v));
   float op=density.x;
   float visibility=density.y/max(.001,op);
   float height=density.z/max(.001,op);
@@ -103,5 +109,12 @@ void main(){
   float distanceFog=exp(-up*(8.32-2.2*grey));
   sky=mix(sky,horizon(v),sat(distanceFog*.884+uMist*.624));
   sky=mix(horizon(v),sky,smoothstep(-.01,.094,v.y));
-  frag=vec4(encodeColor(sky),0.);
+  return sky;
 }
+#ifndef SECONDARY
+void main(){
+  vec3 v=normalize(worldPos(vUV,1.)-uEye);
+  frag=vec4(encodeColor(skyRadiance(uEye,v)),0.);
+  receiver=vec4(0.);
+}
+#endif

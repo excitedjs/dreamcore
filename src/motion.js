@@ -3,7 +3,8 @@ import common from './common.glsl'
 
 function shader(uniforms,vertex,fragment){
   return new T.RawShaderMaterial({uniforms,side:T.DoubleSide,glslVersion:T.GLSL3,
-    vertexShader:common+'\nin vec3 position; uniform mat4 projectionMatrix, modelViewMatrix;\n'+vertex,fragmentShader:common+'\nout vec4 frag;\n'+fragment})
+    vertexShader:common+'\nin vec3 position; uniform mat4 projectionMatrix, modelViewMatrix;\n'+vertex,fragmentShader:common+'\nlayout(location=0) out vec4 frag;\nlayout(location=1) out vec4 receiver;\n'+
+      fragment.replace('void main()', 'void movingObject()')+'\nvoid main(){receiver=vec4(0.);movingObject();}'})
 }
 function drops(u){
   let n=6900
@@ -17,7 +18,6 @@ function drops(u){
   const material=shader(u,`
     uniform sampler2D uRoof;
     uniform mat4 uRoofVP;
-    uniform sampler3D uIrr;
     out float vAlpha;
     out vec3 vLight;
     void main(){

@@ -1,7 +1,6 @@
 in vec2 vUV;
 uniform sampler2D uMain,uDepth,uFog;
 uniform sampler2D uShadow;
-uniform sampler3D uIrr;
 // A second integration follows the occluded lamp field, preserving warm
 // sodium light separately from the cooler fluorescent shop lights.
 vec3 lampFog(vec2 uv){

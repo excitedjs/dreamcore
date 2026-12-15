@@ -1,10 +1,8 @@
 // UV derivatives are taken on the original unwrapped face. Sampling after a
 // random offset or a relief intersection must not change the mip level.
 uniform sampler2DArray uMaps,uNorm;
-uniform sampler2D uPaving,uRoof,uGlass;
-uniform vec4 uPaneA,uPaneB,uWindowClip;
-uniform vec2 uPaneBlend;
-uniform float uMirror;
+uniform sampler2D uPaving,uRoof;
+uniform float uReflect;
 uniform mat4 uRoofVP;
 uniform vec3 uScale[18];
 float pow5(float x){float y=x*x;return x*y*y;}
@@ -39,12 +37,12 @@ vec2 relief(vec2 start,vec2 shift,float m,float weight,vec3 v,float amount,float
   float hit=t+stepSize*delta/max(1.e-5,before-delta);
   return from+ray*clamp(hit,0.,1.);
 }
-vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,bool mirror,inout vec3 albedo){
+vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,inout vec3 albedo){
   float m=float(mat);
   bool scatter=mat==0||mat==3||mat==4||mat==7||mat==8||mat==15;
   vec2 offset=vec2(0.);
   float blend=0.;
-  if(scatter&&!mirror&&(uQuality>.5||dist<23.)){
+  if(scatter&&(uQuality>.5||dist<23.)){
     vec2 fieldUV=uv*vec2(.093,.079)+vec2(.217,.627);
     float variant=field(fieldUV)*3.27+field(fieldUV*.382)*2.46;
     vec2 a=tileShift(floor(variant));
@@ -53,7 +51,7 @@ vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,bo
     blend=smoothstep(.132,.868,fract(variant));
   }
   float texDeriv=max(dot(du,du),dot(dv,dv));
-  if(!mirror&&uQuality>.5&&dist<9.5&&mat!=10&&mat!=11&&mat!=13&&mat!=14){
+  if(uQuality>.5&&dist<9.5&&mat!=10&&mat!=11&&mat!=13&&mat!=14){
     float height=mat>=16?.00185:mat==0?.0046:mat==1?.0038:mat==2?.005:mat==3?.0022:mat==5?.0047:mat==6?.0093:mat==9?.0086:mat==12?.0016:.0046;
     height*=smoothstep(.051,.253,vt.z)*(1.-smoothstep(4.4,9.5,dist));
     float res=float(textureSize(uNorm,0).x);
@@ -75,7 +73,7 @@ vec4 materialSample(int mat,vec2 uv,vec2 du,vec2 dv,vec3 p,vec3 vt,float dist,bo
   }
   albedo*=corrected;
   vec4 data=vec4(.5,.5,.78,.5);
-  if(!mirror&&dist<72.){
+  if(dist<72.){
     data=textureGrad(uNorm,sampleCoord,du,dv);
     if(blend>.001)data=mix(data,textureGrad(uNorm,vec3(uv+offset,m),du,dv),blend);
     float strength=mat>=16?.438:mat==9?1.06:mat==0?.87:mat==3?.43:mat==6?.94:.757;
@@ -107,7 +105,7 @@ vec4 barkSample(vec3 p,vec3 dx,vec3 dy,vec3 face,float dist,float lime,inout vec
   vec3 z=textureGrad(uMaps,vec3(xyz.xy,9.),gx.xy,gy.xy).rgb;
   vec3 value=(u*w.x+v*w.y+z*w.z)*uScale[9];
   float grooves=.5;
-  if(uMirror<.5&&dist<44.){
+  if(dist<44.){
     vec4 a=textureGrad(uNorm,vec3(xyz.zy,9.),gx.zy,gy.zy);
     vec4 b=textureGrad(uNorm,vec3(xyz.xz,9.),gx.xz,gy.xz);
     vec4 c=textureGrad(uNorm,vec3(xyz.xy,9.),gx.xy,gy.xy);
@@ -178,53 +176,4 @@ vec3 directSpecular(vec3 N,vec3 V,float nv,float nl,float rough,vec3 reflectance
   float vis=.5/max(.002,gv+gl);
   vec3 F=reflectance+(1.-reflectance)*pow5(1.-vh);
   return min(vec3(5.7),F*vis*D*nl);
-}
-// The roof depth field acts as a height field for the skylight reflected by
-// windows. March the reflected direction until it meets a roof or a canopy.
-float visibleSky(vec3 p,vec3 R){
-  float sky=smoothstep(-.14,.456,R.y);
-  if(sky<=.002||uQuality<.5)return sky;
-  vec3 coord=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
-  vec3 stepDir=(uRoofVP*vec4(R,0.)).xyz*.5;
-  for(int i=0;i<6;i++){
-    float t=1.22+float(i*i)*1.22;
-    vec3 q=coord+stepDir*t;
-    float blocked=q.z-textureLod(uRoof,q.xy,0.).r;
-    if(min(q.x,q.y)>.0&&max(q.x,q.y)<1.)sky*=1.-smoothstep(.003,.029,blocked)*.772;
-  }
-  return sky;
-}
-vec3 glazing(vec3 p,vec3 face,vec3 V,float nv,float fres,vec3 room,float recess,float emission,float shade){
-  vec3 R=reflect(-V,face);
-  float sky=visibleSky(p+face*.31,R);
-  vec4 cloud=cloudsAt(cloudDirection(p,R));
-  vec3 reflection=mix(vec3(.034,.063,.066),vec3(.167,.366,.575)+cloud.r*vec3(.574,.454,.336),sky);
-  reflection=mix(reflection,vec3(.42,.311,.217),sky*uDusk*.71);
-  reflection*=(.017+.899*uDay)*(.53+.47*shade);
-  float on=smoothstep(.121,.985,uLamps*1.23+emission*.426-.274);
-  float gloss=.204+.766*fres;
-  if(uMirror<.5&&uPaneBlend.x>.0){
-    vec2 alignment=vec2(dot(face,uPaneA.xyz),dot(face,uPaneB.xyz));
-    vec2 planeDistance=abs(vec2(dot(vec4(p,1.),uPaneA),dot(vec4(p,1.),uPaneB)));
-    vec2 match=smoothstep(vec2(.978),vec2(.999),alignment)*(1.-smoothstep(vec2(.076),vec2(.219),planeDistance))*uPaneBlend;
-    float influence=max(match.x,match.y)*(1.-smoothstep(22.,32.,length(p-uEye)));
-    if(influence>.001){
-      vec2 uv=gl_FragCoord.xy/uSize;
-      vec2 warp=vec2(field(p.xy*.171+p.z*.041),field(p.yz*.192+p.x*.063))-.5;
-      uv+=warp*.0023;
-      uv.y=.5*(clamp(uv.y,.001,.999)+(match.x>match.y?0.:1.));
-      vec3 scene=decodeColor(textureLod(uGlass,uv,0.).rgb);
-      reflection=mix(reflection,scene*vec3(.895,.982,1.),influence*.935);
-      gloss=mix(gloss,.131+.72*fres,influence);
-    }
-  }
-  vec2 st=vec2(dot(p,cross(vec3(0.,1.,0.),face)),p.y);
-  float grime=field(st*vec2(.519,.091));
-  float beads=field(st*vec2(1.87,.973)+vec2(.0,uTime*.047));
-  float rain=uRain*smoothstep(.661,.936,beads);
-  vec3 behind=room*(uFill*.706+vec3(.101,.122,.141)*uDay);
-  behind+=(room*.813+vec3(.231,.158,.083))*vec3(1.39,.889,.429)*on*emission;
-  vec3 glass=reflection*gloss*(.87+.21*grime+.55*rain);
-  glass+=pow(sat(dot(R,uLight)),218.)*uKey*1.23*shade;
-  return behind*(1.-.66*fres)*recess+glass+vec3(.024,.021,.016)*uDay*grime*grime;
 }

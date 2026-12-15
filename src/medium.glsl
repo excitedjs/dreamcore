@@ -1,4 +1,4 @@
-uniform sampler3D uCloudVolume,uIrr;
+uniform sampler3D uCloudVolume;
 uniform sampler2D uShadow,uNearShadow;
 uniform mat4 uNearVP;
 uniform vec3 uNearCenter;
@@ -43,8 +43,8 @@ vec3 lampsInAir(vec4 irr,vec3 p,vec3 dir,int i,float dist){
   if(uPracticalCount>0&&dist<35.&&(i&1)==0)result+=lampMedium(p,dir)*2.887;
   return result*exp(-.029*dist)*uLamps/(1.+.48*uRain+.773*uMist);
 }
-// March only the requested segment. Both screen hits and the planar water
-// pass supply unattenuated radiance, so each leg sees its own column of air.
+// Apply the medium once on each segment, from eye to surface and from
+// the reflective surface to the first hit (or sky) along the outgoing ray.
 vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
   float leg=length(origin-uEye);
   float reach=min(z,sky?91.:129.);

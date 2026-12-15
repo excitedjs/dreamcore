@@ -10,7 +10,8 @@ uniform float uFrame;
 uniform vec3 uSun, uMoon, uLight, uKey, uFill, uHaze, uEye;
 uniform vec2 uSize;
 uniform mat4 uInvVP, uVP, uLightVP;
-uniform sampler2D uMoonTex,uNoise;
+uniform sampler2D uMoonTex;
+uniform sampler3D uIrr;
 uniform sampler2D uCloudPrevious,uCloudNext;
 uniform float uCloudBlend;
 uniform vec2 uWindDelta;
@@ -55,7 +56,6 @@ float hash(vec2 p){
   d+=dot(d,d.yzx+33.33);
   return fract((d.x+d.y)*d.z);
 }
-float noise(vec2 p){return texture(uNoise,p).r;}
 float testDepth(sampler2D map,vec3 sc){
   return step(sc.z,textureLod(map,sc.xy,0.).r);
 }
