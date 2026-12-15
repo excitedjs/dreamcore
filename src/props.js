@@ -1,10 +1,12 @@
-import {Q,PI,TAU,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
+import {Q,PI,TAU,hangingFabric,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
 const dark=0x363936,steel=0x858987,fern=0x385635
 export function tuft(x,y,z,size=.6){
   local(x,y,z,rand(0,TAU),()=>{
     const h=rand(.55,.85)*size, col=vary(0xb5cd90,rand(.69,1.24))
     card([0,h*.5,0],[size,0,0],[.08,h,0],col,'grass',FX.weed,0,[0,1,0])
     card([0,h*.46,0],[0,0,size],[0,h,0],col,'grass',FX.weed,0,[0,1,0])
+    // A third, leaning blade fan fills the gaps between the crossed cards.
+    lod(1,()=>card([size*.08,h*.4,0],[size*.57,0,size*.57],[-size*.16,h*.8,size*.12],col,'grass',FX.weed,0,[0,1,0]))
   })
 }
 export function verge(x,z,w,d,num=24){
@@ -21,7 +23,15 @@ function branchLeaves(x,y,z,diameter,base,shrub=false){
   const V=vmul(vadd(vmul(dy,Math.cos(rot)),vmul(dx,-Math.sin(rot))),w*.94)
   const leaf=shrub?pick([0x75b079,0x568b73,0x83b075]):pick([0x91b98d,0xabbe94,0xbfc67d,0x90bc81,0xc6cc89])
   const col=vary(leaf,rand(.74,1.15)*(.93+.16*norm[1]))
-  card([x,y,z],U,V,col,-3,FX.leaf,0,norm)
+  // Overlapping smaller sprays make the edge of each crown irregular while
+  // retaining the original random draws and the existing leaf atlas.
+  const p=[x,y,z]
+  card(p,vmul(U,.82),vmul(V,.82),col,-3,FX.leaf,0,norm)
+  lod(1,()=>{
+    const u=vmul(U,.52),v=vmul(V,.56)
+    card(vadd(p,vadd(vmul(U,.26),vmul(V,.13))),u,v,col,-3,FX.leaf,0,norm)
+    card(vadd(p,vadd(vmul(U,-.24),vmul(V,-.15))),vmul(v,.92),vmul(u,-1.05),col,-3,FX.leaf,0,norm)
+  })
 }
 export function bush(x,y,z,s=1){
   for(let i=0;i<15;i++){
@@ -48,6 +58,13 @@ export function tree(x,z,h=9,width=1,coarse=false){
       const a=rand(0,TAU)
       rod([x,.28,z],[x+Math.cos(a)*r*2.3,.04,z+Math.sin(a)*r*2.3],r*.8,0x9b9676,9,6,r*.16)
     }
+    // Shallow buttress roots merge the trunk into the ground without adding
+    // collision or expanding the planted footprint.
+    lod(1,()=>{for(let i=0;i<4;i++){
+      const a=i*TAU/4+x*.37+z*.19
+      rod([x+Math.cos(a)*r*.5,.32,z+Math.sin(a)*r*.5],
+        [x+Math.cos(a)*r*2.05,.025,z+Math.sin(a)*r*2.05],r*.38,0x92866d,M.bark,5,r*.04,0,0,false)
+    }})
     lod(1,()=>{for(let i=0;i<6;i++)tuft(x+rand(-.45,.45),.06,z+rand(-.45,.45),rand(.2,.61))})
   }
   const turns=coarse?5:7
@@ -62,6 +79,12 @@ export function tree(x,z,h=9,width=1,coarse=false){
     if(!coarse)for(let j=0;j<3;j++){
       const side=vadd(end,[rand(-.132,.132)*h*width,rand(-.136,.111)*h,rand(-.136,.136)*h*width])
       rod(mid,side,r*.19,bark,9,4,r*.013,0,0,false)
+      lod(1,()=>{
+        const axis=vsub(side,mid),out=unit([axis[0],0,axis[2]])
+        const fork=vadd(mid,vmul(axis,.68))
+        const tip=vadd(side,[out[2]*h*.055,h*.035,-out[0]*h*.055])
+        rod(fork,tip,r*.065,bark,M.bark,4,r*.008,0,0,false)
+      })
     }
     for(let j=0;j<(coarse?5:14);j++){
       const extent=(j===0?.02:.123)*h
@@ -71,9 +94,17 @@ export function tree(x,z,h=9,width=1,coarse=false){
   }
 }
 export function grove(x,z,w,d,count,h=8){
-  flat(x,.02,z,w,d,0x707341,M.soil)
+  const raised=Math.abs(x)<10&&z>0
+  flat(x,raised?.075:.02,z,w,d,0x939464,M.soil)
   verge(x,z,w,d,Math.min(230,w*d*.62))
-  for(let i=0;i<count;i++)tree(x+rand(-w*.44,w*.44),z+rand(-d*.44,d*.44),rand(h*.68,h*1.25),rand(.72,1.08))
+  for(let i=0;i<count;i++){
+    const a=rand(-.44,.44),b=rand(-.44,.44),height=rand(h*.68,h*1.25),spread=rand(.72,1.08)
+    if(raised){
+      const Z=z+((i+.5+b*.39)/count-.5)*d
+      const landmark=z<18&&i===1
+      tree(x+w*a*.49,Z,landmark?12.92:height,landmark?1.31:spread)
+    }else tree(x+w*a,z+d*b,height,spread)
+  }
   for(let i=0;i<count*2;i++)bush(x+rand(-w*.45,w*.45),.04,z+rand(-d*.45,d*.45),rand(.6,1.82))
 }
 export function lamp(x,z,yaw=0,height=5.25){
@@ -140,8 +171,8 @@ export function bench(x,z,yaw=0){
       box(a,.235,0,.112,.48,.51,0x858477,7)
       rod([a,.25,-.18],[a,.92,-.31],.037,dark,10)
     }
-    for(let i=0;i<5;i++)box(0,.454,-.23+i*.115,2.06,.06,.102,vary(paint),12)
-    for(let i=0;i<3;i++)box(0,.62+i*.125,-.193-i*.026,2.06,.105,.048,vary(paint),12)
+    for(let i=0;i<5;i++)box(0,.454,-.23+i*.115,2.06,.06,.102,vary(paint),M.wood)
+    for(let i=0;i<3;i++)box(0,.62+i*.125,-.193-i*.026,2.06,.105,.048,vary(paint),M.wood)
     solid(0,.42,0,2,.9,.53)
   })
 }
@@ -182,19 +213,15 @@ export function laundry(x,y,z,length,angle=0){
     wire([-length/2,0,0],[length/2,0,0],.126,.011,0x484337)
     const count=Math.floor(length/1.08)
     for(let i=0;i<count;i++){
-      const t=(i+.55)/count, a=(t-.5)*length, b=-.5*t*(1-t)
+      const t=(i+.55)/count, a=(t-.5)*length
       const shirt=rand()<.56
       const w=rand(.64,.96),h=shirt?w*1.26:rand(.68,1.44)
       const col=pick([0xd8d2ab,0xb8cbd6,0xd9dfd5,0xb24c47,0x517578,0x9da994,0x345381,0xc6a17e])
-      if(shirt){
-        panel(a,b-h*.5,0,w,h,'shirt',col,FX.fabric)
-      }else{
-        for(let j=0;j<7;j++){
-          const x=a-w/2+w*j/7,dx=w/7
-          quad([x,b-h,.09*Math.sin(j*1.98)],[x+dx,b-h,.09*Math.sin((j+1)*1.98)],[x+dx,b,0],[x,b,0],vary(col,j%2?.925:1),-1,8,0,[j/7,0,(j+1)/7,1])
-        }
+      hangingFabric(a,length,w,h,col,shirt,i*2.84+x*.61+z*.41)
+      for(const side of [-1,1]){
+        const xx=a+side*w*(shirt?.172:.358),u=xx/length+.5
+        box(xx,-.504*u*(1-u),.012,.029,.091,.035,0xc2986e,M.wood)
       }
-      for(let s of [-1,1])box(a+s*w*.183,b,.012,.035,.105,.035,0xc2986e)
     }
   })
 }

@@ -61,9 +61,11 @@ await browserTest(async p=>{
     // Offset all shadow lookups outside the light frustum for one frame.
     const vp=v.u.uLightVP.value
     vp.elements[12]+=20
+    v.u.uNearVP.value.elements[12]+=20
     v.cameraPass(v.camera,v.main,false)
     const streetShadow=difference(a,pixels(v.main))
     vp.elements[12]-=20
+    v.u.uNearVP.value.elements[12]-=20
     v.render(s)
     const control=difference(a,pixels(v.main))
     const low=[]
@@ -87,4 +89,3 @@ await browserTest(async p=>{
   assert(result.low.every(n=>n>150))
   assert(result.classroomDrops<5,'Rain below classroom roof')
 },{width:960,height:540})
-

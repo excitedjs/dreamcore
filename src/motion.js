@@ -17,7 +17,9 @@ function drops(u){
   const material=shader(u,`
     uniform sampler2D uRoof;
     uniform mat4 uRoofVP;
+    uniform sampler3D uIrr;
     out float vAlpha;
+    out vec3 vLight;
     void main(){
       float i=position.x;
       float v=hash(vec2(i,4.));
@@ -26,17 +28,23 @@ function drops(u){
       vec3 range=vec3(31.,19.,31.);
       vec3 velocity=vec3(1.037,-vel,.517);
       vec3 p=mod(base*range+velocity*uTime-uEye,range)+uEye-range*vec3(.5,.264,.5);
-      p+=velocity*(position.y*.019);
+      float gust=.63*sin(uTime*.81+.128*p.z)+.37*cos(.106*p.x-uTime*.71);
+      p.x+=.546*gust;
+      velocity.x+=gust*.85;
+      p+=velocity*(position.y*.016);
+      vec2 glow=textureLod(uIrr,(p+vec3(82.,.085,82.))/vec3(164.,25.5,164.),0.).zw;
+      vLight=(vec3(1.,.72,.39)*glow.x*glow.x+vec3(.68,.94,.83)*glow.y*glow.y)*uLamps;
       vec3 c=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
       float roof=texture(uRoof,c.xy).r;
       float dist=length(p-uEye);
       float w=smoothstep(.347,1.546,dist)*(1.-smoothstep(11.,16.,dist));
-      vAlpha=w*(.159+.196*v)*uRain*step(c.z-.001,roof)*(1.-.19*position.y);
+      vAlpha=w*(.128+.193*v)*uRain*step(c.z-.001,roof)*(1.-.27*position.y);
       gl_Position=uVP*vec4(p,1.);
     }`,`
     in float vAlpha;
+    in vec3 vLight;
     void main(){
-      frag=vec4(mix(vec3(.32,.39,.47),vec3(.846,.907,.939),uDay),vAlpha);
+      frag=vec4(mix(vec3(.25,.33,.42),vec3(.846,.907,.939),uDay)+vLight*1.16,vAlpha);
     }`)
   material.transparent=true;material.depthWrite=false
   material.blendSrcAlpha=T.ZeroFactor;material.blendDstAlpha=T.OneFactor;material.blending=T.CustomBlending
@@ -44,6 +52,50 @@ function drops(u){
   const lines=new T.LineSegments(geom,material)
   lines.frustumCulled=false;lines.renderOrder=6
   return lines
+}
+function splashes(u){
+  const geom=new T.BufferGeometry(),count=1320,points=new Float32Array(count*9)
+  for(let i=0;i<count;i++)for(let j=0;j<3;j++){
+    points[9*i+3*j]=i+1
+    points[9*i+3*j+1]=j
+  }
+  geom.setAttribute('position',new T.BufferAttribute(points,3))
+  const mat=shader(u,`
+    uniform sampler2D uRoof;
+    uniform mat4 uRoofVP;
+    out float vAlpha;
+    void main(){
+      float i=position.x,j=position.y;
+      float cycle=2.71*uTime+hash(vec2(i,12.03));
+      vec2 key=vec2(i,floor(cycle)+42.);
+      vec2 seed=vec2(hash(key),hash(key.yx+.873));
+      vec2 point=mod(seed*22.-uEye.xz,22.)+uEye.xz-11.;
+      vec3 top=(uRoofVP*vec4(point.x,.0,point.y,1.)).xyz*.5+.5;
+      float depth=textureLod(uRoof,top.xy,0.).r;
+      float y=(top.z-depth)/(-.5*uRoofVP[1][2]);
+      float h=hash(vec2(i,j+6.41));
+      float t=fract(cycle)*.369;
+      float angle=h*PI*2.;
+      float rise=(.739+.535*h)*t-4.905*t*t;
+      vec2 offset=vec2(cos(angle),sin(angle))*t*(.208+.317*h);
+      vec3 p=vec3(point.x+offset.x,y+.007+max(.0,rise),point.y+offset.y);
+      float d=length(p-uEye);
+      float strength=(1.-smoothstep(6.61,11.,d))*smoothstep(.6,1.53,d);
+      vAlpha=strength*smoothstep(.0,.029,rise)*uRain*(.204+.281*h);
+      gl_Position=uVP*vec4(p,1.);
+      gl_PointSize=clamp(.014*uSize.y/max(.1,d),1.,4.);
+    }`,`
+    in float vAlpha;
+    void main(){
+      float shape=1.-smoothstep(.137,.5,length(gl_PointCoord-.5));
+      frag=vec4(mix(vec3(.38,.444,.516),vec3(.81,.89,.93),uDay),vAlpha*shape);
+    }`)
+  mat.transparent=true;mat.depthWrite=false
+  mat.blending=T.CustomBlending;mat.blendSrc=T.SrcAlphaFactor;mat.blendDst=T.OneMinusSrcAlphaFactor
+  mat.blendSrcAlpha=T.ZeroFactor;mat.blendDstAlpha=T.OneFactor
+  const obj=new T.Points(geom,mat)
+  obj.frustumCulled=false;obj.renderOrder=6
+  return obj
 }
 function pollen(u){
   const geom=new T.BufferGeometry()
@@ -108,7 +160,7 @@ function swifts(u){
 }
 export class Motion{
   constructor(scene,clocks,u){
-    this.rain=drops(u);this.dust=pollen(u);this.birds=swifts(u)
+    this.rain=new T.Group();this.rain.add(drops(u),splashes(u));this.dust=pollen(u);this.birds=swifts(u)
     scene.add(this.rain,this.dust,this.birds)
     this.hands=[]
     for(const [x,y,z,a,r] of clocks){

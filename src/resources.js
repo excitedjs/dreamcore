@@ -14,16 +14,28 @@ async function texture(key,tile=false,ani=2){
   map.needsUpdate=true
   return map
 }
-async function arrayTexture(name,size,count=16){
+async function arrayTexture(name,size,count=scales.length){
   const canvas=document.createElement('canvas')
   canvas.width=canvas.height=size
   const ctx=canvas.getContext('2d',{willReadFrequently:true})
   const data=new Uint8Array(size*size*4*count)
   ctx.imageSmoothingQuality='high'
-  const maps=await Promise.all(Array.from({length:count},(_,i)=>image(name+i)))
-  for(let i=0;i<count;i++){
-    ctx.drawImage(maps[i],0,0,size,size)
-    data.set(ctx.getImageData(0,0,size,size).data,i*size*size*4)
+  // Decode only a few layers at once, packing height after colour-space
+  // conversion to avoid premultiplying the tangent-space normal components.
+  for(let first=0;first<count;first+=4){
+    const layers=Array.from({length:Math.min(4,count-first)},(_,k)=>first+k)
+    const colour=await Promise.all(layers.map(i=>image(name+i)))
+    const heights=name==='n'?await Promise.all(layers.map(i=>image('h'+i))):null
+    for(const [k,i] of layers.entries()){
+      ctx.drawImage(colour[k],0,0,size,size)
+      const pixels=ctx.getImageData(0,0,size,size).data
+      if(heights){
+        ctx.drawImage(heights[k],0,0,size,size)
+        const height=ctx.getImageData(0,0,size,size).data
+        for(let j=0;j<pixels.length;j+=4)pixels[j+3]=height[j]
+      }
+      data.set(pixels,i*size*size*4)
+    }
   }
   const atlas=new T.DataArrayTexture(data,size,size,count)
   atlas.minFilter=T.LinearMipmapLinearFilter
@@ -32,14 +44,51 @@ async function arrayTexture(name,size,count=16){
   atlas.generateMipmaps=true;atlas.anisotropy=4;atlas.needsUpdate=true
   return atlas
 }
-async function irradiance(){
-  const v=atob(assets['irradiance.gz'])
+async function inflate(name){
+  const v=atob(assets[name+'.gz'])
   const payload=new Uint8Array(v.length)
   for(let i=0;i<v.length;i++)payload[i]=v.charCodeAt(i)
   const compressed=new Blob([payload]).stream()
   const buffer=await new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+  return new Uint8Array(buffer)
+}
+// A small high-pass rank texture. Neighbours preferentially receive
+// complementary sample offsets without a regular checkerboard or stripe.
+function dither(){
+  const w=128,n=w*w,values=new Float32Array(n)
+  let state=27877
+  const keys=Uint16Array.from({length:n},(_,i)=>i)
+  for(let i=0;i<n;i++)values[i]=(state=(Math.imul(state,1664525)+1013904223)>>>0)/4294967296
+  const scratch=new Float32Array(n)
+  for(let pass=0;pass<6;pass++){
+    for(let i=0;i<n;i++){
+      const l=(i+1)&127|(i&~127),r=(i-1)&127|(i&~127),mask=n-1
+      const orthogonal=values[l]+values[r]+values[(i+w)&mask]+values[(i-w)&mask]
+      const diagonal=values[(l+w)&mask]+values[(l-w)&mask]+values[(r+w)&mask]+values[(r-w)&mask]
+      scratch[i]=values[i]-.127*orthogonal-.079*diagonal
+    }
+    keys.sort((a,b)=>scratch[a]-scratch[b])
+    for(let i=0;i<n;i++)values[keys[i]]=i/n
+  }
+  const tex=new T.DataTexture(Uint8Array.from(values,x=>Math.floor(x*256)),w,w,T.RedFormat)
+  tex.wrapS=tex.wrapT=T.RepeatWrapping
+  tex.magFilter=tex.minFilter=T.NearestFilter;tex.needsUpdate=true
+  return tex
+}
+async function cloudVolume(){
+  const data=await inflate('cloudvolume')
+  if(data.length!==96**3*2)throw Error('云层数据不完整')
+  const volume=new T.Data3DTexture(data,96,96,96)
+  volume.format=T.RGFormat
+  volume.minFilter=volume.magFilter=T.LinearFilter
+  volume.wrapS=volume.wrapT=volume.wrapR=T.RepeatWrapping
+  volume.needsUpdate=true
+  return volume
+}
+async function irradiance(){
+  const buffer=await inflate('irradiance')
   if(buffer.byteLength!==164*34*164*4)throw Error('光照数据不完整')
-  const volume=new T.Data3DTexture(new Uint8Array(buffer),164,34,164)
+  const volume=new T.Data3DTexture(buffer,164,34,164)
   volume.format=T.RGBAFormat
   volume.minFilter=volume.magFilter=T.LinearFilter;volume.needsUpdate=true
   return volume
@@ -67,9 +116,9 @@ function noise(){
   return tex
 }
 export async function resources(compact=false){
-  const [uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudTex,uMoonTex,uGreyTex,uContact]=await Promise.all([
-    arrayTexture('m',compact?512:1024),arrayTexture('n',compact?256:512),irradiance(),
-    texture('atlas',false,4),texture('canopy'),texture('clouds',true),texture('luna',true),texture('overcast',true),texture('contact')
+  const [uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,visibility]=await Promise.all([
+    arrayTexture('m',compact?640:1280),arrayTexture('n',compact?512:1024),irradiance(),
+    texture('atlas',false,4),texture('canopy',false,4),cloudVolume(),texture('luna',true),texture('contact'),texture('paving'),inflate('corners')
   ])
-  return {uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudTex,uMoonTex,uGreyTex,uContact,uNoise:noise()}
+  return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,uDither:dither(),uNoise:noise()}
 }

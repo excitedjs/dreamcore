@@ -12,18 +12,22 @@ vec3 aa(vec2 uv){
   float se=luma(sampleColor(uv+pixel*vec2(1.,1.)));
   float L=luma(center);
   float low=min(L,min(min(nw,ne),min(sw,se))),high=max(L,max(max(nw,ne),max(sw,se)));
-  if(high-low<max(.056,high*.122))return center;
+  if(high-low<max(.056,high*.122)){
+    float delta=L-(nw+ne+sw+se)*.25;
+    return center+clamp(delta*.217,-.014,.014);
+  }
   vec2 dir=vec2(-nw-ne+sw+se,nw+sw-ne-se);
   float reduce=max(.006,(nw+ne+sw+se)*.027);
   dir=clamp(dir/(min(abs(dir.x),abs(dir.y))+reduce),-6.,6.)*pixel;
   vec3 a=.5*(sampleColor(uv+dir*-.16667)+sampleColor(uv+dir*.16667));
   vec3 b=.5*a+.25*(sampleColor(uv+dir*.5)+sampleColor(uv-dir*.5));
   float ll=luma(b);
-  return ll>high||ll<low?a:b;
+  vec3 aa=ll>high||ll<low?a:b;
+  return mix(center,aa,uQuality>.5?.52:.913);
 }
 void main(){
   vec3 col=aa(vUV);
   float grain=hash(gl_FragCoord.xy+floor(uTime*17.));
-  col+=(grain-.5)*.021;
+  col+=(grain-.5)*.0105;
   frag=vec4(col,1.);
 }

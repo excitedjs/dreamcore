@@ -6,9 +6,11 @@
   "private": true,
   "scripts": {
     "build": "node tools/build.mjs",
-    "bake": "node tools/trace.mjs 256",
+    "bake": "node tools/trace.mjs 256 && node tools/vertexao.mjs",
     "test:walk": "node tools/walk.mjs",
+    "test:sky": "node tools/build.mjs --test && node tools/skycheck.mjs",
     "test:night": "node tools/build.mjs --test && node tools/night.mjs",
+    "test:optics": "node tools/build.mjs --test && node tools/optics.mjs",
     "test:effects": "node tools/build.mjs --test && node tools/effects.mjs",
     "test": "node tools/check.mjs"
   },

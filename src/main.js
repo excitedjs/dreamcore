@@ -15,7 +15,7 @@ body.classList.toggle('touch',touch)
 const state=new Atmosphere(),sound=new Soundscape()
 let view,walker,renderer,playing=false,opened='',drag=null,locked=false,ignoreUnlock=false
 let autoQuality=true,active=false,pendingPhoto=false,sounding=false
-let fps=0,count=0,slowFrames=0,lastMeasure=0,lastTime=0
+let fps=0,count=0,slowFrames=0,fastFrames=0,attemptedHigh=false,lastMeasure=0,lastTime=0
 let contextPending=false,lostTimer=0,readyOnce=false
 const startQ=touch?0:1
 const by=(key,fn)=>document.querySelectorAll('[data-'+key+']').forEach(el=>fn(el,+el.dataset[key]))
@@ -180,7 +180,7 @@ function controls(){
   by('night',(el,n)=>el.onclick=()=>{state.nightGain=n;updatePanel()})
   by('weather',(el,n)=>el.onclick=()=>weather(n))
   by('q',(el,n)=>el.onclick=()=>{
-    autoQuality=n===-1;slowFrames=0;lastMeasure=0
+    autoQuality=n===-1;slowFrames=fastFrames=0;attemptedHigh=false;lastMeasure=0
     view.setQuality(autoQuality?startQ:n)
     updatePanel()
   })
@@ -293,7 +293,11 @@ function adaptive(now){
   count=0;lastMeasure=now
   if(autoQuality){
     slowFrames=fps<31?slowFrames+1:0
-    if(slowFrames>=2){
+    fastFrames=fps>=54?fastFrames+1:0
+    if(!touch&&!attemptedHigh&&view.quality===1&&view.scale===1&&fastFrames>=3){
+      attemptedHigh=true;fastFrames=0
+      view.setQuality(2)
+    }else if(slowFrames>=2){
       if(view.quality>0&&view.scale===1&&fps>20){
         view.scale=.853;view.size(innerWidth,innerHeight)
       }else if(view.quality>0)view.setQuality(view.quality-1)

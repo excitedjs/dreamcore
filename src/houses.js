@@ -1,3 +1,7 @@
+import {stockShelves} from './stock.js'
+import {merchandise} from './merchandise.js'
+import {roofDetail} from './rooftops.js'
+import {shopLettering} from './lettering.js'
 import {Q,PI,TAU,local,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,M,FX} from './geometry.js'
 import {tuft,verge,tree,bush,pot,bicycle,awning,bench,laundry,notice,lamp} from './props.js'
 
@@ -42,14 +46,30 @@ function windowUnit(x,y,z,w,h,far=false,bars=false,lampChance=.36){
 }
 function aircon(x,y,z){
   const c=vary(0xcac9b9)
-  box(x,y,z,.87,.563,.41,c,3)
-  panel(x-.12,y,z+.209,.505,.497,'grille')
-  panel(x+.29,y+.13,z+.209,.138,.062,-1,0x265d6d)
+  // Folded, weathered enamel casing; the service cover is on the right.
+  box(x,y,z,.87,.563,.41,c,M.paint,FX.metal)
+  panel(x-.12,y,z+.206,.505,.497,M.iron,0x343c3a)
+  panel(x+.29,y+.13,z+.207,.138,.062,-1,0x365965)
   for(let k of [-1,1]){
-    box(x+.35*k,y-.321,z,.045,.061,.548,metal,10)
-    rod([x+k*.35,y-.316,z+.2],[x+k*.35,y-.56,z-.21],.02,metal,10,4)
+    box(x+.35*k,y-.321,z,.045,.061,.548,0x716b5d,M.iron,FX.metal)
+    rod([x+k*.35,y-.316,z+.2],[x+k*.35,y-.56,z-.21],.02,0x716b5d,M.iron,4,.02,FX.metal)
   }
-  tube([[x+.43,y-.075,z],[x+.605,y-.116,z],[x+.62,y-.54,z-.106],[x+.513,y-.627,z-.235]],.032,0xc0b591,7,5)
+  tube([[x+.43,y-.075,z],[x+.605,y-.116,z],[x+.62,y-.54,z-.106],[x+.513,y-.627,z-.235]],.032,0xb5aa8e,M.paint,5)
+  lod(1,()=>{
+    // Dark condenser fins and a raised circular wire guard over the fan.
+    for(let i=0;i<9;i++)panel(x-.12,y-.19+i*.047,z+.209,.46,.008,M.iron,0x56605a,FX.metal)
+    loop(x-.12,y,z+.225,.205,.008,0x777e74,true,12)
+    for(let i=-2;i<=2;i++){
+      const dy=i*.068, half=Math.sqrt(.198*.198-dy*dy)
+      rod([x-.12-half,y+dy,z+.226],[x-.12+half,y+dy,z+.226],.0045,0x8b8f80,M.iron,4,.0045,FX.metal,0,false)
+    }
+    // Narrow joints, fasteners and cable stay visible only at close range.
+    panel(x+.202,y,z+.208,.008,.49,-1,0x86877a)
+    panel(x+.31,y-.185,z+.208,.18,.006,-1,0x929286)
+    for(const dx of [-.39,.39])for(const dy of [-.24,.24])
+      panel(x+dx,y+dy,z+.208,.012,.012,-1,0x555b53,FX.metal)
+    tube([[x+.435,y-.14,z-.025],[x+.565,y-.2,z-.035],[x+.57,y-.51,z-.13],[x+.5,y-.6,z-.22]],.009,0x383a34,-1,4)
+  })
 }
 function balcony(x,y,z,w,level){
   const paint=pick([0x628274,0xafb39c,0xbfb097,0x87978d,0x586f67])
@@ -194,6 +214,7 @@ export function house(x,z,yaw,num,levels=5,slots=9,far=false,depth=10.2){
       for(let k=0;k<6;k++)rod([xx-.8+k*.323,hh,-.28],[xx-.8+k*.323,hh,.88],.013,dark,-1,4)
     }
   })
+  if(far)roofDetail(x,z,yaw,levels,slots,depth)
 }
 function bottles(x,y,z,rows,num){
   for(let k=0;k<rows;k++)for(let j=0;j<num;j++){
@@ -208,10 +229,10 @@ function bottles(x,y,z,rows,num){
 }
 function cooler(x,z){
   local(x,.09,z,0,()=>{
-    block(0,.412,0,1.512,.821,.818,0xd3dad3,3)
+    block(0,.412,0,1.512,.821,.818,0xd3dad3,12)
     box(0,.721,0,1.56,.1,.846,0x307e86,10)
     for(let k of [-.373,.373]){
-      box(k,.864,0,.714,.063,.739,0xa7b9b8,3)
+      box(k,.864,0,.714,.063,.739,0xa7b9b8,10)
       box(k,.92,.281,.21,.063,.04,0x445351,10)
     }
     panel(0,.433,.413,1.153,.293,'fridge')
@@ -235,7 +256,7 @@ export function shop(){
     block(0,3.786,0,w+.62,.256,d+.81,0x898773,7)
     box(0,3.981,0,w+.33,.16,d+.666,green,10)
     box(0,3.563,3.467,7.236,1.372,.237,0x65251c,10)
-    panel(0,3.563,3.601,7.183,1.331,'shopSign',0xffffff,12,.431)
+    shopLettering(0,3.563,3.601,7.183,1.331)
     awning(0,3.001,3.265,9.523,1.751,true)
     for(let k of [-1,1]){
       box(k*2.362,3.109,3.585,.067,.21,1.051,metal,10)
@@ -254,7 +275,7 @@ export function shop(){
       windowUnit(.792,1.691,.035,2.911,1.484,false,true,.85)
       panel(-1.788,1.849,.062,1.077,1.627,'ad0')
       panel(2.703,2.008,.068,.574,1.802,'phone',0xffffff,12,.74)
-      panel(0,3.083,.063,3.694,.777,'shopSign',0xffffff,9)
+      shopLettering(0,3.083,.063,3.694,.777)
       // Hand-painted beverage advertisement below the windows.
       panel(.733,.554,.039,2.63,.733,'box',0xcfcbb7)
       bench(.694,.836,0)
@@ -262,20 +283,20 @@ export function shop(){
     // Deep shelves, shelves on the returns, a counter, crates and an old freezer.
     for(let k of [-1,1]){
       block(k*2.144,1.528,-2.741,4.24,2.867,.564,green,10)
-      panel(k*2.144,1.551,-2.438,4.133,2.77,'shelf',0xfdf1d6,9,.11)
+      stockShelves(k*2.144,1.551,-2.438,4.133,2.77,k<0?0:1,0xfdf1d6,.11)
       for(let i=0;i<=6;i++)box(k*2.144,.154+i*.464,-2.394,4.258,.041,.215,green,10)
       local(k*4.533,0,0,-k*Q,()=>{
-        panel(0,1.484,.099,4.885,2.658,'shelf',0xe1d3b5,9,.07)
+        stockShelves(0,1.484,.099,4.885,2.658,k<0?2:3,0xe1d3b5,.07)
         block(0,.451,.389,4.9,.76,.658,green,12)
-        for(let j=0;j<5;j++)box(0,.83+.495*j,.184,4.92,.065,.331,wood,10)
+        for(let j=0;j<5;j++)box(0,.83+.495*j,.184,4.92,.065,.331,wood,M.wood)
         bottles(-1.7,.884,.573,1,8)
       })
       box(k*2.122,3.537,-.059,2.34,.091,.183,0xefeccf,-1,12,3)
       light(k*2.122,3.29,-.138,1.75,1)
     }
     block(.44,.583,.135,5.02,.968,.794,0x557675,12)
-    box(.44,1.099,.135,5.17,.097,.845,0xc1ae85,7)
-    for(let j=0;j<3;j++)panel(-1.176+j*1.613,.644,.538,1.526,.737,'shelf',0x928f7e)
+    box(.44,1.099,.135,5.17,.097,.845,0xb49b72,M.wood)
+    for(let j=0;j<3;j++)stockShelves(-1.176+j*1.613,.644,.538,1.526,.737,4+j,0xa29f8e,.018)
     bottles(-1.889,1.148,-.059,3,8)
     for(let j=0;j<4;j++){
       column(1.256+j*.347,1.149,.152,.156,.302,pick([0xd5a74e,0xc2643b,0xe99c26]),7,15,.135)
@@ -291,6 +312,7 @@ export function shop(){
       lod(1,()=>bottles(xx-.263,.306,3.884,4,7))
     }
     bicycle(3.621,4.43,.176,0x475958)
+    merchandise()
   })
   bicycle(8.78,19.72,-.11,0x333937)
   pot(6.138,.055,18.387,.609)

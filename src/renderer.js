@@ -4,13 +4,19 @@ import {Motion} from './motion.js'
 import common from './common.glsl'
 import sceneVertex from './scene.vert'
 import material from './scene.glsl'
+import surfaceLib from './surface.glsl'
 import depth from './depth.glsl'
 import sky from './sky.glsl'
+import volume from './volume.glsl'
+import skyline from './skyline.glsl'
+import {PaneCameras} from './glass.js'
+import {Dome} from './dome.js'
 import sao from './sao.glsl'
 import blur from './blur.glsl'
 import light from './light.glsl'
 import combine from './combine.glsl'
 import finish from './finish.glsl'
+import temporal from './temporal.glsl'
 
 const VS='precision highp float; in vec3 position; out vec2 vUV; void main(){vUV=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}'
 const V3=()=>new T.Vector3(),V2=()=>new T.Vector2(),M4=()=>new T.Matrix4()
@@ -29,7 +35,7 @@ function target(depth=false,shadow=false,size=8){
   return rt
 }
 const multiplyVP=(mat,cam)=>mat.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
-// Eight subpixel sample positions. Only accumulate while the camera is at rest.
+// Subpixel sequence shared by static accumulation and motion reprojection.
 const pattern=[[-3,1],[1,-3],[3,5],[-5,-5],[-1,7],[7,-1],[-7,3],[5,-7]]
 
 export function graphics(canvas){
@@ -48,10 +54,12 @@ export function graphics(canvas){
 export class View{
   constructor(r,data,tex,quality=1){
     this.r=r
-    this.camera=new T.PerspectiveCamera(65,16/9,.085,385)
+    this.camera=new T.PerspectiveCamera(65,16/9,.092,495)
     this.camera.rotation.order='YXZ'
     this.mirror=this.camera.clone()
     this.mapCamera=ortho(207,181,.15,350)
+    this.nearCamera=ortho(38,38,.1,285)
+    this.nearCenter=V3()
     this.roofCamera=ortho(170,170,.1,80)
     this.scene=new T.Scene()
     this.quadScene=new T.Scene()
@@ -63,14 +71,17 @@ export class View{
     this.near=[];this.static=[];this.sao=true;this.reflect=true
     this.main=target(true);this.reflectTex=target(false);this.reflectTex.depthBuffer=true
     this.ambient=target();this.bloom=target();this.small=target();this.mix=target()
-    this.history=target();this.previousEye=V3();this.previousRot=new T.Quaternion()
+    this.history=target();this.film=target();this.stableVP=M4();this.previousEye=V3();this.previousRot=new T.Quaternion()
     this.temporal=true;this.samples=0;this.lastHour=-1
     this.roof=target(true,false,1024)
-    this.shadow=target(true,true,quality===0?2048:3072)
+    this.shadow=target(true,true,[2048,3072,4096][quality])
+    this.detailShadow=target(true,true,[8,1536,2048][quality])
     this.quality=quality;this.scale=1
-    const values={...tex,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
-      uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),
-      uSize:V2(),uInvVP:M4(),uVP:M4(),uLightVP:M4(),uRoofVP:M4(),uMirror:0,uAxis:V2(),uSunScreen:V3(),uClip:new T.Vector2(this.camera.near,this.camera.far),
+    const {visibility,...maps}=tex
+    const values={...maps,uPaneA:new T.Vector4(),uPaneB:new T.Vector4(),uPaneBlend:V2(),uWindowClip:new T.Vector4(),
+      uGlassA:maps.uContact,uGlassB:maps.uContact,uNearVP:M4(),uNearShadow:this.detailShadow.depthTexture,uNearRes:this.detailShadow.width,uNearCenter:this.nearCenter,uCloudPrevious:null,uCloudNext:null,uCloudBlend:1,uWindDelta:V2(),uCloudSun:V3(),uCloudTime:0,uCoverage:0,uCloudSteps:24,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
+      uReproject:M4(),uHistory:0,uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),
+      uSize:V2(),uInvVP:M4(),uVP:M4(),uLightVP:M4(),uRoofVP:M4(),uMirror:0,uAxis:V2(),uClip:new T.Vector2(this.camera.near,this.camera.far),
       uShowAO:1,uReflect:1,uAOsize:V2(),uProj:1,uImage:this.mix.texture,uPrevious:this.history.texture,uWeight:0,
       uRoof:this.roof.depthTexture,uShadow:this.shadow.depthTexture,uMain:this.main.texture,uDepth:this.main.depthTexture,
       uReflection:this.reflectTex.texture,uAO:this.ambient.texture,uBloom:this.bloom.texture}
@@ -80,7 +91,8 @@ export class View{
       vertexShader:vertex===VS?VS:'precision highp float;\n'+vertex,fragmentShader:common+'\n'+frag,side:T.DoubleSide,
       depthTest,depthWrite:depthTest
     })
-    this.surface=shader(material,'Patina',sceneVertex,true)
+    this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
+    this.surface=shader(skyline+'\n'+surfaceLib+'\n'+material,'Patina',sceneVertex,true)
     this.occluder=shader(depth,'Shadow',sceneVertex,true)
     this.occluder.colorWrite=false
     this.sky=shader(sky,'Clouds',VS.replace('position.xy,0.,1.','position.xy,1.,1.'))
@@ -91,23 +103,31 @@ export class View{
     this.drawSky.frustumCulled=false
     this.scene.add(this.drawSky)
     this.zPass=true
+    this.motionResolve=shader(temporal,'Reprojection')
     this.halo=shader(light,'Glow');this.gauss=shader(blur,'Blur')
     this.grade=shader(combine,'Reflection rays');this.fastGrade=shader('#define FAST\n'+combine,'Reflections');this.finish=shader(finish,'AA')
+    let offset=0
+    const matching=visibility?.length===data.meshes.reduce((n,m)=>n+m.data.length/stride,0)
     for(const {data:vertices,index,detail} of data.meshes){
       const g=new T.BufferGeometry()
       const buffer=new T.InterleavedBuffer(vertices,stride)
-      for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6],['tint',3,8],['params',3,11]]){
+      for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6],['tint',3,8],['params',3,11],['corner',2,14]]){
         g.setAttribute(name,new T.InterleavedBufferAttribute(buffer,size,offset))
       }
+      const count=vertices.length/stride
+      const corners=matching?visibility.subarray(offset,offset+count):new Uint8Array(count).fill(255)
+      g.setAttribute('aVisibility',new T.BufferAttribute(corners,1,true))
+      offset+=count
       g.setIndex(new T.BufferAttribute(index,1));g.computeBoundingSphere()
       const obj=new T.Mesh(g,this.surface)
       obj.matrixAutoUpdate=false
       if(vertices[11]===-3)obj.renderOrder=2
       this.scene.add(obj)
       this.static.push(obj)
-      if(detail)this.near.push(obj)
+      if(detail){obj.range=detail===2?22:52;this.near.push(obj)}
     }
     this.motion=new Motion(this.scene,data.clocks,u)
+    this.panes=new PaneCameras(this,data.meshes)
     this.pass=(target,mat)=>{
       this.screenQuad.material=mat;r.setRenderTarget(target)
       r.render(this.quadScene,this.quadCam)
@@ -118,6 +138,12 @@ export class View{
     this.quality=q;this.scale=1
     this.u.uQuality.value=q
     const size=Math.min(this.r.capabilities.maxTextureSize,[2048,3072,4096][q])
+    const near=[8,1536,2048][q]
+    if(near!==this.detailShadow.width){
+      this.detailShadow.setSize(near,near)
+      this.u.uNearRes.value=near
+      this.lastLight.set(0,0,0)
+    }
     if(size!==this.shadow.width){
       this.shadow.setSize(size,size)
       this.lastLight.set(0,0,0)
@@ -136,8 +162,9 @@ export class View{
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
     this.r.setSize(w,h,false)
     this.main.setSize(w,h);this.mix.setSize(w,h)
-    this.history.setSize(w,h);this.samples=0;this.lastHour=-1
+    this.lastMirror=-1;this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
     const aoRatio=[.42,.57,.7375][quality],mirrorRatio=[.282,.477,.636][quality]
+    this.panes.size(w,h,quality)
     this.ambient.setSize(Math.floor(w*aoRatio),Math.floor(h*aoRatio))
     this.reflectTex.setSize(Math.floor(w*mirrorRatio),Math.floor(h*mirrorRatio))
     this.bloom.setSize(Math.floor(w/4),Math.floor(h/4))
@@ -149,7 +176,7 @@ export class View{
     multiplyVP(mat,camera)
     this.r.setRenderTarget(target)
     this.r.clear(true,true,true)
-    for(const o of this.static)o.visible=true
+    for(const o of this.static)o.visible=this.quality>0||target===this.roof||!o.range
     for(const obj of this.scene.children)if(obj.material!==this.surface)obj.visible=false
     this.scene.overrideMaterial=this.occluder
     this.r.render(this.scene,camera)
@@ -158,7 +185,7 @@ export class View{
   }
   cameraPass(cam,target,mirror){
     const r=this.r,u=this.u
-    u.uMirror.value=mirror?1:0
+    u.uMirror.value=Number(mirror)
     cam.updateMatrixWorld()
     multiplyVP(u.uVP.value,cam)
     u.uInvVP.value.copy(u.uVP.value).invert()
@@ -166,7 +193,9 @@ export class View{
     r.setRenderTarget(target)
     r.clear(true,true,false)
     // A depth-only pass pays for itself in areas with many layers of geometry.
-    if(this.zPass&&!mirror&&this.quality>0){
+    const prepass=this.zPass&&!mirror&&this.quality>0
+    this.surface.depthWrite=!prepass
+    if(prepass){
       const motion=[this.motion.rain,this.motion.dust,this.motion.birds,this.drawSky,...this.motion.hands.map(t=>t[0])]
       const states=motion.map(obj=>obj.visible)
       for(const obj of motion)obj.visible=false
@@ -180,25 +209,31 @@ export class View{
   render(s){
     const r=this.r,u=this.u,cam=this.camera
     r.info.reset()
-    const still=this.temporal&&this.tick>0&&Math.abs(this.lastHour-s.hour)<.035&&u.uNightGain.value===s.nightGain&&
-      s.rain<.035&&this.previousEye.distanceToSquared(cam.position)<1e-9&&
-      this.previousRot.angleTo(cam.quaternion)<.000001&&this.lastAO===this.sao&&this.lastRef===this.reflect
+    const distance=this.previousEye.distanceToSquared(cam.position)
+    const turn=this.previousRot.angleTo(cam.quaternion)
+    const continuous=this.temporal&&this.tick>0&&Math.abs(this.lastHour-s.hour)<.035&&u.uNightGain.value===s.nightGain&&
+      this.lastAO===this.sao&&this.lastRef===this.reflect&&Math.abs(this.lastCloud-s.cloud)<.104&&Math.abs(this.lastWet-s.wet)<.13
+    const still=continuous&&s.rain<.035&&distance<1e-9&&turn<.000001
+    const tracking=continuous&&this.quality>0&&!still&&distance<1.72&&turn<.19
+    this.lastCloud=s.cloud;this.lastWet=s.wet
     this.lastAO=this.sao;this.lastRef=this.reflect
     this.previousEye.copy(cam.position);this.previousRot.copy(cam.quaternion);this.lastHour=s.hour
     this.samples=still?Math.min(7,this.samples+1):0
     const jitter=pattern[this.tick%8]
-    cam.projectionMatrix.elements[8]=still?jitter[0]/(8*this.main.width):0
-    cam.projectionMatrix.elements[9]=still?jitter[1]/(8*this.main.height):0
+    cam.projectionMatrix.elements[8]=still||tracking?jitter[0]/(8*this.main.width):0
+    cam.projectionMatrix.elements[9]=still||tracking?jitter[1]/(8*this.main.height):0
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
     for(const key of ['time','day','dusk','lamps','wet','rain','cloud','mist','sun','moon','light','key','fill','haze','nightGain']){
       u['u'+key[0].toUpperCase()+key.slice(1)].value=s[key]
     }
+    this.dome.update(s,!this.tick)
     if(!this.tick){
       const c=this.roofCamera
       c.position.set(0,60,0);c.up.set(0,0,-1);c.lookAt(0,0,0)
       this.shadowPass(this.roof,c,u.uRoofVP.value)
     }
-    if(this.lastLight.distanceToSquared(s.light)>.000007){
+    const newDirection=this.lastLight.distanceToSquared(s.light)>.0000057
+    if(newDirection){
       const c=this.mapCamera
       const target=V3().set(0,7,0)
       c.position.copy(s.light).multiplyScalar(165).add(target)
@@ -206,13 +241,39 @@ export class View{
       this.shadowPass(this.shadow,c,u.uLightVP.value)
       this.lastLight.copy(s.light)
     }
-    this.motion.update(s)
-    for(const obj of this.near){
-      const sphere=obj.geometry.boundingSphere
-      obj.visible=cam.position.distanceTo(sphere.center)<52+sphere.radius
+    if(this.quality>0&&(newDirection||cam.position.distanceToSquared(this.nearCenter)>3.24)){
+      // Snap in light space so walking cannot make stationary shadows crawl.
+      const c=this.nearCamera, center=this.nearCenter.copy(cam.position)
+      const units=38/this.detailShadow.width
+      const x=V3().set(s.light.z,0,-s.light.x).normalize()
+      const y=V3().crossVectors(s.light,x)
+      for(const axis of [x,y]){
+        const d=center.dot(axis)
+        center.addScaledVector(axis,Math.round(d/units)*units-d)
+      }
+      c.position.copy(center).addScaledVector(s.light,144)
+      c.lookAt(center)
+      this.shadowPass(this.detailShadow,c,u.uNearVP.value)
     }
-    const useMirror=this.reflect&&(s.wet>.074||(cam.position.x-45)**2+(cam.position.z+40)**2<64*64)
-    if(useMirror){
+    this.motion.update(s)
+    this.panes.render(continuous&&distance<1e-9&&turn<.000001)
+    this.motion.update(s)
+    const horizon=.5-.5*Math.tan(cam.rotation.x)*cam.projectionMatrix.elements[5]
+    const useMirror=this.reflect&&horizon>-.04&&(s.wet>.074||(cam.position.x-45)**2+(cam.position.z+40)**2<64*64)
+    const keepMirror=continuous&&distance<1e-10&&turn<1e-7&&this.quality===0&&this.lastMirror>=0&&this.tick-this.lastMirror<3
+    if(useMirror&&!keepMirror){
+      this.lastMirror=this.tick
+      // Do not shade geometry that cannot reach the water, or carry distant
+      // grilles and leaf clusters into a mirror below a third of display size.
+      const tex=this.reflectTex
+      const y=Math.floor(Math.max(0,.885-horizon)*tex.height)
+      tex.scissor.set(0,y,tex.width,tex.height-y)
+      tex.scissorTest=true
+      for(const obj of this.near){
+        const sphere=obj.geometry.boundingSphere
+        const range=this.quality===0?0:this.quality===1?obj.range*.53:obj.range
+        obj.visible=range>0&&cam.position.distanceToSquared(sphere.center)<(range+sphere.radius)**2
+      }
       const m=this.mirror
       m.copy(cam)
       m.projectionMatrix.elements[9]*=-1
@@ -223,15 +284,16 @@ export class View{
       this.motion.rain.visible=false;this.motion.dust.visible=false
       this.cameraPass(m,this.reflectTex,true)
       this.motion.update(s)
+    }else if(!useMirror)this.lastMirror=-1
+    for(const obj of this.near){
+      const sphere=obj.geometry.boundingSphere
+      const range=this.quality===0?Math.min(obj.range,24):obj.range
+      obj.visible=cam.position.distanceToSquared(sphere.center)<(range+sphere.radius)**2
     }
     this.cameraPass(cam,this.main,false)
     u.uShowAO.value=this.sao?1:0;u.uReflect.value=useMirror?1:0
     u.uProj.value=cam.projectionMatrix.elements[5]
     if(this.sao)this.pass(this.ambient,this.ao)
-    let sun=u.uSunScreen.value
-    sun.copy(s.sun).transformDirection(cam.matrixWorldInverse)
-    const z=-sun.z
-    sun.set(.5+.5*sun.x*cam.projectionMatrix.elements[0]/Math.max(.1,z),.5+.5*sun.y*cam.projectionMatrix.elements[5]/Math.max(.1,z),z)
     this.pass(this.bloom,this.halo)
     u.uImage.value=this.bloom.texture;u.uAxis.value.set(1.276/this.bloom.width,0)
     this.pass(this.small,this.gauss)
@@ -240,7 +302,23 @@ export class View{
     const old=this.history;this.history=this.mix;this.mix=old
     u.uPrevious.value=this.history.texture
     u.uWeight.value=Math.min(this.samples/(1+this.samples),.804)
-    this.pass(this.mix,this.quality>0?this.grade:this.fastGrade)
+    // Reconstruct unjittered camera transforms so a static wall retains
+    // subpixel detail even while the foreground passes across the screen.
+    const stable=u.uReproject.value.copy(cam.projectionMatrix)
+    stable.elements[8]=stable.elements[9]=0
+    stable.multiply(cam.matrixWorldInverse)
+    if(tracking){
+      this.pass(this.film,this.grade)
+      u.uImage.value=this.film.texture
+      u.uHistory.value=.815-.096*s.rain
+      const current=stable.clone()
+      stable.invert().premultiply(this.stableVP)
+      this.stableVP.copy(current)
+      this.pass(this.mix,this.motionResolve)
+    }else{
+      this.stableVP.copy(stable)
+      this.pass(this.mix,this.quality>0?this.grade:this.fastGrade)
+    }
     u.uImage.value=this.mix.texture
     this.pass(null,this.finish)
     this.tick++

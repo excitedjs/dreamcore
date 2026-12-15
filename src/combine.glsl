@@ -122,8 +122,8 @@ void main(){
     if(uShowAO>.5&&z<83.)color*=obscurance(uv,z);
   }
   vec4 bloom=texture(uBloom,uv);
-  color+=decodeColor(bloom.rgb)*(.107+.108*uLamps);
-  color+=bloom.a*vec3(.382,.22,.092)*(.38+.62*uDusk);
+  color+=decodeColor(bloom.rgb)*(.081+.143*uLamps);
+  color+=bloom.a*mix(vec3(.161,.156,.136),vec3(.347,.168,.072),uDusk);
   vec2 d=uv-.5;
   color*=1.-.419*dot(d,d);
   color=grade(color);
@@ -133,5 +133,5 @@ void main(){
     float weight=layer.a>.01?min(.62,uWeight):uWeight;
     color=mix(color,previous,weight);
   }
-  frag=vec4(color,1.);
+  frag=vec4(color,.111*log2(z+1.));
 }

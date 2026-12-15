@@ -18,7 +18,7 @@ for(const mesh of w.meshes){
   const ix=mesh.index
   for(let i=0;i<ix.length;i+=3){
     const a=ix[i]*stride,b=ix[i+1]*stride,c=ix[i+2]*stride,f=p[a+12],m=p[a+11]
-    if(f===5||f===8||f===3||f===12||m===-2&&f!==1)continue
+    if(f===5||f===15||f===16||f===8||f===3||f===12||m===-2&&f!==1)continue
     if(m===-3&&((seed=Math.imul(48271,seed)>>>0)/4294967296)>.14)continue
     const x=p[a],y=p[a+1],z=p[a+2]
     if((x>115&&p[b]>115&&p[c]>115)||(x< -115&&p[b]< -115&&p[c]< -115)||(z>115&&p[c+2]>115&&p[b+2]>115)||(z< -115&&p[c+2]< -115&&p[b+2]< -115))continue

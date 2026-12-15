@@ -126,10 +126,10 @@ function facade(z, width, door, tint) {
 }
 
 function facultyDesk(x, z) {
-  box(x, .793, z, .61, .064, 1.29, timber, M.paint)
-  block(x, .404, z, .55, .723, 1.22, 0x886643, M.paint)
+  box(x, .793, z, .61, .064, 1.29, timber, M.grain)
+  block(x, .404, z, .55, .723, 1.22, 0x886643, M.grain)
   for (const offset of [-.384, .08, .408]) {
-    box(x + .286, .644, z + offset, .028, .163, .265, 0xa2825b, M.paint)
+    box(x + .286, .644, z + offset, .028, .163, .265, 0xa2825b, M.grain)
     box(x + .314, .644, z + offset, .034, .022, .07, iron, M.iron)
   }
   box(x - .044, .837, z - .32, .25, .025, .31, 0x4e7166, M.paint)
@@ -140,9 +140,9 @@ function facultyDesk(x, z) {
 
 function schoolDesk(x, z, detail) {
   const top = vary(0xa38357, rand(.84, 1.13))
-  box(x, .737, z, .46, .043, 1.13, top, M.paint)
-  box(x - .189, .607, z, .045, .21, 1.07, 0x856d4d, M.paint)
-  box(x, .55, z, .386, .038, 1.058, 0x907653, M.paint)
+  box(x, .737, z, .46, .043, 1.13, top, M.grain)
+  box(x - .189, .607, z, .045, .21, 1.07, 0x856d4d, M.grain)
+  box(x, .55, z, .386, .038, 1.058, 0x907653, M.grain)
   for (const side of [-1, 1]) {
     for (const offset of [-.17, .17]) {
       const legX = x + offset
@@ -155,16 +155,16 @@ function schoolDesk(x, z, detail) {
   solid(x, .385, z, .46, .75, 1.13)
   const seatX = x + rand(.35, .48)
   const seatZ = z + rand(-.035, .035)
-  box(seatX, .425, seatZ, .246, .036, 1.016, vary(0x927954), M.paint)
+  box(seatX, .425, seatZ, .246, .036, 1.016, vary(0x927954), M.grain)
   for (const side of [-1, 1]) {
-    box(seatX, .209, seatZ + side * .428, .194, .402, .063, 0x827257, M.paint)
+    box(seatX, .209, seatZ + side * .428, .194, .402, .063, 0x827257, M.grain)
   }
-  box(seatX, .165, seatZ, .043, .065, .839, 0x76684f, M.paint)
+  box(seatX, .165, seatZ, .043, .065, .839, 0x76684f, M.grain)
   solid(seatX, .215, seatZ, .246, .434, 1.016)
   if (detail && rand() < .29) {
     local(x + rand(-.08, .055), .766, z + rand(-.33, .31), rand(-.28, .28), () => {
       box(0, 0, 0, .195, .012, .151, 0xc6bc9c)
-      flat(0, .007, 0, .2, .155, rand() < .65 ? 0xd4c8a4 : 0x6f8b83, M.paint)
+      flat(0, .007, 0, .2, .155, rand() < .65 ? 0xd4c8a4 : 0x6f8b83, M.plain)
       for (let i = -2; i <= 2; i++) flat(.007, .008, i * .017, .142, .0018, 0x8f8c76)
     })
   }
@@ -196,7 +196,7 @@ function classroom(i, story) {
     local(-roomWidth / 2 + .13, 0, 0, Q, () => {
       sign(0, 1.74, 0, 3.64, 1.30, 'chalk', 0x725c42)
       sign(0, 2.966, 0, 2.365, .259, 'motto', 0x8c6b4b)
-      box(0, 1.057, .062, 3.73, .055, .14, 0x977c51, M.paint)
+      box(0, 1.057, .062, 3.73, .055, .14, 0x977c51, M.wood)
       box(-.43, 1.105, .065, .16, .03, .07, 0xa38a67, M.paint)
       for (const offset of [.22, .29, .46]) box(offset, 1.093, .067, .036, .009, .013, 0xdad9bc)
       rod([0, 2.566, -.015], [0, 2.566, .044], .19, 0x625c4d, M.paint, 24)

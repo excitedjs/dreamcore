@@ -4,12 +4,12 @@ import rects from '../assets/atlas.json' with { type: 'json' }
 // All static triangles are collected in spatial batches. The exact same generator
 // is used for the off-line visibility probes and the browser scene.
 export const PI=Math.PI, Q=PI/2, TAU=PI*2
-export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3,moss:4,brick:5,redbrick:6,stone:7,soil:8,bark:9,iron:10,roof:11,paint:12,shutter:13,tile:14,floor:15}
-export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12}
-export const stride=14
+export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3,moss:4,brick:5,redbrick:6,stone:7,soil:8,bark:9,iron:10,roof:11,paint:12,shutter:13,tile:14,floor:15,wood:16,grain:17}
+export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16}
+export const stride=16
 let seed=583, frame=[0,0,0,1,0], detail=0
 let chunks, collision, levels, lights, clocks
-const sizes=[4.8,3.3,3.2,4.5,5.4,3.45,2.21,3.2,3,1.5,2,2.1,2,2.25,3.8,4.5]
+const sizes=[3.65,2.75,3.2,3.3,4.7,3.45,1.23,2.8,2.6,1.5,2,2.1,1.7,2.25,3.8,4.5,.84,1.37]
 const white=0xffffff
 export function begin(){
   seed=583;frame=[0,0,0,1,0];detail=0
@@ -25,6 +25,13 @@ export function finish(){
   return {meshes,collision,levels,lights,clocks}
 }
 export function rand(a=0,b=1){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return a+(b-a)*(seed/4294967296)}
+// Decorative detail must not change placement decisions in neighbouring districts.
+export function seeded(next,fn){
+  const previous=seed
+  seed=next>>>0
+  try{return fn()}finally{seed=previous}
+}
+export function skipRandom(n){for(let i=0;i<n;i++)rand()}
 export const pick=arr=>arr[Math.floor(rand()*arr.length)]
 export const vary=(hex,k=rand(.86,1.12))=>(Math.min(255,(hex>>16)*k)<<16)|(Math.min(255,(hex>>8&255)*k)<<8)|Math.min(255,(hex&255)*k)
 export const vadd=(a,b)=>[a[0]+b[0],a[1]+b[1],a[2]+b[2]]
@@ -66,7 +73,7 @@ function reserve(b,n){
   }
   return b.n/stride
 }
-function vertex(ch,pos,n,u,v,color,m,fx,glow){
+function vertex(ch,pos,n,u,v,color,m,fx,glow,s=0,t=0){
   const data=ch.a
   let i=ch.n
   data[i++]=pos[0];data[i++]=pos[1];data[i++]=pos[2]
@@ -74,15 +81,27 @@ function vertex(ch,pos,n,u,v,color,m,fx,glow){
   data[i++]=u;data[i++]=v
   data[i++]=(color>>16)/255;data[i++]=(color>>8&255)/255;data[i++]=(color&255)/255
   data[i++]=m;data[i++]=fx;data[i++]=glow
+  data[i++]=s;data[i++]=t
   ch.n=i
 }
 function pushQuad(ch,a,b,c,d,n,col,m,fx,glow,u,v,U,V){
   const i=reserve(ch,4)
-  vertex(ch,a,n,u,V,col,m,fx,glow);vertex(ch,b,n,U,V,col,m,fx,glow)
-  vertex(ch,c,n,U,v,col,m,fx,glow);vertex(ch,d,n,u,v,col,m,fx,glow)
+  const metrics=ch.box||fx===1||fx===9||fx===12
+  const w=metrics?.5*Math.hypot(b[0]-a[0],b[1]-a[1],b[2]-a[2]):0
+  const h=metrics?.5*Math.hypot(d[0]-a[0],d[1]-a[1],d[2]-a[2]):0
+  vertex(ch,a,n,u,V,col,m,fx,glow,-w,-h);vertex(ch,b,n,U,V,col,m,fx,glow,w,-h)
+  vertex(ch,c,n,U,v,col,m,fx,glow,w,h);vertex(ch,d,n,u,v,col,m,fx,glow,-w,h)
   ch.i.push(i,i+1,i+2,i+2,i+3,i)
 }
 // Points wind counter-clockwise from bottom-left. Texture v grows down.
+export function triangle(a,b,c,col=white,m=-1,fx=0,glow=0,uv=null){
+  const p=at(...a),q=at(...b),r=at(...c),v=cross(vsub(q,p),vsub(r,p))
+  if(Math.hypot(...v)<1e-8)return
+  const n=unit(v),ch=batch((p[0]+q[0]+r[0])/3,(p[2]+q[2]+r[2])/3)
+  const k=reserve(ch,3)
+  for(const [i,t] of [p,q,r].entries())vertex(ch,t,n,uv?uv[2*i]:t[0],uv?uv[2*i+1]:t[2],col,m,fx,glow)
+  ch.i.push(k,k+1,k+2)
+}
 export function quad(a,b,c,d,col=white,m=-1,fx=0,glow=0,uv=null,normal=null){
   const p=at(...a),q=at(...b),r=at(...c),s=at(...d)
   const n=normal?rot(...normal):unit(cross(vsub(q,p),vsub(s,p)))
@@ -117,12 +136,14 @@ export function box(x,y,z,w,h,d,col,m=-1,fx=0,glow=0){
   const q0=at(a,c,f),q1=at(b,c,f),q2=at(b,e,f),q3=at(a,e,f)
   const s=sizes[m]||1,off=(Math.round(frame[0]*3)+Math.round(frame[2]*5))%17*.17
   const u=a/s+off,U=b/s+off,v=-e/s,V=-c/s,t=f/s+off,T=g/s+off
+  ch.box=true
   pushQuad(ch,p0,p1,p2,p3,rot(0,0,1),col,m,fx,glow,u,v,U,V)
   pushQuad(ch,q1,q0,q3,q2,rot(0,0,-1),col,m,fx,glow,U,v,u,V)
   pushQuad(ch,p1,q1,q2,p2,rot(1,0,0),col,m,fx,glow,T,v,t,V)
   pushQuad(ch,q0,p0,p3,q3,rot(-1,0,0),col,m,fx,glow,t,v,T,V)
   pushQuad(ch,p3,p2,q2,q3,[0,1,0],col,m,fx,glow,u,t,U,T)
   pushQuad(ch,q0,q1,p1,p0,[0,-1,0],col,m,fx,glow,u,T,U,t)
+  ch.box=false
 }
 export function block(x,y,z,w,h,d,col,m=-1,fx=0,glow=0){
   box(x,y,z,w,h,d,col,m,fx,glow);solid(x,y,z,w,h,d)
@@ -164,6 +185,28 @@ export function loop(x,y,z,r,thick,col,vertical=false,n=28){
     pts.push([x+r*Math.cos(t),vertical?y+s:y,vertical?z:z+s])
   }
   tube(pts,thick,col,-1,5,6)
+}
+// A pinned fabric surface. Independent local coordinates keep wind and folds
+// continuous even when an alpha-cut garment uses a subrectangle of the atlas.
+export function hangingFabric(x,length,w,h,col,shirt,phase){
+  const [u,v,U,V]=shirt?rects.shirt:[0,0,1,1]
+  const pos=at(x,0,0),ch=batch(pos[0],pos[2]),nx=12,ny=5
+  const k=reserve(ch,(nx+1)*(ny+1))
+  const n=rot(0,0,1)
+  for(let iy=0;iy<=ny;iy++){
+    const t=iy/ny
+    for(let ix=0;ix<=nx;ix++){
+      const s=ix/nx,a=x+(s-.5)*w
+      const rope=.5+a/length
+      const y=-.504*rope*(1-rope)-t*h+.017*Math.cos(s*7.8+phase)*t
+      const z=(.026+.014*Math.sin(t*3.2))*(Math.sin(s*19.6+phase+.51*t)+.44*Math.sin(s*36.17+phase*2.41))*(.2+.8*t)
+      vertex(ch,at(a,y,z),n,u+s*(U-u),v+t*(V-v),col,shirt?-2:-1,FX.cloth,phase,s,t)
+      if(ix&&iy){
+        const i=k+iy*(nx+1)+ix,j=i-nx-1
+        ch.i.push(i-1,i,j,j,j-1,i-1)
+      }
+    }
+  }
 }
 export function wire(a,b,sag,r=.014,col=0x252424,n=12){
   const p=[]

@@ -5,6 +5,10 @@ import {school} from './school.js'
 import {cloudStair,ball} from './cloudstair.js'
 import {pool} from './pool.js'
 import {station} from './station.js'
+import {meadow} from './meadow.js'
+import {groundlife} from './groundlife.js'
+import {streetlife} from './streetlife.js'
+import {skyline} from './skyline.js'
 
 function tower(x,z){
   const concrete=0xbab8a4, rail=0x765c4b
@@ -58,7 +62,7 @@ function tower(x,z){
 }
 function street(){
   // The central lane, broken sidewalks, kerbs, drains and repairs.
-  flat(0,0,0,540,540,0x716d64,0,FX.wet,6.915)
+  flat(0,0,0,810,810,0x706d66,0,FX.wet,5.64)
   for(let side of [-1,1]){
     for(const [from,to] of [[-73,-6.38],[6.27,45.567]]){
       const len=to-from,mid=(from+to)/2
@@ -78,13 +82,9 @@ function street(){
       for(let j=0;j<len*.26;j++)tuft(4.233*side,.047,rand(from,to),rand(.131,.556))
     }
   }
-  for(let i=0;i<17;i++){
-    const z=rand(-71,44.33)
-    local(rand(-3.1,3.1),.005,z,rand(-.09,.09),()=>{
-      const w=rand(.457,1.412),d=rand(.527,2.75)
-      flat(0,0,0,w,d,vary(0x585854,.93),1,FX.wet)
-    })
-  }
+  // The former floating pavement repairs now share the road material and depth.
+  // Keep later seeded arrangements stable.
+  for(let i=0;i<17*5;i++)rand()
   for(let z of [34,9,-19,-52]){
     column(-2.7,.002,z,.389,.021,0x3f433e,10,28)
     loop(-2.7,.022,z,.304,.011,0x606158)
@@ -275,16 +275,10 @@ function background(){
     box(0,2.27,78.9*side,159,.163,.668,0x736f61,7)
     box(78.9*side,2.27,0,.668,.163,158,0x736f61,7)
   }
-  for(let j=0;j<2;j++)for(let i=0;i<122;i++){
-    const a=i*TAU/122,dist=rand(133,182)+j*62,h=rand(11.34,36.21)+j*8.391
-    const w=rand(10,21),d=rand(11,24)
-    const x=dist*Math.cos(a),z=dist*Math.sin(a)
-    box(x,h/2,z,w,h,d,vary(0x9c9991),3)
-    box(x,h+.882,z,w*.6,2.522,d*.63,0xa39b8a,3)
-  }
+  skyline()
 }
 export function makeWorld(){
   begin()
-  street();estate();north();school();pool();station();planting();background();cloudStair();ball()
+  street();estate();north();school();pool();station();planting();background();cloudStair();ball();streetlife();groundlife();meadow()
   return finish()
 }
