@@ -1,0 +1,156 @@
+import {clamp} from './atmosphere.js'
+
+export const landmarks=[
+  ['梧桐里',[-.38,1.58,27.56],[.9,7.51,-18.58]],
+  ['红星商店',[2.46,1.58,17.51],[6.8,2.12,13.1]],
+  ['老水塔',[.81,1.58,-12.4],[7.3,8.63,-46.73]],
+  ['篮球场',[-34.3,1.58,-25.6],[-46.7,2.35,-50.2]],
+  ['五年级',[-41.68,2.102,-63.48],[-50.57,2.36,-67]],
+  ['游泳池',[43,1.7,-24.6],[45.8,1.95,-50]],
+  ['游乐场',[33.674,1.58,34.367],[42.24,1.71,23.23]],
+  ['晒衣场',[-24.91,1.58,23.69],[-40,2.73,28.08]],
+  ['公交站',[6.7,1.72,63.35],[11.7,1.89,57.63]],
+  ['云梯',[51.39,1.58,77.736],[51.39,11.713,54.413]]
+]
+const EYE=1.58,RADIUS=.26,edge=78.16
+const grid=(x,z)=>Math.floor(x/6)*100+Math.floor(z/6)
+function spatialIndex(list,level){
+  const index=new Map()
+  for(const item of list){
+    const [x,,z,w]=item
+    const radius=Math.hypot(w,item[level?4:5])+.54
+    for(let a=Math.floor((x-radius)/6);a<=Math.floor((x+radius)/6);a++)for(let b=Math.floor((z-radius)/6);b<=Math.floor((z+radius)/6);b++){
+      const key=a*100+b
+      if(!index.has(key))index.set(key,[])
+      index.get(key).push(item)
+    }
+  }
+  return index
+}
+export class Walker{
+  constructor({collision,levels}){
+    // A platform above stepping height also has an underside. Without this,
+    // it would be possible to enter the concrete slab from the side.
+    const slabs=levels.filter(p=>p[1]>.345&&!p[7]).map(([x,y,z,w,d,c,s])=>[x,y-.251,z,w,.091,d,c,s])
+    this.walls=spatialIndex([...collision,...slabs],false);this.floors=spatialIndex(levels,true)
+    this.speed=0;this.phase=0;this.keys=new Set();this.stick=[0,0]
+    this.go(0)
+  }
+  floor(x,z,cap){
+    let floor=0
+    for(const [a,y,b,w,d,c,s,rise] of this.floors.get(grid(x,z))||[]){
+      const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
+      if(Math.abs(xx)>w+.001||Math.abs(zz)>d+.001)continue
+      const h=y+zz*rise/(2*d)
+      if(h>floor&&h<=cap)floor=h
+    }
+    return floor
+  }
+  resolve(x,z,feet){
+    let y=this.floor(x,z,feet+.345)
+    for(let k=0;k<3;k++){
+      let moved=false
+      for(const [a,h,b,w,half,d,c,s] of this.walls.get(grid(x,z))||[]){
+        if(h-half>y+1.723||h+half<y+.186)continue
+        const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
+        if(Math.abs(xx)>=w+RADIUS||Math.abs(zz)>=d+RADIUS)continue
+        let dx=xx-clamp(xx,-w,w),dz=zz-clamp(zz,-d,d)
+        const len=Math.sqrt(dx*dx+dz*dz)
+        if(len>=RADIUS)continue
+        if(len<.000001){
+          if(w-Math.abs(xx)<d-Math.abs(zz))dx=(xx>=0?1:-1)*(w+RADIUS)-xx
+          else dz=(zz>=0?1:-1)*(d+RADIUS)-zz
+        }else{
+          dx*=RADIUS/len-1;dz*=RADIUS/len-1
+        }
+        x+=dx*c+dz*s;z+=dz*c-dx*s
+        moved=true
+      }
+      if(!moved)break
+      y=this.floor(x,z,feet+.345)
+    }
+    return [clamp(x,-edge,edge),y,clamp(z,-edge,edge)]
+  }
+  stop(){
+    this.keys.clear();this.stick=[0,0]
+    this.vx=0;this.vz=0;this.vy=0;this.speed=0
+  }
+  go(i){
+    const [,p,t]=landmarks[i]
+    this.stop();this.flying=false
+    this.x=p[0];this.z=p[2]
+    this.floorY=this.floor(this.x,this.z,p[1]-EYE+.24)
+    this.y=this.floorY+EYE
+    const dx=t[0]-p[0],dz=t[2]-p[2]
+    this.yaw=Math.atan2(-dx,-dz)
+    this.pitch=Math.atan2(t[1]-p[1],Math.hypot(dx,dz))
+  }
+  turn(dx,dy){
+    this.yaw-=dx
+    this.pitch=clamp(this.pitch-dy,-1.514,1.514)
+  }
+  fly(){
+    this.stop()
+    if(this.flying){
+      // Keep the nearest free spot when coming down from above a railing or a building.
+      for(let j=0;j<48;j++){
+        const r=j*.32,steps=Math.max(1,Math.ceil(2*Math.PI*j))
+        for(let i=0;i<steps;i++){
+          const theta=2*Math.PI*i/steps
+          const x=this.x+r*Math.cos(theta),z=this.z+r*Math.sin(theta)
+          const y=this.floor(x,z,this.y-EYE+.5)
+          const [a,b,c]=this.resolve(x,z,y)
+          if(Math.hypot(a-x,c-z)>.065)continue
+          this.x=a;this.z=c;this.floorY=b;this.y=b+EYE
+          this.flying=false
+          return
+        }
+      }
+      this.go(0)
+    }else this.flying=true
+  }
+  get indoor(){
+    const {x,y,z}=this
+    if(y<3.73&&x>4.3&&x<12.1&&z>8.34&&z<17.92)return .97
+    if(y<3.03&&Math.abs(z-23)<1.775&&[-15.721,17.6,-64.1,66.4].some(a=>Math.abs(a-x)<5.1))return .87
+    if(y<7.31&&x< -15.4&&x> -70.1&&z< -59.5&&z> -71.2)return z< -62.43?.98:.72
+    if(y<4&&z>69.7&&z<75&&Math.abs(x)<31)return .92
+    return 0
+  }
+  update(dt,camera){
+    const key=(...codes)=>codes.some(code=>this.keys.has(code))?1:0
+    const fly=this.flying,boost=key('ShiftLeft','ShiftRight')
+    const speed=fly?(boost?15:6.8):(boost?6.1:2.91)
+    let fwd=key('KeyW','ArrowUp')-key('KeyS','ArrowDown')-this.stick[1]
+    let side=key('KeyD')-key('KeyA')+this.stick[0]
+    const ascend=key('KeyE','Space')-key('KeyQ','ControlLeft')
+    const scale=speed/Math.max(1,Math.hypot(fwd,side))
+    const s=Math.sin(this.yaw),c=Math.cos(this.yaw)
+    const ease=1-Math.exp(-dt*15)
+    this.turn((key('ArrowRight')-key('ArrowLeft'))*dt*1.676,(key('PageDown')-key('PageUp'))*dt*1.29)
+    this.vx+=((c*side-s*fwd)*scale-this.vx)*ease
+    this.vz+=((-s*side-c*fwd)*scale-this.vz)*ease
+    const startX=this.x,startZ=this.z
+    if(fly){
+      this.vy+=(ascend*speed*.712-this.vy)*ease
+      this.x=clamp(this.x+this.vx*dt,-78.14,78.14)
+      this.z=clamp(this.z+this.vz*dt,-78.14,78.14)
+      this.y=clamp(this.y+this.vy*dt,.44,57)
+    }else{
+      const n=Math.max(1,Math.ceil(Math.hypot(this.vx,this.vz)*dt/.092))
+      for(let i=0;i<n;i++){
+        const [x,y,z]=this.resolve(this.x+this.vx*dt/n,this.z+this.vz*dt/n,this.floorY)
+        if(y>=this.floorY-.44){
+          this.x=x;this.z=z;this.floorY=y
+        }
+      }
+      this.y+=(this.floorY+EYE-this.y)*(1-Math.exp(-dt*16.2))
+    }
+    const travel=Math.hypot(this.x-startX,this.z-startZ)
+    this.speed=Math.min(speed,travel/Math.max(.0001,dt))
+    this.phase+=Math.min(travel,.37)*3.676
+    const bob=fly?0:.018*Math.min(1,this.speed/2.75)*Math.sin(2*this.phase)
+    camera.position.set(this.x,this.y+bob,this.z)
+    camera.rotation.set(this.pitch,this.yaw,0,'YXZ')
+  }
+}

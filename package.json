@@ -1,0 +1,24 @@
+{
+  "name": "summer-courtyard",
+  "version": "1.0.0",
+  "description": "夏日回声 · 一九九八 / 一座可步行的旧家属院",
+  "type": "module",
+  "private": true,
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "bake": "node tools/trace.mjs 256",
+    "test:walk": "node tools/walk.mjs",
+    "test:night": "node tools/build.mjs --test && node tools/night.mjs",
+    "test:effects": "node tools/build.mjs --test && node tools/effects.mjs",
+    "test": "node tools/check.mjs"
+  },
+  "dependencies": {
+    "three": "^0.180.0"
+  },
+  "devDependencies": {
+    "@napi-rs/canvas": "^0.1.89",
+    "esbuild": "^0.28.2",
+    "playwright-core": "^1.66.0",
+    "sharp": "^0.34.5"
+  }
+}

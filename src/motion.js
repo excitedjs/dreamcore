@@ -1,0 +1,136 @@
+import * as T from 'three'
+import common from './common.glsl'
+
+function shader(uniforms,vertex,fragment){
+  return new T.RawShaderMaterial({uniforms,side:T.DoubleSide,glslVersion:T.GLSL3,
+    vertexShader:common+'\nin vec3 position; uniform mat4 projectionMatrix, modelViewMatrix;\n'+vertex,fragmentShader:common+'\nout vec4 frag;\n'+fragment})
+}
+function drops(u){
+  let n=6900
+  const geom=new T.BufferGeometry()
+  const data=new Float32Array(n*6)
+  for(let i=0;i<n;i++){
+    data[6*i]=data[6*i+3]=i+1
+    data[6*i+4]=1
+  }
+  geom.setAttribute('position',new T.BufferAttribute(data,3))
+  const material=shader(u,`
+    uniform sampler2D uRoof;
+    uniform mat4 uRoofVP;
+    out float vAlpha;
+    void main(){
+      float i=position.x;
+      float v=hash(vec2(i,4.));
+      float vel=10.8+v*5.7;
+      vec3 base=vec3(hash(vec2(51.,i)),hash(vec2(i,14.)),hash(vec2(i,67.)));
+      vec3 range=vec3(31.,19.,31.);
+      vec3 velocity=vec3(1.037,-vel,.517);
+      vec3 p=mod(base*range+velocity*uTime-uEye,range)+uEye-range*vec3(.5,.264,.5);
+      p+=velocity*(position.y*.019);
+      vec3 c=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
+      float roof=texture(uRoof,c.xy).r;
+      float dist=length(p-uEye);
+      float w=smoothstep(.347,1.546,dist)*(1.-smoothstep(11.,16.,dist));
+      vAlpha=w*(.159+.196*v)*uRain*step(c.z-.001,roof)*(1.-.19*position.y);
+      gl_Position=uVP*vec4(p,1.);
+    }`,`
+    in float vAlpha;
+    void main(){
+      frag=vec4(mix(vec3(.32,.39,.47),vec3(.846,.907,.939),uDay),vAlpha);
+    }`)
+  material.transparent=true;material.depthWrite=false
+  material.blendSrcAlpha=T.ZeroFactor;material.blendDstAlpha=T.OneFactor;material.blending=T.CustomBlending
+  material.blendSrc=T.SrcAlphaFactor;material.blendDst=T.OneMinusSrcAlphaFactor
+  const lines=new T.LineSegments(geom,material)
+  lines.frustumCulled=false;lines.renderOrder=6
+  return lines
+}
+function pollen(u){
+  const geom=new T.BufferGeometry()
+  const n=1524, data=new Float32Array(n*3)
+  for(let i=0;i<n;i++)data[3*i]=i+1
+  geom.setAttribute('position',new T.BufferAttribute(data,3))
+  const mat=shader(u,`
+    out float vAlpha;
+    void main(){
+      float i=position.x;
+      vec3 p=vec3(hash(vec2(i,4.)),hash(vec2(i,6.)),hash(vec2(i,7.)));
+      float t=uTime*.321;
+      vec3 a=vec3(143.,5.71,148.);
+      p=p*a-vec3(71.5,-.37,74.);
+      p+=vec3(sin(t+i)*.631,.439*sin(1.2*t+i),cos(t+i*.371)*.84);
+      float d=length(p-uEye);
+      float v=hash(vec2(i,9.));
+      gl_Position=uVP*vec4(p,1.);
+      gl_PointSize=clamp((.007+v*.008)*uSize.y/max(.2,d),.88,6.);
+      vAlpha=(1.-uRain)*(1.-smoothstep(9.,29.,d))*(.5+.48*sin(3.1*t+54.1*v))*(.49+uLamps*.433);
+    }`,`
+    in float vAlpha;
+    void main(){
+      float s=1.-smoothstep(.02,.5,length(gl_PointCoord-.5));
+      frag=vec4(1.,.937,.618,s*vAlpha);
+    }`)
+  mat.transparent=true;mat.depthWrite=false
+  mat.blending=T.CustomBlending;mat.blendSrc=T.SrcAlphaFactor;mat.blendDst=T.OneFactor
+  mat.blendSrcAlpha=T.ZeroFactor;mat.blendDstAlpha=T.OneFactor
+  const obj=new T.Points(geom,mat)
+  obj.frustumCulled=false;obj.renderOrder=5
+  return obj
+}
+function swifts(u){
+  const data=[]
+  for(let i=0;i<17;i++)for(let k of [-1,1]){
+    // Narrow swept primaries, a tapered torso and a forked tail.
+    for(const [a,b] of [[.116,.0],[.045,.039],[-.108,0],[.05,.021],[.107,.139],[-.044,.175],
+      [.05,.021],[-.044,.175],[-.037,.023],[.107,.139],[-.12,.363],[-.044,.175],[-.051,0],[-.153,.064],[-.104,0]])
+      data.push(i,a,k*b)
+  }
+  const geom=new T.BufferGeometry()
+  geom.setAttribute('position',new T.Float32BufferAttribute(data,3))
+  const mat=shader(u,`
+    void main(){
+      float i=position.x;
+      float phase=.135*uTime-.58+i*.052;
+      float r=17.+12.*hash(vec2(i,2.));
+      vec3 p=vec3(r*sin(phase),14.+6.*hash(vec2(i,14.))+sin(phase*2.+i),-27.+r*cos(phase));
+      float f=sin(uTime*10.6+3.7*i);
+      float flap=.17+f*smoothstep(-.5,.56,sin(.74*uTime+i))*.953;
+      float bank=.262+.22*sin(.717*uTime+i);
+      float tilt=flap*sign(position.z)+bank;
+      p+=vec3(cos(phase),.0,-sin(phase))*position.y+vec3(sin(phase),.0,cos(phase))*position.z*cos(tilt);
+      p.y+=position.z*sin(tilt);
+      gl_Position=uVP*vec4(p,1.);
+    }`,`
+    void main(){frag=vec4(encodeColor(vec3(.071,.093,.108)),0.);}`)
+  const obj=new T.Mesh(geom,mat)
+  obj.frustumCulled=false;obj.renderOrder=1
+  return obj
+}
+export class Motion{
+  constructor(scene,clocks,u){
+    this.rain=drops(u);this.dust=pollen(u);this.birds=swifts(u)
+    scene.add(this.rain,this.dust,this.birds)
+    this.hands=[]
+    for(const [x,y,z,a,r] of clocks){
+      for(let i=0;i<2;i++){
+        const h=r*(i?.75:.536),w=r*(i?.046:.071)
+        const g=new T.BoxGeometry(w,h,.012)
+        g.translate(0,h*.37,.03+.013*i)
+        // The static surface material expects world coordinates. Use a tiny local shader for hands instead.
+        const m=shader(u,'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+          'void main(){frag=vec4(.129,.127,.117,0.);}')
+        const hand=new T.Mesh(g,m)
+        hand.position.set(x,y,z)
+        hand.rotation.order='YXZ';hand.rotation.y=a
+        scene.add(hand)
+        this.hands.push([hand,i])
+      }
+    }
+  }
+  update(s){
+    this.rain.visible=s.rain>.006
+    this.birds.visible=s.day>.77&&s.rain<.4
+    this.dust.visible=s.rain<.25
+    for(const [hand,isMinute] of this.hands)hand.rotation.z=-Math.PI*2*s.hour/(isMinute?1:12)
+  }
+}
