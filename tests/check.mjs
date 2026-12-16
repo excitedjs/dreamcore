@@ -1,11 +1,11 @@
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../tools/browser.mjs'
 import {spawnSync} from 'node:child_process'
 import {Atmosphere} from '../src/simulation/atmosphere.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import sharp from 'sharp'
 
-for(const args of [['tools/walk.mjs'],['tools/build.mjs','--test'],['tools/build.mjs']]){
+for(const args of [['tests/walk.mjs'],['tools/build.mjs','--test'],['tools/build.mjs']]){
   const res=spawnSync(process.execPath,args,{stdio:'inherit'})
   if(res.status!==0)throw Error(args.join(' ')+' failed')
 }

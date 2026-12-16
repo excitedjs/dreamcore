@@ -1,5 +1,5 @@
-import {makeWorld} from '../src/world/create-world.js'
-import {stride, M, FX} from '../src/world/geometry.js'
+import {makeWorld} from '../../src/world/create-world.js'
+import {stride, M, FX} from '../../src/world/geometry.js'
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 
@@ -49,7 +49,7 @@ for(const mesh of world.meshes){
 fs.closeSync(vertices);fs.closeSync(triangles)
 console.log(`World: ${world.meshes.length} meshes, ${vertexCount} vertices, ${receivers} receivers, ${triangleCount} occluder triangles; ${((performance.now()-start)/1000).toFixed(1)} s`)
 const python=process.env.TRACE_PYTHON||(process.platform==='win32'?'work/.venv/Scripts/python.exe':'work/.venv/bin/python')
-const run=spawnSync(python,['tools/vertexao.py',...process.argv.slice(2)],{stdio:'inherit'})
+const run=spawnSync(python,['tools/bake/vertexao.py',...process.argv.slice(2)],{stdio:'inherit'})
 if(run.error)throw run.error
 if(run.status!==0)throw Error(`Vertex AO failed (${run.status})`)
 console.log(`Total ${((performance.now()-start)/1000).toFixed(1)} s`)

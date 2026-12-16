@@ -1,4 +1,4 @@
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../../tools/browser.mjs'
 const gpu=process.env.GPU==='1'
 await browserTest(async p=>{
   const cases=process.env.PREPASS?[[1,1,true,true,0,0,true],[1,1,true,true,0,0,false],[0,.75,true,true,0,0,true],[0,.75,true,true,0,0,false],[1,1,true,true,0,4,true],[1,1,true,true,0,4,false]]:[[1,1,true,true,0,0],[0,1,true,true,0,0],[0,.75,true,true,0,0],[0,.75,false,false,0,0],[1,1,true,true,2,5],[1,1,true,true,0,4],[2,1,true,true,0,0]]

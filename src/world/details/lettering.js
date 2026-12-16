@@ -1,7 +1,7 @@
 import glyphs from '../../../assets/letters.json' with { type: 'json' }
 import {box,local,quad,triangle,M} from '../geometry.js'
 
-// The outlines are baked from SimHei by tools/letters-font.py and letters-mesh.mjs.
+// The outlines are baked from SimHei by tools/materials/letters-font.py and letters-mesh.mjs.
 // They are individual enamel-faced metal letters, mounted proud of the backing.
 function glyph(char,x,y,z,size,depth,face,side){
   const g=glyphs[char], p=g.vertices.map(([a,b])=>[x+a*size,y+b*size])

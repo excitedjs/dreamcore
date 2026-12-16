@@ -1,6 +1,6 @@
 // Use actual scene pixels at a fixed time and pose to check night lighting.
 // Compare the same sky twice, with the moon in frame and behind the camera.
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../tools/browser.mjs'
 import assert from 'node:assert/strict'
 await browserTest(async p=>{
   await p.click('#options')

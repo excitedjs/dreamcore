@@ -34,7 +34,7 @@ const plugin={name:'embedded',setup(b){
   b.onResolve({filter:/^virtual:assets$/},args=>({path:args.path,namespace:'local'}))
   b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:'export default '+JSON.stringify(assets),loader:'js'}))
 }}
-const {outputFiles}=await build({entryPoints:[preview?'tools/preview.js':'src/app/main.js'],bundle:true,write:false,
+const {outputFiles}=await build({entryPoints:[preview?'tools/preview/main.js':'src/app/main.js'],bundle:true,write:false,
   define:{__TEST__:process.argv.includes('--test')?'true':'false'},platform:'browser',format:'iife',target:'es2020',legalComments:'none',minify:true,charset:'utf8',plugins:[plugin],
   loader:{'.glsl':'text','.vert':'text'}})
 const code=outputFiles[0].text.replace(/<\/script/gi,'<\\/script')

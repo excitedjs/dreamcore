@@ -6,14 +6,16 @@
   "private": true,
   "scripts": {
     "build": "node tools/build.mjs",
-    "bake": "node tools/trace.mjs 256 && node tools/vertexao.mjs",
-    "test:walk": "node tools/walk.mjs",
-    "test:trees": "node tools/treecheck.mjs",
-    "test:sky": "node tools/build.mjs --test && node tools/skycheck.mjs",
-    "test:night": "node tools/build.mjs --test && node tools/night.mjs",
-    "test:optics": "node tools/build.mjs --test && node tools/optics.mjs",
-    "test:effects": "node tools/build.mjs --test && node tools/effects.mjs",
-    "test": "node tools/check.mjs"
+    "build:preview": "node tools/build.mjs --preview",
+    "build:test": "node tools/build.mjs --test",
+    "bake": "node tools/bake/trace.mjs 256 && node tools/bake/vertexao.mjs",
+    "test:walk": "node tests/walk.mjs",
+    "test:trees": "node tests/treecheck.mjs",
+    "test:sky": "npm run build:test && node tests/skycheck.mjs",
+    "test:night": "npm run build:test && node tests/night.mjs",
+    "test:optics": "npm run build:test && node tests/optics.mjs",
+    "test:effects": "npm run build:test && node tests/effects.mjs",
+    "test": "node tests/check.mjs"
   },
   "dependencies": {
     "three": "^0.180.0"

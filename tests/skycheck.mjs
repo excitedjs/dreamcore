@@ -7,7 +7,7 @@ import {pathToFileURL} from 'node:url'
 import {chromium} from 'playwright-core'
 
 const args=process.argv.slice(2)
-if(args.some(arg=>arg!=='--baseline'))throw Error('Usage: node tools/skycheck.mjs [--baseline]')
+if(args.some(arg=>arg!=='--baseline'))throw Error('Usage: node tests/skycheck.mjs [--baseline]')
 const baseline=args.includes('--baseline')
 const source=baseline?'work/v2test.html':'work/test.html'
 fs.mkdirSync('work/seamtest',{recursive:true})

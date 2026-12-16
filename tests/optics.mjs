@@ -1,5 +1,5 @@
 // Regressions for moving viewpoint, reflected glass and progressive cloud updates.
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../tools/browser.mjs'
 import assert from 'node:assert/strict'
 await browserTest(async p=>{
   const metrics=await p.evaluate(()=>{

@@ -1,6 +1,6 @@
 // At identical camera poses and times, isolate each effect by reading back its render target.
 import assert from 'node:assert/strict'
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../tools/browser.mjs'
 
 await browserTest(async p=>{
   const result=await p.evaluate(()=>{

@@ -1,4 +1,4 @@
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../browser.mjs'
 import fs from 'node:fs'
 import sharp from 'sharp'
 const series=process.argv[2]||'review'

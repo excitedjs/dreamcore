@@ -1,6 +1,6 @@
-﻿"""Bake directional single-bounce diffuse transport from work/triangles.bin.
+"""Bake directional single-bounce diffuse transport from work/triangles.bin.
 
-Run from the project root: work/.venv/Scripts/python.exe tools/transport.py [rays]
+Run from the project root: work/.venv/Scripts/python.exe tools/bake/transport.py [rays]
 Output: gzip of little-endian RGB565, texture 96 x 216 x 96, x fastest.
 Each 24-voxel Y slab represents hours 6, 7.5, ..., 18. Decode normalized
 RGB565 by squaring each channel and multiplying by ENCODING_SCALE. See the

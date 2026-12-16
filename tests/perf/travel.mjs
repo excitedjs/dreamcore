@@ -1,5 +1,5 @@
 // Real-time pacing with the same camera, weather and WASD path on both GPUs.
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../../tools/browser.mjs'
 import assert from 'node:assert/strict'
 const gpu=process.env.GPU==='1'
 const args=gpu?['--enable-gpu','--enable-webgl','--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']:[]

@@ -1,5 +1,5 @@
-import {makeWorld} from '../src/world/create-world.js'
-import {stride} from '../src/world/geometry.js'
+import {makeWorld} from '../../src/world/create-world.js'
+import {stride} from '../../src/world/geometry.js'
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import sharp from 'sharp'
@@ -48,13 +48,13 @@ console.log('Triangles for static ray tracing',id/12)
 fs.writeFileSync('work/triangles.bin',Buffer.from(buffer.buffer,0,id*4))
 if(process.argv[2]!=='--export'){
   const python=process.env.TRACE_PYTHON||(process.platform==='win32'?'work/.venv/Scripts/python.exe':'work/.venv/bin/python')
-  const proc=spawnSync(python,['tools/trace.py',...process.argv.slice(2)],{stdio:'inherit'})
+  const proc=spawnSync(python,['tools/bake/trace.py',...process.argv.slice(2)],{stdio:'inherit'})
   if(proc.error)throw proc.error
   if(proc.status)throw Error('Indirect bake failed')
-  const contact=spawnSync(python,['tools/contact.py'],{stdio:'inherit'})
+  const contact=spawnSync(python,['tools/bake/contact.py'],{stdio:'inherit'})
   if(contact.status)throw Error('Near-field bake failed')
   await sharp(fs.readFileSync('work/contact.bin'),{raw:{width:2048,height:2048,channels:1}}).webp({quality:91}).toFile('assets/contact.webp')
-  const transport=spawnSync(python,['tools/transport.py','512'],{stdio:'inherit'})
+  const transport=spawnSync(python,['tools/bake/transport.py','512'],{stdio:'inherit'})
   if(transport.error)throw transport.error
   if(transport.status)throw Error('Time-varying bounced sunlight bake failed')
 }

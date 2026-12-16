@@ -84,11 +84,11 @@ npm run bake
 npm run build
 ```
 
-`tools/materials.mjs` 和 `tools/atlas.mjs` 用于重新制作材质和招牌图集。`node tools/tree-art.mjs` 生成四组树叶贴图，`work/.venv/Scripts/python.exe tools/clouds.py` 生成三维云层噪声。首次重制需要联网获取原始素材，并需要中文字体，如黑体和楷体。项目自带已生成的图集。
+`tools/materials/catalog.mjs` 和 `tools/materials/atlas.mjs` 用于重新制作材质和招牌图集。`node tools/materials/tree-art.mjs` 生成四组树叶贴图，`work/.venv/Scripts/python.exe tools/materials/clouds.py` 生成三维云层噪声。首次重制需要联网获取原始素材，并需要中文字体，如黑体和楷体。项目自带已生成的图集。
 
 ### 素材记录
 
-- 树冠、窗内景、货架和怀旧海报使用内置图像生成工具创作。五张原图保存在 [tools/art/](tools/art/)，对应的完整提示词在 [tools/prompts.json](tools/prompts.json)。汉字招牌、校牌、路牌和仪表由图集脚本绘制。
+- 树冠、窗内景、货架和怀旧海报使用内置图像生成工具创作。五张原图保存在 [tools/art/](tools/art/)，对应的完整提示词在 [tools/art/prompts.json](tools/art/prompts.json)。汉字招牌、校牌、路牌和仪表由图集脚本绘制。
 - 地面、墙体等材质来自 [Poly Haven](https://polyhaven.com/license)，各项作者见 [assets/credits.json](assets/credits.json)。天空和云层由程序生成。
 - 月面纹理由 [NASA CGI Moon Kit](https://science.nasa.gov/svs/cgi-moon-kit/) 的 LRO WAC 数据制作。致谢 NASA SVS、Ernie Wright、NASA GSFC 与 Arizona State University。
 - Three.js 的 MIT 许可与素材署名保留在成品 HTML 末尾。

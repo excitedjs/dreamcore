@@ -1,7 +1,7 @@
 // Independent of RAF and the desktop refresh rate: block the JS event loop
 // while drawing a short camera path, then read a pixel to wait for the final
 // GPU result. Used alongside travel.mjs, which measures actual frame pacing.
-import {browserTest} from './browser.mjs'
+import {browserTest} from '../../tools/browser.mjs'
 import assert from 'node:assert/strict'
 const width=+(process.env.WIDTH||3840),height=+(process.env.HEIGHT||2160)
 const n=+(process.env.FRAMES||96)

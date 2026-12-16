@@ -1,7 +1,7 @@
-import {graphics,View} from '../src/render/renderer.js'
-import {makeWorld} from '../src/world/create-world.js'
-import {resources} from '../src/resources/loader.js'
-import {Atmosphere} from '../src/simulation/atmosphere.js'
+import {graphics,View} from '../../src/render/renderer.js'
+import {makeWorld} from '../../src/world/create-world.js'
+import {resources} from '../../src/resources/loader.js'
+import {Atmosphere} from '../../src/simulation/atmosphere.js'
 async function run(){
   const r=graphics(document.getElementById('world'))
   const gl=r.getContext()
