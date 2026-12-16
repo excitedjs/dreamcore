@@ -11,6 +11,7 @@ float airmass(vec3 p,vec3 advect){
   // Damp cool air gathers in low areas. Large patches drift together and
   // finer curls follow a sheared wind towards the end of the avenue.
   float y=max(0.,p.y);
+  if(uDistrict.z>0.)p.xz=mod(p.xz+uDistrict.xy+576.,1152.)-576.;
   vec3 q=p+advect*(1.+.27*min(y*.19,1.));
   vec2 a=textureLod(uCloudVolume,q*vec3(.0071,.016,.0071),0.).rg;
   float c=a.x+.32*(a.y-.5);
@@ -21,14 +22,17 @@ float airmass(vec3 p,vec3 advect){
   float banks=smoothstep(.338,.792,c);
   float profile=exp(-y*.109);
   float low=exp(-y*.32)*smoothstep(.325,.816,c);
-  float dry=(.00252+.00217*uDusk+.0013*uCloud)*(.309+.691*profile)*(.764+.568*banks);
+  float dry=(.00165+.00125*uDusk+.0013*uCloud)*(.309+.691*profile)*(.764+.568*banks);
   float rain=uRain*(.0072+.0062*profile);
   float mist=uMist*(.0051+.015*profile+low*.0304)*(.563+.973*banks);
   return (dry+rain+mist)*uHazeGain;
 }
 float shadowAt(vec3 fp,vec3 np,float dist){
   float direct=1.;
-  if(max(abs(np.x-.5),abs(np.y-.5))<.489&&dist<17.95)direct=testDepth(uNearShadow,np);
+  if(max(abs(np.x-.5),abs(np.y-.5))<.489&&dist<17.95){
+    if(uQuality>2.5)direct=pcf(uNearShadow,np.xy,np.z,vec2(textureSize(uNearShadow,0)));
+    else direct=testDepth(uNearShadow,np);
+  }
   else if(max(abs(fp.x-.5),abs(fp.y-.5))<.499)direct=testDepth(uShadow,fp);
   return direct;
 }
@@ -51,7 +55,7 @@ vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
   float c=clamp(dot(dir,uLight),-1.,1.);
   float scatter=.624*aerosolPhase(c,.676)+.263*aerosolPhase(c,.27)+.113*aerosolPhase(c,-.192);
   // Forward Mie lobe, with a weak wide-angle contribution from dust.
-  float phase=(.068+.181*scatter)*(1.+.357*uDusk+.616*uMist);
+  float phase=(.06+.145*scatter)*(1.+.25*uDusk+.616*uMist);
   vec3 beam=uKey*phase*uShaftGain*sunTransmission(origin+dir*min(16.,reach*.35));
   vec3 farO=(uLightVP*vec4(origin,1.)).xyz*.5+.5;
   vec3 farD=(uLightVP*vec4(dir,0.)).xyz*.5;
@@ -77,9 +81,9 @@ vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
     float ventilation=smoothstep(.023,.68,irr.x);
     // Enclosed rooms contain dust, but admit little outdoor fog. Sunlight
     // through an opening remains visible where the shadow ray clears the wall.
-    float dust=(1.-ventilation)*(.0122+.00514*uDusk);
-    float rays=smoothstep(.42,.908,c)*exp(-max(0.,p.y-8.)*.19)*(.00242+.0039*uDusk);
-    float sigma=density*mix(.254,1.,ventilation)+(dust+rays)*light*uDay*(1.-.83*uRain)*uHazeGain;
+    float dust=(1.-ventilation)*(.0062+.0024*uDusk);
+    float rays=smoothstep(.42,.908,c)*exp(-max(0.,p.y-8.)*.19)*(.0012+.0018*uDusk);
+    float sigma=density*mix(.254,1.,ventilation)+(dust+rays)*light*smoothstep(.001,.096,uSun.y)*(1.-.83*uRain)*uHazeGain;
     float pass=exp(-sigma*(to-from));
     vec3 source=ambient*(.106+.894*ventilation)+beam*light*(1.+.47*(1.-ventilation));
     if(uLamps>.01&&t<64.)source+=lampsInAir(irr,p,dir,i,t);
@@ -88,7 +92,7 @@ vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
     from=to;
   }
   if(z>reach&&!sky){
-    float tail=exp(-(.0064+.016*uRain+.019*uMist)*(z-reach)*uHazeGain);
+    float tail=exp(-(.0042+.016*uRain+.019*uMist)*(z-reach)*uHazeGain);
     gather+=horizon(dir)*(trans*(1.-tail));
     trans*=tail;
   }

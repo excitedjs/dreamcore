@@ -1,7 +1,7 @@
 // Structural wood for the estate's trees. The root flare, bole and first
 // forks are one implicit surface. The smaller limbs use parallel-transport rings
 // whose centres are embedded in a parent, including the tips that carry leaves.
-import {TAU,woodMesh,recordWood,bud,unit,vsub,vadd,vmul,cross,lod} from '../geometry.js'
+import {TAU,woodMesh,recordWood,bud,unit,vsub,vadd,vmul,cross} from '../geometry.js'
 
 const mix=(a,b,t)=>[a[0]+t*(b[0]-a[0]),a[1]+t*(b[1]-a[1]),a[2]+t*(b[2]-a[2])]
 const clamp=(x,l,r)=>Math.max(l,Math.min(x,r))
@@ -167,16 +167,18 @@ function sweep(paths,sides,col,paint,core=false){
   if(pos.length)woodMesh(pos,normal,index,col,paint,core,uv)
 }
 
-export function growWood({x,z,h,r,bark,split,branches,coarse,form}){
+export function growWood({x,z,h,r,bark,split,branches,coarse,form,guide}){
   const {phase,first,last,kind,lean,curve,sweepOut,paint}=form
   const wave=(k)=>Math.sin(phase+k*3.2867)
-  const dense=Math.abs(x)<15&&z<50
   const drift=split[0]-x,sway=split[2]-z
   const trunk=(t,rad)=>{
-    const s=clamp(t/Math.max(.23,first+.035),0,1)
-    const bend=Math.max(0,t-.13)*h
-    return [x+drift*s+s*curve*.133*Math.sin(13.62*t+phase)+lean[0]*bend,
-      h*t,z+sway*s+s*curve*.166*Math.sin(11*t+phase*.75)+lean[1]*bend,rad*r]
+    // A little drift up to the first fork, with most of the individual
+    // curvature higher in the crown. Keep the root flare centred on the pit.
+    const s=clamp(t/first,0,1)
+    const bend=Math.max(0,t-first)*h
+    const waveSize=curve*(.026*s+Math.min(.077,bend*.042))
+    return [x+drift*s+waveSize*Math.sin(13.62*t+phase)+lean[0]*bend,
+      h*t,z+sway*s+waveSize*Math.sin(11*t+phase*.75)+lean[1]*bend,rad*r]
   }
   const axial=[trunk(-.014,1.52),trunk(.008,1.4),trunk(.039,1.09),trunk(.087,.972),trunk(first*.657,.962),trunk(first*.846,.944)]
   const parts=[axial],slender=[],twigs=[]
@@ -239,17 +241,20 @@ export function growWood({x,z,h,r,bark,split,branches,coarse,form}){
         const centre=mix(p,q,.534)
         centre[0]+=wave(j+.23)*.069;centre[1]-=.07;centre[2]+=.058*wave(j+.66)
         twigs.push([width(p,r*.077),width(centre,r*.051),width(q,r*.021)])
-        bud(q,unit(vsub(q,centre)),kind)
+        bud(guide(q),unit(vsub(guide(q),guide(centre))),kind)
       }
     }
   })
+  // Map copies of the bones. Neighbouring sections can share the same
+  // original junction and must receive the constraint exactly once.
+  for(const list of [parts,slender,twigs])for(let i=0;i<list.length;i++)list[i]=list[i].map(guide)
   recordWood(parts,bark,paint)
   recordWood(slender,bark,paint)
   recordWood(twigs,bark,paint)
   if(coarse)sweep(parts,7,bark,paint,true)
   else{
-    forkMesh(parts,Math.max(.034,r*(dense?.244:.324)),r,bark,paint)
+    forkMesh(parts,Math.max(.034,r*.274),r,bark,paint)
     sweep(slender,9,bark,paint,true)
-    lod(1,()=>sweep(twigs,5,bark,paint))
+    sweep(twigs,5,bark,paint)
   }
 }

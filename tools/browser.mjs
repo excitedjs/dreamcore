@@ -4,12 +4,16 @@ import path from 'node:path'
 import fs from 'node:fs'
 
 export async function browserTest(fn,{channel='chrome',width=1440,height=810,touch=false,headless=true,prod=false,args=[]}={}){
- const browser=await chromium.launch({channel,headless,args})
+ const launchArgs=process.platform==='darwin'
+  ? [...args.filter(arg=>!arg.startsWith('--use-angle=')),'--use-angle=metal']
+  : args
+ const executablePath=channel==='msedge'&&process.env.EDGE_PATH?process.env.EDGE_PATH:undefined
+ const browser=await chromium.launch({...(executablePath?{executablePath}:{channel}),headless,args:launchArgs})
  const p=await browser.newPage({viewport:{width,height},hasTouch:touch,isMobile:touch,acceptDownloads:true})
  try{
   const net=[],errors=[],logs=[]
   p.on('console',m=>{
-    if(m.type()==='error'||/GL_INVALID_|Framebuffer is incomplete/.test(m.text()))errors.push(m.text().slice(0,3000))
+    if(m.type()==='error'||/GL_INVALID_|WebGL: INVALID_|Framebuffer is incomplete/.test(m.text()))errors.push(m.text().slice(0,3000))
     else logs.push(m.text().slice(0,800))
     if(!process.env.QUIET)console.log(m.type(),m.text().slice(0,1200))
   })
@@ -32,7 +36,7 @@ export async function browserTest(fn,{channel='chrome',width=1440,height=810,tou
   if(errors.length)throw Error(errors.join('\n'))
  }finally{await browser.close()}
 }
-if(process.argv[1].endsWith('browser.mjs')){
+if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
  await browserTest(async p=>{
    const shot=async name=>p.screenshot({path:'work/'+name+'.jpg',quality:94})
    await shot('landing')
@@ -42,7 +46,7 @@ if(process.argv[1].endsWith('browser.mjs')){
    await shot('landmap')
    await p.click('#map button:nth-of-type(9)')
    await p.waitForTimeout(450)
-   await shot('terminus')
+   await shot('wash-stand')
    await p.keyboard.press('KeyH')
    await p.waitForTimeout(2500)
    console.log(await p.evaluate(()=>[document.querySelector('#perf').textContent,window.__tour?.view.tick]))

@@ -116,6 +116,7 @@ void main(){
   dir=normalize(dir+spread*(cos(angle)*tangent+sin(angle)*cross(dir,tangent)));
   dir=normalize(dir+normal*max(.0,.001-dot(dir,normal)));
   int kind=rayKind(extra);
+  if(kind==ROAD)p=atWaterline(p,-incoming,float(rayTag(extra)>>3)*WATER_STEP);
   if(kind==ROAD||kind==POOL){
     normal=vec3(0.,1.,0.);
     dir.y=max(.001,dir.y);

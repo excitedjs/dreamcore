@@ -1,7 +1,7 @@
 // UV derivatives are taken on the original unwrapped face. Sampling after a
 // random offset or a relief intersection must not change the mip level.
 uniform sampler2DArray uMaps,uNorm;
-uniform sampler2D uPaving,uRoof;
+uniform sampler2D uRoof;
 uniform float uReflect;
 uniform mat4 uRoofVP;
 uniform vec3 uScale[18];
@@ -122,32 +122,6 @@ vec4 barkSample(vec3 p,vec3 dx,vec3 dy,vec3 face,float dist,float lime,inout vec
   albedo*=vec3(.903+.19*stain,.906+.214*stain,.898+.168*stain);
   albedo*=.592+.408*smoothstep(.062,.33+.25*chip,p.y);
   return vec4(0.,0.,.832-.209*stain*uWet,grooves);
-}
-float mainRoad(vec3 p,vec3 dx,vec3 dy,inout vec3 albedo,inout vec4 ns){
-  vec2 st=p.xz;
-  float side=abs(st.x);
-  float reach=(1.-smoothstep(3.91,4.09,side))*smoothstep(-74.,-71.88,st.y)*(1.-smoothstep(44.64,47.23,st.y));
-  if(reach<=0.)return 0.;
-  vec2 size=vec2(124.*416./4096.,124.);
-  vec2 warp=vec2(field(st*.341),field(st.yx*.316))-.5;
-  vec2 survey=(st+warp*.026+vec2(0.,75.))/size+vec2(.5,0.);
-  vec3 mask=textureGrad(uPaving,survey,dx.xz/size,dy.xz/size).rgb;
-  float chip=field(st*.67)-.5;
-  float seal=smoothstep(.057,.813,mask.r+chip*.114)*reach;
-  float fissure=smoothstep(.0,.787,mask.g)*reach;
-  float gutter=smoothstep(2.45,4.197,side+.571*warp.x+.27*chip)*reach;
-  float track=mask.b*reach;
-  float grit=field(st*.066)*.772+.228*field(st*.016);
-  albedo*=mix(vec3(1.),vec3(.969,.989,1.017)*(.981+.274*(grit-.5)),reach);
-  if(seal>.001){
-    vec3 tar=textureGrad(uMaps,vec3(st/2.77,1.),dx.xz/2.77,dy.xz/2.77).rgb*uScale[1];
-    vec4 tarNormal=textureGrad(uNorm,vec3(st/2.77,1.),dx.xz/2.77,dy.xz/2.77);
-    albedo=mix(albedo,vec3(.318,.326,.327)*tar,seal*.843);
-    ns=mix(ns,vec4(tarNormal.xy*2.-1.,tarNormal.zw),seal*.72);
-  }
-  albedo*=1.-vec3(.238,.226,.253)*gutter-vec3(.105,.102,.093)*track-.615*fissure;
-  ns.z=max(.204,ns.z-track*.125);
-  return .087*seal+.131*fissure+.072*gutter+.025*track;
 }
 // A short rounded arc along exposed edges of coping, frames, enamels and rails.
 float edgeNormal(vec4 edge,vec2 de,vec2 df,vec3 dx,vec3 dy,vec3 face,float pixel,int mat,inout vec3 N){

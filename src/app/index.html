@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="color-scheme" content="dark">
-<meta name="description" content="一九九八年，东风新村。一个可以漫步的夏日傍晚。">
-<title>夏日回声 · 东风新村 · 场景光追版</title>
+<meta name="description" content="一九九八年七月，从东风新村出门，逛过街边集市，沿河走到棉纺厂。">
+<title>夏日回声 · 东风街区 · 场景光追版</title>
 <style>
 /*styles*/
 </style>
@@ -21,16 +21,16 @@
 <symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
 <symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 6.5h4l1.5-2.5h5L16 6.5h4q2 0 2 2V18q0 2-2 2H4q-2 0-2-2V8.5q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
 </defs></svg>
-<canvas id="world" tabindex="0" aria-label="东风新村 3D 场景，点击进入。按 M 打开地图，按 Esc 打开设置。"></canvas>
+<canvas id="world" tabindex="0" aria-label="东风街区 3D 场景，点击进入。按 M 打开地图，按 Esc 打开设置。"></canvas>
 <div class="veil"></div>
 <output id="stats" hidden></output>
 <div id="title">
-  <div class="date">东风新村<i></i>一九九八年七月</div>
+  <div class="date"><span id="districtName">东风街区</span><i></i>一九九八年七月</div>
   <h1>夏日回声</h1>
   <div class="introline"><button id="enter">进入漫游 <svg><use href="#i-arrow"/></svg></button><div class="helptext desktopHint">WASD 移动　·　鼠标环顾　·　Esc 设置</div><div class="helptext mobileHint">左手移动　右手环顾</div></div>
 </div>
 <nav id="tools" aria-label="漫游工具">
-  <button id="clock" title="时间与天气"><svg><use href="#i-clock"/></svg><span id="readout">17:08</span><span id="weatherLabel">晴朗</span></button>
+  <button id="clock" title="时间与天气"><svg><use href="#i-clock"/></svg><span id="readout">13:30</span><span id="weatherLabel">晴朗</span></button>
   <button id="sound" title="开启环境声 (B)" aria-label="环境声" aria-pressed="false"><svg><use href="#i-muted"/></svg></button>
   <button id="mapBtn" title="漫游地图 (M)" aria-label="地图"><svg><use href="#i-map"/></svg></button>
   <button id="photo" title="保存无界面照片 (K)" aria-label="拍照"><svg><use href="#i-photo"/></svg></button>
@@ -41,20 +41,31 @@
 <aside class="panel" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
   <div class="row"><h2 id="settingsTitle">漫游设置</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
   <section>
-    <div class="row"><span id="timeLabel">17:08</span><button class="textbutton" id="cycle">暂停时间</button></div>
-    <input aria-label="时间" id="hours" type="range" min="0" max="1439" step="1" value="1028">
+    <div class="row"><span id="timeLabel">13:30</span><button class="textbutton" id="cycle">暂停时间</button></div>
+    <input aria-label="时间" id="hours" type="range" min="0" max="1439" step="1" value="810">
     <div class="ticks"><button data-hour="0">子夜</button><button data-hour="6.3">清晨</button><button data-hour="12">正午</button><button data-hour="17.42">黄昏</button><button data-hour="21.12">夜晚</button></div>
     <div class="row option"><small>昼夜一轮</small><div id="period" class="row"><button data-period="180">3 分钟</button><button data-period="720">12 分钟</button><button data-period="1800">30 分钟</button></div></div>
     <div class="row option night"><small>夜间亮度</small><div id="night" class="row" role="group" aria-label="夜间亮度"><button data-night="0.52">更暗</button><button data-night="1">默认</button><button data-night="2.2">更亮</button></div></div>
   </section>
   <section><h3>天气</h3><div class="segment" id="weather"><button data-weather="-1">自动</button><button data-weather="0">晴朗</button><button data-weather="1">多云</button><button data-weather="2">夏雨</button><button data-weather="3">薄雾</button></div></section>
   <section>
+    <form id="seedForm" autocomplete="off" novalidate>
+      <div class="row"><h3><label for="seedInput">世界种子</label></h3><button id="seedReset" class="textbutton" type="button" hidden>返回东风</button></div>
+      <div class="row seedRow">
+        <input id="seedInput" type="number" min="0" max="4294967295" step="1" inputmode="numeric" placeholder="输入数字，生成一方水土" required aria-describedby="seedError">
+        <button type="submit" id="seedApply">生成</button><button type="button" id="seedRandom">换一个</button>
+      </div>
+      <small>同一个数字重现同一片山河。按 M 打开地图，可远行到邻城。</small>
+      <small id="seedError" role="alert" hidden>请输入 0 到 4294967295 之间的整数。</small>
+    </form>
+  </section>
+  <section>
     <div class="row"><h3>移动方式</h3><button class="textbutton" id="mapLink"><svg><use href="#i-map"/></svg>地图选点</button></div>
     <div class="segment" id="mode"><button data-fly="0">步行</button><button data-fly="1">自由飞行</button></div>
     <div class="row option"><h3>画质</h3><small id="perf"></small></div>
     <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡" aria-describedby="qualityNote">电影</button></div>
     <small id="qualityNote">电影为最高画质，支持约 4K　·　<span id="reflectionMode" aria-live="polite"></span></small>
-    <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle" title="泳池、积水、窗玻璃、金属和玻璃瓶">光追反射<input type="checkbox" id="reflect" aria-describedby="reflectionMode" checked></label></div>
+    <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle" title="积水、窗玻璃、金属和玻璃瓶">光追反射<input type="checkbox" id="reflect" aria-describedby="reflectionMode" checked></label></div>
     <div class="row option"><label class="toggle">环境声<input type="checkbox" id="ambient"></label><button id="screen" class="textbutton">切换全屏</button></div>
   </section>
   <details id="shortcuts"><summary>操作指南</summary>
@@ -62,41 +73,31 @@
     <div class="row"><span><kbd>←</kbd><kbd>→</kbd></span>左右环顾</div>
     <div class="row"><span><kbd>Page Up</kbd><kbd>Page Down</kbd></span>向上看 · 向下看</div>
     <div class="row"><span><kbd>F</kbd><kbd>E</kbd><kbd>Q</kbd></span>飞行开关 · 上升 · 下降</div>
-    <div class="row"><span><kbd>M</kbd><kbd>0 – 9</kbd></span>地图 · 跳转地点</div>
+    <div class="row"><span><kbd>M</kbd><kbd id="mapKeys">0 – 9</kbd></span>地图 · 跳转地点</div>
     <div class="row"><span><kbd>T</kbd><kbd>P</kbd><kbd>C</kbd></span>时段 · 暂停时间 · 天气</div>
     <div class="row"><span><kbd>F3</kbd></span>帧率与渲染分辨率</div>
     <div class="row"><span><kbd>B</kbd><kbd>K</kbd><kbd>H</kbd></span>声音 · 拍照 · 隐藏界面</div>
-    <div class="row"><span><kbd>Esc</kbd><kbd>Home</kbd></span>设置 · 回到梧桐里</div>
+    <div class="row"><span><kbd>Esc</kbd><kbd>Home</kbd></span>设置 · 回到起点</div>
     <p>拖动画面也可环顾。移动端用左下摇杆行走，右侧滑动转向。</p>
   </details>
   <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
 </aside>
-<aside id="mapPanel" class="panel" role="dialog" aria-modal="true" aria-label="东风新村地图" hidden>
-  <div class="row"><h2>东风新村</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+<aside id="mapPanel" class="panel" role="dialog" aria-modal="true" aria-labelledby="mapTitle" hidden>
+  <div class="row"><h2 id="mapTitle">东风街区</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <div class="segment" id="mapMode" hidden><button id="nearby" class="selected">附近街巷</button><button id="journey">城乡远行</button></div>
+  <div id="atlas" hidden>
+    <canvas width="1080" height="550" id="countyMap" aria-label="城乡路线图，点选地图前往附近道路"></canvas>
+    <div id="stops"></div>
+  </div>
   <div id="map">
-    <svg viewBox="-80 -80 160 160" aria-hidden="true">
-      <defs><pattern id="grain" width="3" height="3" patternUnits="userSpaceOnUse"><circle cx=".5" cy=".5" r=".23" fill="#536353" opacity=".3"/></pattern></defs>
-      <path fill="#afba94" d="M-72-70h62v62h-62zM21-66h50v58H21zM-57 7h28v34h-28zM27 6h31v35H27z"/>
-      <path d="M0-78V76M-77 1H77M-78 61H78M-70 45H70" stroke="#f5ead0" stroke-width="8"/>
-      <path d="M-77 22H77M-23 1V-58M21-41h50M46-70V1M-46 7v33" stroke="#f5ead0" stroke-width="4.5"/>
-      <path fill="#c1a277" d="M-71-72h56v13h-56zM-71 7h11v32h-11zM-21 7h11v32h-11zM12 7h11v32H12zM61 7h11v32H61zM-46 35h16v4h-16zM6 8h6v10H6zM-28 69h58v6h-58z"/>
-      <circle cx="11" cy="-45" r="5" fill="#aa8666"/>
-      <path fill="#a77254" d="M-60-40h30v19h-30z"/>
-      <path stroke="#e2cb9f" stroke-width=".46" d="M-45-40v19M-60-26h5v-9h-5M-30-26h-5v-9h5"/>
-      <circle cx="-45" cy="-30.5" r="3" stroke="#e2cb9f" stroke-width=".52"/>
-      <path fill="#6eaba8" d="M36-53h18v25H36z"/>
-      <path d="M39-53v25m3-25v25m3-25v25m3-25v25m3-25v25" stroke="#e2e4c0" stroke-width=".46"/>
-      <path stroke="#927f5b" stroke-width="3" stroke-dasharray=".68 .6" d="M51 76V39"/>
-      <path fill="url(#grain)" d="M-80-80H80V80H-80z"/>
-      <path fill="#635d41" d="M72-77l-2 9 2-2 2 2z"/>
-    </svg>
+    <svg id="mapDrawing" aria-hidden="true"></svg>
     <i id="pin"></i>
   </div>
-  <small id="mapNote">红点是你的位置，点地名或按数字键前往。</small>
+  <small id="mapNote">红点是你的位置，点地名或按对应数字前往。</small>
   <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
 </aside>
 <div id="lookHint" hidden>点击画面恢复环顾</div><div id="tips"></div><div id="toast" role="status"></div><div id="place"></div><div id="flash"></div>
-<div id="loading"><strong>夏日回声</strong><i></i><p>正在载入东风新村…</p><button hidden>重新载入</button></div>
+<div id="loading"><strong>夏日回声</strong><i></i><p>正在载入街巷…</p><button hidden>重新载入</button></div>
 <noscript>请在浏览器中启用 JavaScript 后打开。</noscript>
 <script>/*app*/</script>
 </body></html>

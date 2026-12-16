@@ -62,6 +62,12 @@ export function skyline(){
       column(x,h+sh+.05,z,.12,.2,0xff4e36,-1,6,.12,3,3)
     }
   }
+  // Back streets at the far ends of Textile Road. Break up the exposed
+  // horizon between the detailed buildings and the two distant rings.
+  for(const s of [-1,1])for(const [x,z,w,d,h] of [
+    [109,42,29,12,3],[118,70,25,15,4],[135,45,26,14,5],[109,2,36,14,6],
+    [109,-37,29,11,3],[104,-72,25,11,5],[-33,106,32,12,4],[28,108,31,15,6]
+  ])local(s*x,-2.05,z,Math.PI*.5+random(-.075,.075),()=>apartment(w,d,h,2))
   // Broken, staggered precincts leave views through to hills and avoid an even
   // wall. Long sides face the estate; side facades also work from a flying view.
   for(let ring=0;ring<2;ring++){
@@ -71,7 +77,7 @@ export function skyline(){
       const a=(i+.17+random(-.16,.16))*TAU/count
       const radius=(ring?242:164)+random(-12,12)
       const x=radius*Math.sin(a),z=radius*Math.cos(a)
-      local(x,0,z,a+random(-.1,.1),()=>{
+      local(x,-2.05,z,a+random(-.1,.1),()=>{
         const style=Math.floor(random(0,15))
         if((i+ring*2)%7===0)factory(random(25,36),random(14,20),style)
         else apartment(random(20,33),random(10,15),Math.floor(random(4,8)),style)

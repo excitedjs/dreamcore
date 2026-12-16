@@ -1,0 +1,411 @@
+import {buildEstate,estateStyle} from './estate.js'
+import {tenancy,streetProgram} from './commerce.js'
+import {stems} from './plates.js'
+import {key,stream} from './world-seed.js'
+import {riverProfile} from './districts/river-belt.js'
+import {shoreDistance,shoreStop,landing} from './districts/lakeshore.js'
+import {survey} from './region.js'
+import {countryPlan} from './districts/countryside.js'
+
+const P=Math.PI,Q=P/2
+
+const props={
+  // Half width and half depth including furniture, wheels and awnings.
+  estateGate:[7.4,1.65],yardScene:[2.25,1.12],marketArch:[3.23,.37],
+  bikeShed:[3.83,1.4],brickStores:[4.41,2.15],washing:[3.19,.25],
+  busStop:[3.4,1.1],marketTent:[2.05,1.68],marketStall:[1.95,1.35],
+  bicycle:[.99,.31],deliveryTrike:[1.65,.78],planters:[1.27,.56],
+  notice:[2.05,.33],washStand:[1.21,.64],bench:[1.06,.39],lamp:[.33,.21,1.46],iceCart:[2.16,1.71]
+}
+
+export function blockPlan(seed,i,j){
+  const site=survey(seed,i,j)
+  const {west,north,id,kind,turn,family,name,city,waterSeed}=site
+  const roads=[]
+  if(north)roads.push({x:0,z:-18+north/2,width:36,length:north})
+  if(west)roads.push({x:-18+west/2,z:north/2,width:west,length:36-north})
+  const a=-18+west,back=-18+north
+  const lot={a,b:18,back,front:18,j:turn<2?2:1,kind,turn,north,west,family,name,
+    district:[site.left,site.top,site.right,site.bottom],city:city.name}
+  const lots=[lot]
+  if(kind==='lake'){
+    const {lake}=site,col=i-lake.i,row=j-lake.j
+    const plan=[{type:'lakeshore',x:0,z:0,yaw:0,seed:lake.id,col,row}]
+    const stop=shoreStop(lake.id,col,row)
+    lot.stop=stop
+    const [jettyX,jettyZ]=landing(lake.id)
+    for(let k=0;k<15&&plan.length<5;k++){
+      const tree=key(id,'lake tree/'+k),r=stream(key(tree,'placement'))
+      const x=r(-14,14),z=r(-14,14),X=x+col*36+18,Z=z+row*36+18
+      if(shoreDistance(lake.id,X,Z)<4||Math.abs(Z-jettyZ)<3.5&&X<jettyX+4)continue
+      if(stop&&Math.hypot(x-stop[0],z-stop[1])<3)continue
+      if(plan.slice(1).some(p=>Math.hypot(p.x-x,p.z-z)<6.3))continue
+      plan.push({type:'tree',x,z,yaw:0,species:r.pick(['willow','plane','poplar','camphor']),
+        seed:tree,height:r(5.7,9.6),width:r(.61,.85)})
+    }
+    return {plan,roads,lots,name}
+  }
+  if(kind==='river'){
+    const plan=[{type:'riverBelt',x:0,z:0,yaw:0,seed:waterSeed,row:j,north}]
+    for(const side of [-1,1])for(const sign of [-1,1]){
+      const tree=key(id,'river tree/'+side+'/'+sign),r=stream(key(tree,'placement'))
+      const z=sign*r(4.2,11.5),x=riverProfile(waterSeed,j*36+18+z)[side===1?1:0]+side*r(2.96,5.45)
+      if(Math.abs(x)>14.3||north&&z<north-13||r()<.22)continue
+      plan.push({type:'tree',x,z,yaw:0,species:r.pick(['willow','willow','camphor','poplar']),
+        height:r(6.2,9.3),width:r(.61,.84),seed:tree})
+    }
+    return {plan,roads,lots,name}
+  }
+  if(kind==='village'||kind==='fields'){
+    const plan=countryPlan({seed:id,family,west,north,i,j,village:kind==='village'})
+    if(site.tower){
+      const n=plan.findIndex(p=>p.type==='oldLaneHouse')
+      plan[n]={type:'waterTower',x:-6.95,z:-7.5,yaw:0,seed:key(id,'tower')}
+    }
+    return {plan,roads,lots,name}
+  }
+  return urbanBlock(seed,i,j,site,roads)
+}
+
+// The survey grid is an index into a continuous plan. Give a building to
+// its centre cell exactly once, and let adjacent pavements see its feet.
+const plans=new Map()
+const urban=p=>['flats','shops','market','corner','cottages'].includes(p.kind)
+function urbanBlock(seed,i,j,site,roads){
+  const cacheKey=[seed,site.left,site.top].join('/')
+  let blocks=plans.get(cacheKey)
+  if(!blocks){
+    blocks=districtPlan(seed,site)
+    if(plans.size>=32)plans.delete(plans.keys().next().value)
+    plans.set(cacheKey,blocks)
+  }
+  const cell=blocks.get(i+','+j)
+  const {lot,items,neighbors}=cell
+  const lots=[{...lot,district:[...lot.district],gate:lot.gate?.slice(),stop:lot.stop?.slice(),lane:lot.lane&&{...lot.lane}}]
+  const ground={type:'townGround',x:0,z:0,yaw:0,seed:key(site.id,'ground'),roads,lots,chunk:true,
+    neighbors:neighbors.map(p=>({...p}))}
+  return {plan:[ground,...items.map(p=>({...p}))],roads,lots,name:site.name}
+}
+
+function districtPlan(seed,{left,top,right,bottom}){
+  const cells=new Map()
+  const cell=(i,j)=>cells.get(i+','+j)
+  for(let j=top;j<bottom;j++)for(let i=left;i<right;i++){
+    const site=survey(seed,i,j)
+    if(!urban(site))continue
+    const {west,north,family,kind,name,city,turn}=site
+    const lot={a:-18+west,b:18,back:-18+north,front:18,i,row:j,kind,name,family,city:city.name,
+      north,west,east:survey(seed,i+1,j).west,south:survey(seed,i,j+1).north,
+      district:[left,top,right,bottom],j:turn<2?2:1,turn}
+    cells.set(i+','+j,{i,j,lot,site,items:[],neighbors:[],bounds:[]})
+  }
+  const parcels=[]
+  function allocate(first,n,m,estate){
+    const {i,j,site}=first
+    const id=key(site.family,'parcel/'+i+'/'+j)
+    const members=[]
+    for(let z=j;z<j+m;z++)for(let x=i;x<i+n;x++){
+      const part=cell(x,z)
+      part.lot.parcel=id
+      members.push(part)
+    }
+    parcels.push({i,j,n,m,id,site,members,estate})
+  }
+  // Lay out the largest connected housing courts first. A rural fringe
+  // can cut off a corner. Recompute the remaining rectangles after each cut.
+  for(;;){
+    let best,score=0
+    for(const part of cells.values()){
+      const {i,j,site,lot}=part
+      if(lot.parcel!==undefined||site.kind!=='flats')continue
+      let n=right-i
+      for(let z=j;z<bottom&&n>=2;z++){
+        for(let x=0;x<n;x++){
+          const p=cell(i+x,z)
+          if(!p||p.lot.family!==lot.family||p.site.kind!=='flats'||p.lot.parcel!==undefined){n=x;break}
+        }
+        const m=z-j+1
+        if(n<2||m<2)continue
+        const c=site.city,main=c.estateI>=i&&c.estateI<i+n&&c.estateJ>=j&&c.estateJ<j+m
+        const rank=n*m+(main?32:0)
+        if(rank>score){best=[part,n,m];score=rank}
+      }
+    }
+    if(!best)break
+    allocate(...best,true)
+  }
+  // A single ribbon of small businesses faces a street, even if its
+  // tenancies, awnings and service yards span several loading cells.
+  for(const part of cells.values()){
+    const {lot,i,j,site}=part
+    if(lot.parcel!==undefined)continue
+    const across=site.turn===0
+    let count=1
+    if(site.kind==='shops'||site.kind==='cottages'){
+      for(;;count++){
+        const next=cell(i+(across?count:0),j+(across?0:count))
+        if(!next||next.lot.parcel!==undefined||next.lot.family!==lot.family||
+          next.lot.kind!==lot.kind||next.site.turn!==site.turn||
+          (across?next.lot.west||next.lot.north!==lot.north:next.lot.north||next.lot.west!==lot.west))break
+      }
+    }
+    allocate(part,across?count:1,across?1:count,false)
+  }
+  for(const {i,j,n,m,id,site,members,estate} of parcels){
+    const {west,north,kind,family,districtSeed}=site
+    const W=n*36-west,D=m*36-north
+    const turn=estate?(W>D*1.17||W===D&&key(family,'axis')%2?1:0):site.turn
+    const w=turn?D:W,d=turn?W:D
+    const point=(u,v)=>turn?[west+v,north+w-u]:[west+u,north+v]
+    const target=(X,Z)=>cell(i+Math.floor(X/36),j+Math.floor(Z/36))
+    function emit(item,u,v,ex,ez){
+      const [x,z]=point(u,v),owner=target(x,z)
+      const a=turn?ez:ex,b=turn?ex:ez
+      for(const p of members){
+        const X=x-(p.i-i)*36-18,Z=z-(p.j-j)*36-18
+        if(Math.abs(X)>a+22||Math.abs(Z)>b+22)continue
+        const relative={...item,x:X,z:Z,yaw:item.yaw+turn*Q}
+        if(p===owner)p.items.push(relative)
+        else p.neighbors.push(relative)
+        p.bounds.push({x:X,z:Z,a,b})
+      }
+    }
+    const street=key(site.city.id,turn?'street-x/'+i:'street/'+j)
+    const result=parcel({id,family,w,d,kind,west,north,estate,emit,street,
+      firstIndex:turn?-(j+m)*6:i*6,plate:(estate?'estate':'bazaar')+(districtSeed%stems.length)})
+    for(const p of members){
+      const lot=p.lot
+      if(estate){
+        const {spine,gateZ,width,variant}=result
+        lot.estate=true
+        lot.turn=0
+        lot.layout=variant
+        const [U,V]=point(spine,gateZ)
+        const X=U-(p.i-i)*36-18,Z=V-(p.j-j)*36-18
+        const center=turn?Z:X
+        if(Math.abs(center)<18+width/2)lot.lane={axis:turn?'x':'z',center,width}
+        lot.gate=[X,Z,turn]
+      }else if(kind==='shops'||kind==='corner'){
+        lot.street=street
+        lot.program=streetProgram(street).name
+      }
+      // Never send a walker to a former grid corner hidden in a building.
+      // Street centre lines and shop approaches take priority over yards.
+      if(lot.north||lot.west){
+        lot.stop=[-18+(lot.west?lot.west/2:1.27),-18+(lot.north?lot.north/2:1.27)]
+      }else{
+        const choices=[]
+        if(lot.lane&&Math.abs(lot.lane.center)<17){
+          choices.push(turn?[-7,lot.lane.center]:[lot.lane.center,-7])
+        }
+        for(const u of [-15,-9,-4,1,6,11,15])for(const v of [-15,-10,-5,0,5,10,15])choices.push([u,v])
+        lot.stop=choices.find(([x,z])=>!p.bounds.some(b=>Math.abs(x-b.x)<b.a+.63&&Math.abs(z-b.z)<b.b+.63))
+      }
+    }
+  }
+  return cells
+}
+
+function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,plate}){
+  const r=stream(key(id,'architecture'))
+  const used=[],treeSites=[]
+  let built=0
+
+  // Work in metres from the left corner of the chosen frontage. Reserve
+  // the full projected silhouette, including roofs and asymmetric overhangs.
+  function place(tag,type,u,v,yaw,opts={},size=props[type]){
+    const [half,back,front=back]=size
+    const C=Math.cos(yaw),S=Math.sin(yaw),shift=(front-back)/2,deep=(front+back)/2
+    const x=u+S*shift,z=v+C*shift
+    const a=Math.abs(C)*half+Math.abs(S)*deep,b=Math.abs(S)*half+Math.abs(C)*deep
+    if(x-a<.2||z-b<.2||x+a>w-.2||z+b>d-.2)return false
+    for(const p of used)if(Math.abs(x-p.x)<a+p.a+.047&&Math.abs(z-p.z)<b+p.b+.047)return false
+    if(type==='tree'){
+      if(used.some(p=>p.type==='lamp'&&Math.hypot(x-p.x,z-p.z)<5.55))return false
+      if(treeSites.some(([X,Z])=>Math.hypot(X-x,Z-z)<8.9))return false
+      treeSites.push([x,z])
+    }
+    if(type==='lamp'&&treeSites.some(([X,Z])=>Math.hypot(X-x,Z-z)<5.55))return false
+    used.push({x,z,a,b,type})
+    if(type==='highStreet')built+=(opts.width-.16)*7
+    if(type==='oldLaneHouse')built+=(opts.width-.4)*5.5
+    emit({type,seed:key(id,tag),family,yaw,...opts},u,v,a+Math.abs(S*shift),b+Math.abs(C*shift))
+    return true
+  }
+
+  if(estate)return buildEstate({id,family,w,d,place,plate})
+  // Split a continuous street wall into irregular tenancies. The opening
+  // between two shops sometimes leads through to the shared service yard.
+  function row(tag,lo,hi,depth,angle,homes=false,side=false){
+    const cut=stream(key(id,tag)),length=hi-lo
+    const n=Math.max(1,Math.min(Math.floor(length/6.49),Math.round(length/cut(7.3,10.7))))
+    const chance=tag==='rear'||side?.19:.63
+    const passage=n>=3&&length>n*7.2&&cut()<chance?Math.floor(cut(1,n)):-1
+    const extra=passage<0?0:cut(.98,1.58)
+    const pitch=(length-extra)/n
+    let start=lo
+    const program=tag==='front'||tag==='shop'?street:key(id,'secondary/'+tag)
+    for(let k=0;k<n;k++){
+      const tagKey=tag+'/'+k,draw=stream(key(id,tagKey))
+      if(k===passage)start+=extra
+      const drift=Math.min(.66,(pitch-6.24)/2)
+      const end=k===n-1?hi:lo+(k+1)*pitch+(passage>0&&k>=passage?extra:0)+cut(-drift,drift)
+      const along=(start+end)/2,width=end-start-draw(.32,.58)
+      const at=depth+draw(-.28,.28),yaw=angle+draw(-.017,.017)
+      const x=side?at:along,z=side?along:at
+      if(homes){
+        place(tagKey,'oldLaneHouse',x,z,yaw,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])
+      }else{
+        const lease=tenancy(program,firstIndex+k)
+        place(tagKey,'highStreet',x,z,yaw,{width,...lease,street:program,index:firstIndex+k},[width/2+.02,3.7,5.5])
+      }
+      start=end
+    }
+  }
+  const yardSeed=key(id,'yard'),front=stream(key(id,'frontage'))
+  const trike=draw=>({style:draw.pick([0,1,2]),cab:draw()<.52})
+  let near,far
+  if(kind==='market'){
+    place('market arch','marketArch',w/2,1.06,P,{plate})
+    // Permanent shops and temporary stalls share an inward-facing aisle.
+    row('west',.27,d-.27,4.53,Q,false,true)
+    row('east',.27,d-.27,w-4.53,-Q,false,true)
+    const width=w-20.96
+    const grocer=width>8.3
+    if(grocer)place('counter','highStreet',w/2,d-4.07,P,{width,style:1,sign:'food',levels:2},[width/2+.02,3.7,5.5])
+    else place('counter','oldLaneHouse',w/2,d-3.62,P,{width,style:2},[width/2,3.18,4.27])
+    for(const hand of [-1,1]){
+      const stalls=key(id,'vendor/'+hand),spacing=stream(key(stalls,'spacing'))
+      const end=d-(grocer?9.74:8.15)
+      for(let k=0,v=3.58+spacing(0,.62);v<end-2.03;k++,v+=spacing(4.76,5.36)){
+        const pitch=stream(key(stalls,'slot/'+k))
+        const tent=w>28.35&&pitch()<.49,cart=k>0&&pitch()<.19
+        const x=w/2+hand*Math.min(pitch(3.16,3.76),w/2-12.31)
+        const type=cart?'deliveryTrike':tent?'marketTent':'marketStall'
+        place('pitch/'+hand+'/'+k,type,x,v,-hand*Q+pitch(-.123,.123),
+          cart?trike(pitch):{style:Math.floor(pitch(0,tent?2:3))})
+      }
+    }
+  }else if(kind==='corner'){
+    const width=Math.min(17,14.36+(d-27)*.59+r(-.24,.53))
+    place('hotel','arcadeCorner',1.78+width/2,9.12,P,{width},[width/2,7])
+    row('shop',width+2.31,w-.33,7.71,P)
+    row('rear',.32,w-.32,d-6.13,0,d<29.65)
+    near=11.97;far=d-10.23
+  }else if(kind==='flats'){
+    const paired=!west&&!north||r()<.74
+    // Deeper parcels support a larger stairwell and deeper flats. Seven
+    // bays keep the centre passage aligned with the gap through the yard.
+    const slots=w>34&&r()<.74?9:7
+    const target=paired?.456*w*d/(slots*7.2):(.46*w*d-(w-3.86)*7)/(slots*3.6)
+    const depth=Math.min(10.36,paired?(d-9.64)/2:10.32,Math.max(target,r(8.26,9.04)))
+    const offset=depth/2+2.37
+    const {storeys}=estateStyle(family)
+    const serial=key(id,"house numbers")%26
+    const shift=slots===7?r(-1.62,1.62):r(-.46,.46)
+    const house=(tag,v,angle)=>place(tag,'house',w/2+shift,v,angle,
+      {slots,levels:storeys,num:serial*2+(tag==='rear'?1:0),depth},[slots*1.8+.64,depth/2+1.92])
+    house('rear',d-offset,0)
+    if(paired)house('front',offset+.91,P)
+    else row('shop',.31,w-.31,6.45,P)
+    near=paired?depth+5.22:11.71
+    far=d-depth-4.32
+    // Leave the through-passages open from the street to the courtyard.
+    used.push({x:w/2+shift,z:d/2,a:1.76,b:d/2})
+  }else{
+    const homes=kind==='cottages'
+    const start=homes?front(5.12,6.05):front()<.09?8.42:front(6.18,6.83),end=homes?5.19:6.12
+    row('front',.31,w-.31,start,P,homes)
+    row('rear',.31,w-.31,d-end,0,homes||r()<.43)
+    near=start+(homes?3.6:4.11)
+    far=d-end-(homes?3.6:4.11)
+    const span=far-near-.39
+    for(const hand of [-1,1]){
+      if(span<5.58||(!homes&&hand===1&&r()<.33))continue
+      const shop=homes?(hand<0||built+(span-.98)*5.5<.456*w*d||r()<.55):r()<.34
+      const x=shop?6.18:5.12
+      row('wing/'+hand,near+.195,far-.195,hand<0?x:w-x,hand*Q,!shop,true)
+    }
+    if(homes&&w>45){
+      // The inner lane has its own shorter row of dwellings and shared sheds.
+      // Leave two ends open for handcarts and access from the outer lanes.
+      const gap=front(1.1,3.8),center=(near+far)/2
+      row('inner west',11.83,w*.5-gap,center-.23,0,true)
+      row('inner east',w*.5+gap,w-11.83,center+.28,P,true)
+    }
+    // On a short plot the covered bus bay can leave too little space for
+    // a side shop. Fill the service end with a row of stores or cycle shed.
+    if(built<.45*w*d){
+      const v=(near+far)/2
+      if(!place('stores','brickStores',w-4.92,v,P))place('shed','bikeShed',w-4.35,v,P)
+    }
+    if(start>8)place('stop','busStop',w/2,1.43,P)
+  }
+
+  if(w>45){
+    // Outbuildings and mature trees occupy the back lane, not a new
+    // pair of shops facing an invisible 36 metre property line.
+    const mid=(near+far)/2
+    for(let k=0,x=12;x<w-10;k++,x+=front(7.6,11.8)){
+      const dir=k%2?P:0
+      const tag='service/'+k
+      if(k%3===0)place(tag,'tree',x,mid,0,{height:front(5.9,7.4),species:'camphor',width:.67},[2.55,2.55])
+      else place(tag,front.pick(['bikeShed','brickStores','yardScene','washing']),x,mid,dir,{variant:k%4})
+      place(tag+'/parked',front.pick(['planters','bicycle','bench']),x,1.15,dir+.034)
+    }
+  }
+  if(near!==undefined){
+    const mid=(near+far)/2
+    // Prefer broad shade in the yard; fit slimmer poplars into the remaining
+    // gaps. Keep crowns inside the lot and neighbouring trees well apart.
+    const shade=key(id,'shade'),flip=key(shade,'orientation')%2===1
+    let planted
+    function plant(tag,narrow){
+      const tree=stream(key(shade,tag+(narrow?'/narrow':'/wide')))
+      const space=narrow?1.85:2.59
+      const opts=narrow?{species:'poplar',height:tree(5.15,6.4),width:tree(.55,.67)}:
+        {species:tree.pick(['plane','poplar','camphor','pagoda']),height:tree(5.15,6.6),width:tree(.56,.72)}
+      const v=mid+tree(-.31,.31)
+      for(const f of [.17,.81,.39,.59,.32,.67,.46,.54]){
+        const u=Math.max(4.12,Math.min(w-4.12,w*(flip?1-f:f)))
+        if(planted!==undefined&&Math.abs(planted-u)<6)continue
+        if(place(tag,'tree',u,v,0,opts,[space,space])){
+          planted=u
+          return true
+        }
+      }
+      return false
+    }
+    if(!plant('tree',false))plant('tree',true)
+    if(planted!==undefined&&stream(key(shade,'pair'))()<(kind==='flats'?.9:.56))plant('poplar',true)
+    const goods=kind==='flats'?['bikeShed','washing','washStand','bench','notice']:
+      ['brickStores','bikeShed','washing','washStand','bicycle','bench']
+    if(kind==='shops'&&stream(key(yardSeed,'ice cart'))()<.26)goods.unshift('iceCart')
+    for(const type of goods){
+      const yard=stream(key(yardSeed,type))
+      if(yard()<.26)continue
+      for(let k=0;k<6;k++){
+        const face=yard()<.5?0:P
+        if(place('yard/'+type,type,yard(2.3,w-2.3),mid+yard(-1.32,1.32),face+yard(-.047,.047)))break
+      }
+    }
+  }
+  // Shop signs, parked cycles and the arms of the lamps all use the same
+  // reservations; a failed candidate never moves the next shop or street.
+  for(const rear of [false,true]){
+    // A bicycle and a shop at frontage index 0 must never share an address.
+    const tag=rear?'fixtures/back/':'fixtures/front/',v=rear?d-.84:1.02
+    if(kind==='market'&&!rear)continue
+    place(tag+'lamp','lamp',rear?w-1.38:1.19,v,rear?-Q:Q)
+    const props=rear?['bicycle','planters']:['deliveryTrike','bicycle','planters','bicycle']
+    for(const [k,type] of props.entries()){
+      const front=stream(key(key(id,tag+k),'placement'))
+      if(front()<.17)continue
+      const opts=type==='deliveryTrike'?trike(front):{}
+      for(let t=0;t<5;t++){
+        const angle=(rear?0:P)+front(-.17,.17)
+        if(place(tag+k,type,front(1.94,w-1.94),v+front(-.091,.102),angle,opts))break
+      }
+    }
+  }
+}

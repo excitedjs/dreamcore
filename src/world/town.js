@@ -1,0 +1,116 @@
+import {survey} from './region.js'
+import {blockPlan} from './block.js'
+
+// The tree pits sit on the near side of the kerb, clear of stall canopies
+// and lamp arms. A pole run belongs to a whole street, including its dips
+// at the boundary where two independently generated spans meet.
+function verges({plan,lots:[{a,back,north,west}]},worldSeed,u,v){
+  if(plan[0].type!=='townGround')return
+  const salt=plan[0].seed
+  const pick=(n)=>(Math.imul(salt^n,0x9e3779b1)>>>0)/4294967296
+  function tree(tag,x,z){
+    for(const p of [...plan,...plan[0].neighbors]){
+      if(p.type==='brickStores'||p.type==='bikeShed'){
+        const c=Math.cos(p.yaw),s=Math.sin(p.yaw),u=x-p.x,v=z-p.z
+        if(Math.abs(c*u-s*v)<7.8&&Math.abs(s*u+c*v)<5.5)return
+      }
+      const radius=({tree:8.35,marketArch:7.4,lamp:5.6,marketStall:4.7,marketTent:5,busStop:5.7,notice:3.65})[p.type]
+      if(radius&&Math.hypot(x-p.x,z-p.z)<radius)return
+    }
+    const seed=Math.imul(tag^salt,0x85ebca6b)>>>0
+    plan.push({type:'tree',x,y:0,z,yaw:0,seed,verge:true,
+      species:['plane','pagoda','camphor'][seed%3],height:6.5+pick(tag+713)*1.36,width:.67+pick(tag+347)*.166})
+  }
+  if(north>=3.9&&pick(971)<.75)tree(103,2+pick(125)*3,back-.8)
+  if(west>=3.9&&pick(937)<.8)tree(771,a-.8,-4.48+pick(941)*3.28)
+  if(west>=3.9&&pick(13)<.64)tree(212,a-.8,7.1+pick(23)*4.51)
+  if(north>=4.5){
+    const linked=i=>!['river','lake','fields','village'].includes(survey(worldSeed,i,v).kind)
+    plan.push({type:'streetLine',x:0,z:back-.79,y:0,yaw:Math.PI/2,seed:(salt^0x5b92)>>>0,
+      before:linked(u-1),after:linked(u+1)})
+  }
+}
+
+// Integer addresses are independent of the order in which a player visits
+// them. Only the small difference from the current origin ever goes to WebGL.
+export const townEdge=73.5,blockSize=36,nearRing=2,farRing=6,townVersion=4
+export function parseTownSeed(hash){
+  const value=new URLSearchParams(hash.replace(/^#/, '')).get('seed')
+  return /^\d{1,10}$/.test(value)&&Number(value)<=0xffffffff?Number(value):null
+}
+
+export function orientation(seed){
+  if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw RangeError('Expected an unsigned 32-bit town seed')
+  return Math.imul(seed^seed>>>16,0x9e3779b1)>>>30
+}
+const cos=[1,0,-1,0],sin=[0,1,0,-1]
+export function townBlock(seed,i,j){
+  const n=orientation(seed),c=cos[n],s=sin[n],angle=n*Math.PI/2
+  // Invert the rotation around the intersection (not a block centre).
+  const u=c*i-s*j+(c-s-1)/2,v=s*i+c*j+(s+c-1)/2
+  const block=blockPlan(seed,u,v)
+  verges(block,seed,u,v)
+  const {plan,roads,lots,name}=block
+  const rotate=({x,z})=>({x:c*x+s*z,z:c*z-s*x})
+  for(const item of plan){
+    Object.assign(item,rotate(item))
+    item.yaw=(item.yaw??0)+angle
+  }
+  const streets=roads.map(r=>({...rotate(r),width:s?r.length:r.width,length:s?r.width:r.length}))
+  return {plan,roads:streets,lots,name}
+}
+
+// A half-open window around a street junction. A block owns the entire
+// north and west road including the crossing, so no coplanar road quads.
+export function* addresses(a,b,ring=nearRing){
+  for(let j=-ring;j<ring;j++)for(let i=-ring;i<ring;i++){
+    const full=i>=-nearRing&&i<nearRing&&j>=-nearRing&&j<nearRing
+    yield {i:a+i,j:b+j,x:(i+.5)*blockSize,z:(j+.5)*blockSize,full,
+      key:(full?'near/':'far/')+(a+i)+'/'+(b+j)}
+  }
+}
+
+// The travel map and the renderer use the same orthonormal frame. Rotate
+// lattice points about a junction, not around the centre of a 36 m tile.
+export function compass(seed){
+  const turn=orientation(seed),c=cos[turn],s=sin[turn]
+  return {
+    toWorld:(u,v)=>[c*u+s*v,c*v-s*u],
+    fromWorld:(x,z)=>[c*x-s*z,c*z+s*x]
+  }
+}
+
+// Entries are addressed from each lot's north-west corner. Inside an
+// estate its service passage remains walkable without an asphalt road.
+export function generateTown(seed,a=0,b=0){
+  const n=orientation(seed),c=cos[n],s=sin[n]
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw RangeError('Invalid town coordinates')
+  const plan=[],roads=[],lots=[],stops=[]
+  for(const {i,j,x,z,key} of addresses(a,b)){
+    const block=townBlock(seed,i,j)
+    for(const p of block.plan)plan.push({...p,x:p.x+x,z:p.z+z,cell:key})
+    for(const r of block.roads)roads.push({...r,x:r.x+x,z:r.z+z})
+    const lot=block.lots[0]
+    lots.push({...lot,x,z,angle:n*Math.PI/2})
+    const {west,north,kind}=lot
+    const rural=kind==='fields'||kind==='village'
+    if((kind==='lake'||lot.parcel!==undefined)&&!lot.stop)continue
+    const u=lot.stop?.[0]??-18+(west?west/2:kind==='river'?1.25:rural?.8:0)
+    const v=lot.stop?.[1]??-18+(north?north/2:rural?.8:0)
+    const X=x+c*u+s*v,Z=z+c*v-s*u
+    if(Math.max(Math.abs(X),Math.abs(Z))>(kind==='lake'?69:51))continue
+    const dx=Math.round(X/blockSize),dz=Math.round(Z/blockSize)
+    const origin=!(a+dx||b+dz)&&Math.hypot(X+a*36,Z+b*36)<5.4
+    const name=origin?'十字街':block.name
+    const [lookX,lookZ]=north?[18,3.6]:west?[3.6,18]:[12,9]
+    stops.push({name,d:origin?-1:dx*dx+dz*dz,eye:[X,1.58,Z],
+      target:[X+lookX*c+lookZ*s,2.32,Z+lookZ*c-lookX*s]})
+  }
+  const labels=new Map()
+  const landmarks=stops.sort((a,b)=>a.d-b.d).slice(0,9).map(({name,eye,target})=>{
+    const number=(labels.get(name)??0)+1
+    labels.set(name,number)
+    return [number>1?name+'·'+number:name,eye,target]
+  })
+  return {version:townVersion,seed,plan,roads,lots,landmarks}
+}

@@ -7,6 +7,7 @@ precision highp sampler2DArray;
 
 uniform float uTime, uDay, uDusk, uLamps, uWet, uRain, uCloud, uMist, uQuality;
 uniform float uFrame;
+uniform vec3 uDistrict; // Wrapped tile offset (xz), then active radius. Zero in Dongfeng.
 uniform vec3 uSun, uMoon, uLight, uKey, uFill, uHaze, uEye;
 uniform vec2 uSize;
 uniform mat4 uInvVP, uVP, uLightVP;
@@ -29,6 +30,7 @@ vec4 cloudsAt(vec3 dir){
 // the cloud layer, about 1.5 km above the estate. Use the same projection for
 // the visible sky and the source of a directional light anywhere in the world.
 vec3 cloudDirection(vec3 origin,vec3 ray){
+  if(uDistrict.z>0.)origin.xz-=uEye.xz;
   vec2 q=(origin.xz*ray.y-origin.y*ray.xz)/1490.;
   return normalize(ray+vec3(q.x,0.,q.y)*smoothstep(.008,.086,ray.y));
 }
@@ -75,10 +77,10 @@ vec3 worldPos(vec2 uv,float d){
 }
 vec3 horizon(vec3 V){
   float forward=pow(max(dot(V,uSun),0.),8.);
-  return uHaze+vec3(1.,.46,.16)*forward*uDusk*(1.-uCloud)*.315;
+  return uHaze+vec3(1.,.61,.32)*forward*uDusk*(1.-uCloud)*.20;
 }
 vec3 air(vec3 col,vec3 p,vec3 view,float dist){
-  float haze=mix(.00354,.00588,uDusk)+uRain*.012+uMist*.034;
+  float haze=mix(.0025,.0042,uDusk)+uRain*.012+uMist*.034;
   float factor=(.52+.48*exp(-max(p.y,0.)*.079))*haze*max(0.,dist-3.4);
   float mixAir=1.-exp(-factor*(.678+dist*.0046));
   vec3 fog=horizon(-view);

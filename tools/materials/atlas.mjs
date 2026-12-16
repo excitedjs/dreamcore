@@ -1,6 +1,11 @@
 // Bake the lettering as paint, so the storefronts work on machines without CJK fonts.
 import fs from 'node:fs'
-import {createCanvas,loadImage} from '@napi-rs/canvas'
+import {createCanvas,loadImage,GlobalFonts} from '@napi-rs/canvas'
+import {streetSigns} from './street-signs.mjs'
+for(const [path,alias] of [
+  ['/System/Library/Fonts/Hiragino Sans GB.ttc','SimHei'],
+  ['/System/Library/Fonts/Supplemental/Songti.ttc','KaiTi']
+])if(fs.existsSync(path))GlobalFonts.registerFromPath(path,alias)
 import sharp from 'sharp'
 import {get} from './choose.mjs'
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js'
@@ -111,7 +116,7 @@ make('bus',378,524,(g,w,h)=>{
 })
 make('notice',600,453,(g,w,h)=>{
   g.fillStyle='#d8cfa6';g.fillRect(0,0,w,h)
-  type(g,'暑假通知',301,52,53,'#ac2216',376,'SimSun',2)
+  type(g,'暑假通知',301,52,53,'#ac2216',376,'KaiTi',2)
   g.fillStyle='#9a2b16';g.fillRect(25,96,w-50,4)
   const lines=['各位同学及家长：','  暑假自七月一日开始。请大家','注意安全，坚持参加晨练，不要','独自在深水区游泳。','  九月一日，请按时返校。','              东风子弟小学','          一九九八年六月三十日']
   for(let i=0;i<lines.length;i++){
@@ -191,7 +196,8 @@ for(let i=0;i<9;i++)make('curtain'+i,341,341,(g,w,h)=>g.drawImage(room,418*(i%3)
 for(let i=0;i<6;i++) make('ad'+i,344,518,(g,w,h)=>g.drawImage(poster,418*(i%3)+2,627*Math.floor(i/3)+3,414,621,0,0,w,h))
 const shop=await loadImage('tools/art/shop.png')
 make('shelf',1440,960,(g,w,h)=>g.drawImage(shop,0,0,w,h))
-const size=4096,heightUsed=2816,atlas=createCanvas(size,heightUsed),ctx=atlas.getContext('2d'),rects={}
+streetSigns({make,board,type,border,patina})
+const size=4096,heightUsed=4096,atlas=createCanvas(size,heightUsed),ctx=atlas.getContext('2d'),rects={}
 let rows=[]
 for(let {id,w,h,c} of items.sort((a,b)=>b.h-a.h)){
  let row=rows.find(row=>row.h>=h&&row.x+w+8<=size)
@@ -206,6 +212,7 @@ console.log('Atlas rows',rows)
 fs.writeFileSync('assets/atlas.json',JSON.stringify(rects))
 await sharp(atlas.toBuffer('image/png')).webp({quality:88,alphaQuality:94,effort:5}).toFile('assets/atlas.webp')
 await sharp('assets/atlas.webp').resize(1024).flatten({background:'#333333'}).jpeg().toFile('work/atlas-preview.jpg')
+if(process.argv.includes('--atlas-only'))process.exit(0)
 await sharp('tools/art/canopy.png').resize(768,768).webp({quality:85,alphaQuality:90}).toFile('assets/canopy.webp')
 const sk='kloofendal_overcast_puresky'
 const source=await get('https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/2k/'+sk+'_2k.hdr','work/overcast.hdr')

@@ -1,11 +1,21 @@
 import {browserTest} from '../tools/browser.mjs'
 import {spawnSync} from 'node:child_process'
 import {Atmosphere} from '../src/simulation/atmosphere.js'
+import {landmarks} from '../src/world/neighborhood.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import sharp from 'sharp'
 
-for(const args of [['tests/walk.mjs'],['tools/build.mjs','--test'],['tools/build.mjs']]){
+const checks=[
+  ['tests/footpath.mjs'],['tests/shoulder.mjs'],['tests/yard.mjs'],['tests/gate.mjs'],
+  ['tests/fascia.mjs'],['tests/bridge.mjs'],['tests/litter.mjs'],['tests/walk.mjs'],
+  ['tests/intersections.mjs'],['tests/pages.mjs'],['tests/treecheck.mjs'],
+  ['tests/commerce.mjs'],['tests/estate-life.mjs'],['tests/estate-plan.mjs'],['tests/sound.mjs'],['tests/world-seed.mjs'],['tests/families.mjs'],['tests/tower.mjs'],['tests/countryside.mjs'],['tests/river-belt.mjs'],
+  ['tests/lakeshore.mjs'],['tests/regions.mjs'],['tests/intercity.mjs'],
+  ['tests/density.mjs'],['tests/block-ground.mjs'],['tests/block-proxy.mjs'],['tests/town.mjs'],
+  ['tools/build.mjs','--test'],['tools/build.mjs']
+]
+for(const args of checks){
   const res=spawnSync(process.execPath,args,{stdio:'inherit'})
   if(res.status!==0)throw Error(args.join(' ')+' failed')
 }
@@ -24,7 +34,7 @@ const file=fs.readFileSync('dist/夏日回声.html','utf8')
 assert(!file.includes('__tour'))
 assert(!file.match(/<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["'](?:https?:|[./])/i))
 assert(!file.includes('D:\\Development'))
-const gpu=['--enable-gpu','--enable-webgl','--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']
+const gpu=['--enable-gpu','--enable-webgl',process.platform==='darwin'?'--use-angle=metal':'--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']
 const pause=(p,ms=240)=>p.waitForTimeout(ms)
 const capture=async(p,name)=>{
   const png=await p.screenshot({path:'work/test-'+name+'.jpg',quality:94})
@@ -36,6 +46,17 @@ await browserTest(async p=>{
   const snap=await pose()
   await capture(p,'start')
   assert(snap.cycle&&snap.auto)
+  // Late adaptive changes must not clear a rendered frame before presentation.
+  assert(await p.evaluate(()=>{
+    const {view:v,state}=window.__tour, canvas=v.r.domElement
+    const previous=v.scale,width=canvas.width
+    v.scale=previous*.8;v.size(innerWidth,innerHeight)
+    const held=canvas.width===width&&v.main.width!==width
+    v.render(state)
+    const applied=canvas.width===v.main.width
+    v.scale=previous;v.size(innerWidth,innerHeight)
+    return held&&applied
+  }),'Canvas must resize on the next render')
   await p.click('#enter')
   await pause(p)
   const lock=(await pose()).locked
@@ -66,14 +87,14 @@ await browserTest(async p=>{
   await capture(p,'map')
   await p.locator('.maplabel').nth(8).click()
   await pause(p)
-  const atBus=await pose()
-  assert(Math.abs(atBus.x-6.7)<.05&&Math.abs(atBus.z-63.35)<.05)
-  console.log('jump to terminus, lock after jump',atBus.locked)
-  if(lock)assert(atBus.locked,'Mouse look was not restored on map arrival')
-  if(atBus.locked){await p.mouse.move(560,441);await p.mouse.move(593,439);await pause(p);assert.notEqual((await pose()).yaw,atBus.yaw)}
+  const atWash=await pose()
+  assert(Math.abs(atWash.x-landmarks[8][1][0])<.05&&Math.abs(atWash.z-landmarks[8][1][2])<.05)
+  console.log('jump to wash stand, lock after jump',atWash.locked)
+  if(lock)assert(atWash.locked,'Mouse look was not restored on map arrival')
+  if(atWash.locked){await p.mouse.move(560,441);await p.mouse.move(593,439);await pause(p);assert.notEqual((await pose()).yaw,atWash.yaw)}
   await p.keyboard.press('KeyF')
   await p.keyboard.down('KeyE');await pause(p,610);await p.keyboard.up('KeyE')
-  assert((await pose()).y>atBus.y+1.12)
+  assert((await pose()).y>atWash.y+1.12)
   await p.keyboard.press('KeyF');await pause(p)
   assert(!(await pose()).flying&&(await pose()).y<2.01)
   await p.keyboard.press('KeyB')
@@ -118,7 +139,16 @@ await browserTest(async p=>{
     assert.equal(v.quality,2)
     await capture(p,'map-'+i)
   }
-  console.log('rendered all ten map locations, precise mode')
+  for(let i=10;i<landmarks.length;i++){
+    await p.keyboard.press('KeyM')
+    await p.locator('.maplabel').nth(i).click()
+    await pause(p,210)
+    const v=await pose(),[,point]=landmarks[i]
+    assert.equal(v.gl,0)
+    assert(Math.hypot(v.x-point[0],v.z-point[2])<.1,landmarks[i][0]+' map jump')
+    await capture(p,'map-'+i)
+  }
+  console.log('rendered',landmarks.length,'map locations, precise mode')
   await p.keyboard.press('Digit1')
   await p.keyboard.down('ArrowRight');await pause(p,352);await p.keyboard.up('ArrowRight')
   await p.keyboard.press('KeyH')

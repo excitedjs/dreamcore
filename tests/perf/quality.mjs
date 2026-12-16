@@ -1,4 +1,5 @@
 import {browserTest} from '../../tools/browser.mjs'
+import {gpuArgs} from '../../tools/preview/gpu.mjs'
 const gpu=process.env.GPU==='1'
 await browserTest(async p=>{
   const cases=process.env.PREPASS?[[1,1,true,true,0,0,true],[1,1,true,true,0,0,false],[0,.75,true,true,0,0,true],[0,.75,true,true,0,0,false],[1,1,true,true,0,4,true],[1,1,true,true,0,4,false]]:[[1,1,true,true,0,0],[0,1,true,true,0,0],[0,.75,true,true,0,0],[0,.75,false,false,0,0],[1,1,true,true,2,5],[1,1,true,true,0,4],[2,1,true,true,0,0]]
@@ -9,7 +10,7 @@ await browserTest(async p=>{
       if(pre!==undefined)v.zPass=pre
       document.querySelector('[data-q="'+q+'"]').click()
       v.scale=scale;v.size(innerWidth,innerHeight);v.sao=sao;v.reflect=reflect
-      s.changeWeather(weather,true);s.wet=.887;s.cycle=true
+      s.setHour(13.5);s.changeWeather(weather,true);s.wet=weather===2?1:.6;s.cycle=true
       const sample=[],frames=[]
       let prev=performance.now()
       const stop=prev+3100
@@ -24,4 +25,4 @@ await browserTest(async p=>{
     },{q,scale,sao,reflect,weather,pos,pre})
     console.log(JSON.stringify(r))
   }
-},{width:1920,height:1080,args:gpu?['--enable-gpu','--enable-webgl','--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']:[]})
+},{width:1920,height:1080,args:gpu?gpuArgs():[]})

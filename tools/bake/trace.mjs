@@ -1,5 +1,5 @@
 import {makeWorld} from '../../src/world/create-world.js'
-import {stride} from '../../src/world/geometry.js'
+import {stride,FX} from '../../src/world/geometry.js'
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import sharp from 'sharp'
@@ -13,35 +13,23 @@ fs.writeFileSync('work/map.json',JSON.stringify({lights:w.lights,collision:w.col
 const buffer=new Float32Array(tris*12)
 let id=0,seed=165341
 const random=()=>(seed=Math.imul(48271,seed)>>>0)/4294967296
-const leaves=await Promise.all(['canopy','crown1','crown2','crown3','crown4'].map(name=>
-  sharp('assets/'+name+'.webp').resize(64,64).ensureAlpha().raw().toBuffer()))
-// Estimate the actual coverage of each curved face in UV space. The thin
-// canopy is partially transmitting; willow fronds shadow less than plane leaves.
-function coverage(map,p,a,b,c){
-  let weight=0
-  for(let j=0;j<12;j++){
-    const r=Math.sqrt(random()),v=random()*r,u=1-r
-    const x=Math.min(63,(64*(u*p[a+6]+v*p[b+6]+(r-v)*p[c+6]))|0)
-    const y=Math.min(63,(64*(u*p[a+7]+v*p[b+7]+(r-v)*p[c+7]))|0)
-    weight+=map[(y*64+x)*4+3]
-  }
-  return weight*(.391/(12*255))
-}
 for(const mesh of w.meshes){
   const p=mesh.data
   if(!p.every(Number.isFinite))throw Error('nonfinite mesh')
   const ix=mesh.index
   for(let i=0;i<ix.length;i+=3){
     const a=ix[i]*stride,b=ix[i+1]*stride,c=ix[i+2]*stride,f=p[a+12],m=p[a+11]
-    if(f===5||f===15||f===16||f===8||f===3||f===12||m===-2&&f!==1)continue
-    if(m===-3&&random()>coverage(leaves[p[a+13]],p,a,b,c))continue
+    if(f===FX.rainwater||f===5||f===15||f===16||f===8||f===3||f===12||m===-2&&f!==1)continue
+    // Partial transmission through a canopy. Sample the actual folded area.
+    const leaf=f===FX.foliage
+    if(leaf&&random()>.61)continue
     const x=p[a],y=p[a+1],z=p[a+2]
     if((x>115&&p[b]>115&&p[c]>115)||(x< -115&&p[b]< -115&&p[c]< -115)||(z>115&&p[c+2]>115&&p[b+2]>115)||(z< -115&&p[c+2]< -115&&p[b+2]< -115))continue
     const ax=p[b]-x,ay=p[b+1]-y,az=p[b+2]-z,bx=p[c]-x,by=p[c+1]-y,bz=p[c+2]-z
     const area=(ay*bz-az*by)**2+(az*bx-ax*bz)**2+(ax*by-ay*bx)**2
-    if(area<.00042)continue
+    if(area<(leaf?.00000001:.00042))continue
     for(const k of [a,b,c])for(let l=0;l<3;l++)buffer[id++]=p[k+l]
-    for(let l=0;l<3;l++)buffer[id++]=p[a+8+l]*(m===-3?.42:1)
+    for(let l=0;l<3;l++)buffer[id++]=p[a+8+l]*(leaf?.74:1)
   }
 }
 console.log('Triangles for static ray tracing',id/12)

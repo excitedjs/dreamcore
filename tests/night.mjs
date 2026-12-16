@@ -32,7 +32,7 @@ await browserTest(async p=>{
       return {y,avg:avg/y.length}
     }
     function street(hour,weather=0,gain=1){
-      w.go(0);w.update(0,v.camera)
+      w.go(0);w.update(0,v.camera);v.settleGeometry()
       s.changeWeather(weather,true);s.setHour(hour);s.nightGain=gain
       if(!weather)s.wet=.841
       return frame()
@@ -49,6 +49,7 @@ await browserTest(async p=>{
       s.changeWeather(weather,true);s.setHour(hr)
       v.camera.position.set(1,34,1)
       v.camera.lookAt(v.camera.position.clone().add(s.moon))
+      v.settleGeometry()
       const a=frame().y
       s.moon.negate()
       const b=frame().y

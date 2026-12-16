@@ -27,7 +27,7 @@ for(const mesh of world.meshes){
     const cross=[u[1]*w[2]-u[2]*w[1],u[2]*w[0]-u[0]*w[2],u[0]*w[1]-u[1]*w[0]]
     const area=Math.hypot(...cross)*.5
     // Alpha cutouts, transparent/emissive surfaces and huge backdrop planes are not solid.
-    if(m===M.leaves||m===M.print||[FX.glass,FX.leaf,FX.weed,FX.blade,FX.cloth,FX.lamp,FX.neon].includes(fx)||area<1e-8||area>10000)continue
+    if(m===M.print||[FX.rainwater,FX.glass,FX.leaf,FX.foliage,FX.weed,FX.blade,FX.cloth,FX.lamp,FX.neon].includes(fx)||area<1e-8||area>10000)continue
     for(const k of [a,b,c])for(let j=0;j<3;j++)t[n++]=p[k+j]
     triangleCount++
     // Avoid assigning coarse AO to vertices of enormous, sparsely tessellated surfaces.

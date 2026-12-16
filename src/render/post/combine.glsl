@@ -5,6 +5,31 @@ uniform sampler2D uPrevious,uSurface,uRays;
 uniform float uWeight,uNightGain;
 uniform vec2 uClip,uAOsize;
 uniform float uShowAO,uReflect;
+#ifndef FAST
+uniform sampler2D uLocalGI;
+uniform float uIndirectGain;
+vec3 diffuseExchange(vec2 uv,float z,vec3 base){
+  ivec2 dims=textureSize(uLocalGI,0);
+  vec2 p=uv*vec2(dims)-.5;
+  ivec2 center=ivec2(round(p));
+  vec3 flux=vec3(0.);
+  float weight=.12;
+  float guide=log2(1.+z)/5.25;
+  for(int y=-1;y<=1;y++)for(int x=-1;x<=1;x++){
+    ivec2 k=clamp(center+ivec2(x,y),ivec2(0),dims-1);
+    vec4 tap=texelFetch(uLocalGI,k,0);
+    vec2 d=vec2(k)-p;
+    float dz=(tap.a-guide)*125.;
+    float w=exp2(-1.05*dot(d,d)-dz*dz);
+    flux+=decodeColor(tap.rgb)*w;
+    weight+=w;
+  }
+  // Estimate receiver colour from the existing diffuse pass. Limit
+  // reflectance, including on emitters and wet specular highlights.
+  vec3 rho=clamp(.83*sqrt(max(base,vec3(0.))),.075,.58);
+  return flux*rho/weight;
+}
+#endif
 float linearZ(float d){
   return uClip.x*uClip.y/(uClip.y-d*(uClip.y-uClip.x));
 }
@@ -117,8 +142,20 @@ void main(){
   float depth=texture(uDepth,uv).r,z=linearZ(depth);
   vec3 color=decodeColor(layer.rgb);
   if(depth<.999999){
+    #ifndef FAST
+    if(uIndirectGain>0.&&z<36.)color+=uIndirectGain*diffuseExchange(uv,z,color);
+    #endif
     if(uReflect>.5&&layer.a>.006)color=resolveRay(color,uv,z,layer.a);
     if(uShowAO>.5&&z<83.)color*=obscurance(uv,z);
+    // Lose the last few blocks in the same haze as the lower sky. No
+    // geometric cliff is visible at the back of a straight street.
+    if(uDistrict.z>0.&&z>45.){
+      vec3 p=worldPos(uv,depth);
+      float reach=length(p.xz-uEye.xz);
+      float fade=max(smoothstep(.37,.86,reach/uDistrict.z),
+                     smoothstep(.8,1.,max(abs(p.x),abs(p.z))/uDistrict.z));
+      color=mix(color,horizon(normalize(p-uEye)),fade);
+    }
   }
   if(uQuality>2.5){
     vec4 fog=texelFetch(uFog,ivec2(gl_FragCoord.xy),0);

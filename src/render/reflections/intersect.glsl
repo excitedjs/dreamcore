@@ -2,7 +2,7 @@
 // unsigned texture, so neither the floating-point framebuffer nor screen edges
 // restrict which geometry a reflection can see.
 uniform highp usampler2D uRayTree;
-uniform highp sampler2DArray uLeaf,uMaps;
+uniform highp sampler2DArray uMaps;
 uniform sampler2D uAtlas;
 uniform vec3 uScale[18];
 uniform int uNodeLimit;
@@ -78,12 +78,12 @@ void testPrimitive(uint address,vec3 origin,vec3 d,float eyeRange,float cone,ino
   int mat=int(b.w&255u)-3,fx=int((b.w>>8u)&255u);
   float param=unpackHalf2x16(b.w).y;
   uvec4 info=recordAt(address+3u);
-  if(mat==-3&&uQuality>1.5){
+  if(fx==21&&uQuality>1.5){
     // Intersect the wind-deformed triangle. The BVH already encloses the
     // swept leaf, so neither the topology nor the texture needs rebuilding.
-    vec2 root=windOffset(start,canopyPower(param,unpackHalf2x16(c.w).y),uTime,uRain);
-    vec2 tipB=windOffset(start+e,canopyPower(param,unpackHalf2x16(info.x).y),uTime,uRain);
-    vec2 tipC=windOffset(start+f,canopyPower(param,unpackHalf2x16(info.y).y),uTime,uRain);
+    vec2 root=windOffset(start,leafPower(param,unpackHalf2x16(c.w).y),uTime,uRain);
+    vec2 tipB=windOffset(start+e,leafPower(param,unpackHalf2x16(info.x).y),uTime,uRain);
+    vec2 tipC=windOffset(start+f,leafPower(param,unpackHalf2x16(info.y).y),uTime,uRain);
     rel.xz-=root;
     e.xz+=tipB-root;
     f.xz+=tipC-root;
@@ -129,15 +129,7 @@ void testPrimitive(uint address,vec3 origin,vec3 d,float eyeRange,float cone,ino
   }
   vec3 albedo=rayRGB(a.w);
   float footprint=max(.00001,(eyeRange+t)*cone*uintBitsToFloat(info.w));
-  if(mat==-3){
-    // Reject transparent fragments before accepting a nearest hit. Gaps
-    // between leaves show the wall, sky, or further leaves behind the branch.
-    float lod=clamp(log2(footprint*float(textureSize(uLeaf,0).x)),0.,4.8);
-    vec4 texel=textureLod(uLeaf,vec3(uv,param),lod);
-    if(texel.a<.413)return;
-    albedo*=texel.rgb/max(texel.a,.01);
-    n=normalize(rayRGB(info.z)*2.-1.);
-  }else if(mat==-2){
+  if(mat==-2){
     float lod=clamp(log2(footprint*float(textureSize(uAtlas,0).x)),0.,3.);
     vec4 texel=textureLod(uAtlas,uv,lod);
     if(texel.a<.413)return;

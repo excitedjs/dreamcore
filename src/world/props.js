@@ -1,69 +1,44 @@
-import {Q,PI,TAU,hangingFabric,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
-import {plant} from './vegetation/stand.js'
+import {Q,PI,TAU,hangingFabric,local,lod,rand,pick,vary,seeded,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,unit,M,FX} from './geometry.js'
+import {grassFan,shrubSpray} from './vegetation/understory.js'
 import {bikeDetail} from './details/bikedetail.js'
 const dark=0x363936,steel=0x858987,fern=0x385635
-export function tuft(x,y,z,size=.6){
-  local(x,y,z,rand(0,TAU),()=>{
+export function tuft(x,y,z,size=.6,seed){
+  const make=()=>local(x,y,z,rand(0,TAU),()=>{
     const h=rand(.55,.85)*size, col=vary(0xb5cd90,rand(.69,1.24))
-    card([0,h*.5,0],[size,0,0],[.08,h,0],col,'grass',FX.weed,0,[0,1,0])
-    card([0,h*.46,0],[0,0,size],[0,h,0],col,'grass',FX.weed,0,[0,1,0])
-    // A third, leaning blade fan fills the gaps between the crossed cards.
-    lod(1,()=>card([size*.08,h*.4,0],[size*.57,0,size*.57],[-size*.16,h*.8,size*.12],col,'grass',FX.weed,0,[0,1,0]))
+    grassFan(size,h,col)
   })
+  if(Number.isInteger(seed))seeded(seed,make)
+  else make()
 }
 export function verge(x,z,w,d,num=24){
   lod(1,()=>{for(let i=0;i<num;i++)tuft(x+rand(-w*.5,w*.5),.025,z+rand(-d*.5,d*.5),rand(.21,.76))})
 }
 function branchLeaves(x,y,z,diameter,base,shrub=false){
+  // Consume the same six draws as the former leaf cards.
   const norm=unit([x-base[0],(y-base[1])*.8+.16,z-base[2]])
-  const a=rand(0,TAU)
-  const h=rand(-.56,.67),c=Math.sqrt(1-h*h)
-  const up=unit([Math.sin(a)*c,h,Math.cos(a)*c])
-  const dx=unit(cross(up,[0,1,0])),dy=unit(cross(dx,up))
-  const rot=rand(-1.39,1.39),w=diameter*rand(.73,1.21)
-  const U=vmul(vadd(vmul(dx,Math.cos(rot)),vmul(dy,Math.sin(rot))),w)
-  const V=vmul(vadd(vmul(dy,Math.cos(rot)),vmul(dx,-Math.sin(rot))),w*.94)
+  const a=rand(0,TAU), h=rand(-.56,.67), rot=rand(-1.39,1.39)
+  const w=diameter*rand(.73,1.21)
   const leaf=shrub?pick([0x75b079,0x568b73,0x83b075]):pick([0x91b98d,0xabbe94,0xbfc67d,0x90bc81,0xc6cc89])
   const col=vary(leaf,rand(.74,1.15)*(.93+.16*norm[1]))
-  // Overlapping smaller sprays make the edge of each crown irregular while
-  // retaining the original random draws and the existing leaf atlas.
-  const p=[x,y,z]
-  card(p,vmul(U,.82),vmul(V,.82),col,-3,FX.leaf,0,norm)
-  lod(1,()=>{
-    const u=vmul(U,.52),v=vmul(V,.56)
-    card(vadd(p,vadd(vmul(U,.26),vmul(V,.13))),u,v,col,-3,FX.leaf,0,norm)
-    card(vadd(p,vadd(vmul(U,-.24),vmul(V,-.15))),vmul(v,.92),vmul(u,-1.05),col,-3,FX.leaf,0,norm)
-  })
+  shrubSpray([x,y,z],base,diameter,a,h,rot,w,col)
 }
-export function bush(x,y,z,s=1){
-  for(let i=0;i<15;i++){
-    const a=rand(0,TAU),r=rand(.1,.5)*s
-    branchLeaves(x+r*Math.cos(a),y+rand(.16,.54)*s,z+r*Math.sin(a),s*.79,[x,y,z],true)
+export function bush(x,y,z,s=1,seed){
+  const make=()=>{
+    for(let i=0;i<15;i++){
+      const a=rand(0,TAU),r=rand(.1,.5)*s
+      branchLeaves(x+r*Math.cos(a),y+rand(.16,.54)*s,z+r*Math.sin(a),s*.79,[x,y,z],true)
+    }
   }
+  if(Number.isInteger(seed))seeded(seed,make)
+  else make()
 }
 export function pot(x,y,z,s=.34){
   const terra=pick([0xb66949,0x945335,0x955838,0xa3664a,0x766859])
+  if(y<1.7)solid(x,y+s*.42,z,s,.84*s,s)
   column(x,y,z,s*.32,s*.73,terra,7,9,s*.5)
   column(x,y+s*.71,z,s*.54,s*.12,vary(terra),7)
   column(x,y+s*.81,z,s*.45,s*.04,0x3b2a1f,7)
   bush(x,y+s*.85,z,s*1.26)
-}
-export function tree(x,z,h=9,width=1,coarse=false){
-  plant(x,z,h,width,coarse,tuft)
-}
-export function grove(x,z,w,d,count,h=8){
-  const raised=Math.abs(x)<10&&z>0
-  flat(x,raised?.075:.02,z,w,d,0x939464,M.soil)
-  verge(x,z,w,d,Math.min(230,w*d*.62))
-  for(let i=0;i<count;i++){
-    const a=rand(-.44,.44),b=rand(-.44,.44),height=rand(h*.68,h*1.25),spread=rand(.72,1.08)
-    if(raised){
-      const Z=z+((i+.5+b*.39)/count-.5)*d
-      const landmark=z<18&&i===1
-      tree(x<0?Math.max(-8.31,x+w*a*.49+.299):x+w*a*.49,Z,landmark?12.15:height,landmark?1.21:spread)
-    }else tree(x+w*a,z+d*b,height,spread)
-  }
-  for(let i=0;i<count*2;i++)bush(x+rand(-w*.45,w*.45),.04,z+rand(-d*.45,d*.45),rand(.6,1.82))
 }
 export function lamp(x,z,yaw=0,height=5.25){
   local(x,0,z,yaw,()=>{
@@ -75,27 +50,33 @@ export function lamp(x,z,yaw=0,height=5.25){
     rod([0,height-.76,0],[0,height+.03,.68],.021,paint,10)
     column(0,height-.04,1.12,.31,.14,paint,10,16,.086)
     column(0,height-.121,1.12,.164,.099,0xffd99c,-1,12,.235,FX.lamp,5)
+    lod(1,()=>{
+      // Clamps, a service cover and a narrow rim give the painted post some scale.
+      for(const h of [.43,height-.46])column(0,h,0,.112,.055,paint,10,8)
+      box(0,.78,.092,.095,.22,.018,0x394b46,10)
+      column(0,height-.065,1.12,.312,.035,0x343e3a,10,12)
+    })
     light(0,height-.29,1.12,2.25,0)
   })
 }
-export function pole(x,z,side=1){
+export function pole(x,z,side=1,top=13.19){
   local(x,0,z,0,()=>{
     const cement=vary(0x9a9281)
-    column(0,0,0,.177,8.9,cement,7,12,.107)
+    column(0,0,0,.177,top+.23,cement,7,12,.107)
     column(0,0,0,.195,.62,0xaa9d7a,7,12,.19)
     for(let j=0;j<3;j++)column(0,.18+j*.23,0,.197,.09,0x423e30,-1,12,.191)
     solid(0,1,0,.34,3,.34)
-    for(const y of [8.31,7.2]){
+    for(const y of [top-.26,top-1.3]){
       box(0,y,0,2.16,.117,.14,0x49443a,10)
       for(let k=-1;k<=1;k+=2){
         rod([0,y-.7,0],[k*.82,y,0],.024,dark,10)
-        for(const d of [.52,.97]){
+        for(const d of y===top-.26?[.52,.97]:[.64]){
           column(k*d,y,0,.054,.26,0x5e615c,10)
           for(let n=0;n<2;n++)column(k*d,y+.14+n*.067,0,.09,.038,0xb1b2a3,-1,8)
         }
       }
     }
-    for(const y of [4,5.13,5.68,6.6,7.9])column(0,y,0,.15,.077,0x453e37,10,12)
+    for(const y of [4,5.13,5.68,6.6,7.9,10.01,11.1])column(0,y,0,.15,.077,0x453e37,10,12)
     box(0,4.83,-.19,.42,.46,.21,0x747670,7)
     wire([0,5.5,0],[.04,4.91,-.26],.62,.022)
     loop(.09,4.13,-.18,.328,.033,0x2a2926,true,14)
@@ -110,20 +91,18 @@ export function pole(x,z,side=1){
     }
   })
 }
-export function powerLines(x,zlist){
+export function powerLines(x,zlist,top=13.19){
   zlist.forEach((z,i)=>{
-    pole(x,z,i%2||i===0?1:0)
+    pole(x,z,i%2||i===0?1:0,top)
     if(i){
       const last=zlist[i-1]
-      for(const k of [-.97,-.52,.52,.97])wire([x+k,8.57,last],[x+k,8.57,z],rand(.67,1.19),.016)
-      for(const k of [-.97,.97])wire([x+k,7.46,last],[x+k,7.46,z],rand(.8,1.24),.021)
-      wire([x,5.64,last],[x,5.64,z],.62,.034)
-      wire([x+.13,5.56,last],[x+.09,5.51,z],1.01,.019)
+      for(const k of [-.97,-.52,.52,.97])wire([x+k,top,last],[x+k,top,z],rand(.42,.71),.016)
+      for(const k of [-.64,.64])wire([x+k,top-1.04,last],[x+k,top-1.04,z],rand(.56,.96),.021)
     }
   })
 }
-export function bench(x,z,yaw=0){
-  local(x,.045,z,yaw,()=>{
+export function bench(x,z,yaw=0,base=.045){
+  local(x,base,z,yaw,()=>{
     const paint=pick([0x92623b,0x804830,0x456963,0x834423])
     for(const a of [-.78,.78]){
       box(a,.235,0,.112,.48,.51,0x858477,7)
@@ -131,11 +110,19 @@ export function bench(x,z,yaw=0){
     }
     for(let i=0;i<5;i++)box(0,.454,-.23+i*.115,2.06,.06,.102,vary(paint),M.wood)
     for(let i=0;i<3;i++)box(0,.62+i*.125,-.193-i*.026,2.06,.105,.048,vary(paint),M.wood)
+    lod(1,()=>{
+      for(const a of [-.78,.78]){
+        rod([a,.425,-.25],[a,.425,.27],.025,dark,10,6)
+        for(let i=0;i<5;i++)column(a,.486,-.23+i*.115,.012,.008,0x49463d,-1,6)
+        for(let i=0;i<3;i++)rod([a,.62+i*.125,-.164-i*.026],[a,.62+i*.125,-.151-i*.026],.012,0x49463d,-1,6)
+      }
+    })
     solid(0,.42,0,2,.9,.53)
   })
 }
 export function bicycle(x,z,angle=0,col=0x243d3a){
-  local(x,.025,z,angle,()=>{
+  // Radius plus tyre thickness is .359 m; place the contact on the ground.
+  local(x,.009,z,angle,()=>{
     const rubber=0x242529,rim=0xb4b5ad
     for(let a of [-.55,.55]){
       loop(a,.35,0,.336,.023,rubber,true,28);loop(a,.35,0,.303,.012,rim,true,28)
@@ -187,16 +174,40 @@ export function laundry(x,y,z,length,angle=0){
 export function awning(x,y,z,w,reach,red=true){
   local(x,y,z,0,()=>{
     const n=Math.ceil(w/.225),u=w/n,drop=.15+reach*.18
+    // Keep the existing stripe colour draws: later world placement shares the RNG.
     for(let i=0;i<n;i++){
       const a=u*i-w*.5, b=a+u
       const col=vary((i%2)?0xe9e3c2:(red?0xb43124:0x277c70),rand(.953,1.07))
-      quad([a,-drop,reach],[b,-drop,reach],[b,0,0],[a,0,0],col,12)
-      panel(a+u/2,-drop-.103,reach,u,.208,12,col)
+      const cloth=(xx,t)=>[xx,-drop*t-.055*Math.sin(PI*t),reach*t]
+      for(let j=0;j<4;j++){
+        const t=j/4,T=(j+1)/4
+        quad(cloth(a,T),cloth(b,T),cloth(b,t),cloth(a,t),col,M.plain,FX.canvas)
+      }
+      // Each colour ends in its own shallow scallop, with a continuous hem.
+      const edge=t=>[a+u*t,-drop-.136-.087*Math.sqrt(4*t*(1-t)),reach+.014*Math.sin(PI*t)]
+      for(let j=0;j<5;j++){
+        const l=edge(j/5),r=edge((j+1)/5)
+        quad(l,r,[r[0],-drop,reach],[l[0],-drop,reach],col,M.plain,FX.canvas)
+      }
     }
+    const support=w/2-(w>6?.32:.06)
     for(let k of [-1,1]){
-      rod([k*(w/2-.06),-.93,0],[k*(w/2-.06),-drop,reach],.022,dark)
+      rod([k*support,-.93,0],[k*support,-drop,reach],.022,dark)
     }
     rod([-w*.5,-drop,reach],[w*.5,-drop,reach],.027,steel)
+    lod(1,()=>{
+      const ribs=Math.max(2,Math.ceil(w/2.4))
+      for(let i=0;i<=ribs;i++){
+        const xx=-w*.5+.06+(w-.12)*i/ribs,points=[]
+        for(let j=0;j<=4;j++){
+          const t=j/4
+          points.push([xx,-drop*t-.055*Math.sin(PI*t)-.025,reach*t])
+        }
+        tube(points,.012,0x767971,10,5)
+        box(xx,-.035,.014,.1,.14,.045,0x656b63,10)
+      }
+      rod([-w*.5,-.025,.015],[w*.5,-.025,.015],.018,0x767971,10,6)
+    })
   })
 }
 export function notice(x,z,ang=0){

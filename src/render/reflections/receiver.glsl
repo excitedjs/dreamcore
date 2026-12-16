@@ -20,6 +20,12 @@ vec4 rayProperties(vec3 n,float rough,int kind){
   }
   return vec4((128.+127.*clamp(xy,-1.,1.))/255.,rough,float(tag)/255.);
 }
+// ROAD uses the high five bits for the vertical offset from the visible bed
+// to the air/water interface. The low three bits still identify the receiver.
+const float WATER_STEP=.002;
+vec3 atWaterline(vec3 p,vec3 toEye,float depth){
+  return p+toEye*(depth/max(.075,toEye.y));
+}
 int rayTag(vec4 extra){return int(floor(extra.a*255.+.5));}
 int rayKind(vec4 extra){return rayTag(extra)&7;}
 vec3 rayNormal(vec4 extra){

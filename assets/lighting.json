@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "input": "9b34179d35be9714ca0f72af58c8874afdb2878b5801ef5dc14fb8b5b5be0885",
+  "outputs": {
+    "assets/contact.webp": "a8057d4ac2cfb60ac4b1adaf8c12ae3ace5e2cc9b6339606031254332a415aad",
+    "assets/corners.gz": "aa8e09872a6a6a6fba9d9ea7b79d40b7cd92e63264376c66b7e93b1d36556ebb",
+    "assets/irradiance.gz": "5cfe08804824dc7973471760494cf79f2e4cd3cc6f1a9df0b900864805de8f41",
+    "assets/sunbounce.gz": "06503348e7fbb220a5a0ca527d338712997e416ee5e6796f904a33d31e35aa63"
+  }
+}

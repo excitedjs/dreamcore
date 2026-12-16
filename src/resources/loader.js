@@ -1,3 +1,4 @@
+import {paintPlates} from '../world/plates.js'
 import * as T from 'three'
 import assets from 'virtual:assets'
 import {transformVolume,volumeLayout} from './volume-codec.js'
@@ -7,9 +8,9 @@ function image(key){
   img.src='data:image/webp;base64,'+assets[key+'.webp']
   return img.decode().then(()=>img)
 }
-async function texture(key,tile=false,ani=2){
+async function texture(key,tile=false,ani=2,town=false){
   const img=await image(key)
-  const map=new T.Texture(img)
+  const map=new T.Texture(town?paintPlates(img):img)
   map.flipY=false;map.anisotropy=ani
   if(tile)map.wrapS=T.RepeatWrapping
   map.needsUpdate=true
@@ -44,31 +45,6 @@ async function arrayTexture(name,size,count=scales.length){
   atlas.wrapS=atlas.wrapT=T.RepeatWrapping
   atlas.generateMipmaps=true;atlas.anisotropy=size>1024?8:4;atlas.needsUpdate=true
   return atlas
-}
-async function leafArray(size){
-  const keys=['canopy','crown1','crown2','crown3','crown4']
-  const layers=await Promise.all(keys.map(image))
-  const canvas=document.createElement('canvas')
-  canvas.width=canvas.height=size
-  const ctx=canvas.getContext('2d',{willReadFrequently:true})
-  ctx.imageSmoothingQuality='high'
-  const data=new Uint8Array(size*size*4*layers.length)
-  for(const [i,img] of layers.entries()){
-    ctx.clearRect(0,0,size,size)
-    ctx.drawImage(img,0,0,size,size)
-    const rgba=ctx.getImageData(0,0,size,size).data
-    // Store associated colour, so the borders of coarser mips don't go black.
-    for(let p=0;p<rgba.length;p+=4){
-      const alpha=rgba[p+3]/255
-      rgba[p]*=alpha;rgba[p+1]*=alpha;rgba[p+2]*=alpha
-    }
-    data.set(rgba,i*size*size*4)
-  }
-  const tex=new T.DataArrayTexture(data,size,size,layers.length)
-  tex.minFilter=T.LinearMipmapLinearFilter
-  tex.magFilter=T.LinearFilter
-  tex.generateMipmaps=true;tex.anisotropy=4;tex.needsUpdate=true
-  return tex
 }
 async function inflate(name){
   const v=atob(assets[name+'.gz'])
@@ -162,10 +138,13 @@ function noise(){
   tex.minFilter=T.LinearMipmapLinearFilter;tex.magFilter=T.LinearFilter;tex.needsUpdate=true
   return tex
 }
-export async function resources(compact=false){
-  const [uMaps,uNorm,uIrr,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,visibility,uSunBounce]=await Promise.all([
-    arrayTexture('m',compact?640:1792),arrayTexture('n',compact?512:1344),irradiance(),
-    texture('atlas',false,4),leafArray(compact?384:768),cloudVolume(),texture('luna',true),texture('contact'),texture('paving'),inflate('corners'),sunBounce()
+// Runtime towns supply their own probe and ground fields. Leave the static
+// maps compressed in that case, including on a context restore.
+export async function resources(compact=false,useBake=true){
+  const [uMaps,uNorm,uIrr,uAtlas,uCloudVolume,uMoonTex,uContact,visibility,uSunBounce]=await Promise.all([
+    arrayTexture('m',compact?640:1792),arrayTexture('n',compact?512:1344),useBake?irradiance():null,
+    texture('atlas',false,4,!useBake),cloudVolume(),texture('luna',true),
+    useBake?texture('contact'):null,useBake?inflate('corners'):null,useBake?sunBounce():null
   ])
-  return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uSunBounce,uAtlas,uLeaf,uCloudVolume,uMoonTex,uContact,uPaving,uDither:dither(),uNoise:noise()}
+  return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uSunBounce,uAtlas,uCloudVolume,uMoonTex,uContact,uDither:dither(),uNoise:noise()}
 }

@@ -19,13 +19,13 @@ vec3 clearSky(vec3 v,float up,float mu){
   float phaseR=.75*(1.+mu*mu);
   float phaseM=.52*hg(mu,.769)+.48*hg(mu,.29);
   vec3 scatter=(molecular*phaseR+aerosol*phaseM)/sigma;
-  vec3 scattered=(1.-attenuation)*scatter*sunColour*vec3(.547,.951,1.605);
+  vec3 scattered=(1.-attenuation)*scatter*sunColour*vec3(.51,1.01,1.68);
   float horizonGlow=exp(-up*4.9);
   vec3 multiple=mix(vec3(.006,.048,.116),vec3(.056,.162,.205),horizonGlow);
-  vec3 twilight=mix(vec3(.016,.075,.215),vec3(1.134,.423,.185),horizonGlow);
-  twilight+=vec3(.844,.379,.109)*pow(sat(mu),12.);
+  vec3 twilight=mix(vec3(.025,.105,.24),vec3(.89,.47,.29),horizonGlow);
+  twilight+=vec3(.62,.34,.16)*pow(sat(mu),12.);
   vec3 colour=mix(scattered+multiple,twilight,uDusk*.836);
-  return mix(colour,vec3(.67,.762,.83),horizonGlow*(1.-uDusk)*.44);
+  return mix(colour,vec3(.63,.76,.84),horizonGlow*(1.-uDusk)*.31);
 }
 
 // Random stellar points in a shell of volume cells. No 2D longitude, repeated
@@ -70,6 +70,37 @@ vec3 addMoon(vec3 sky,vec3 v){
   }
   return sky;
 }
+// The two distant ridgelines are atmospheric scenery. Evaluate a toroidal
+// field in metres so a rebase, a mirror ray or a turn across north keeps
+// the same silhouette. Wind, rain and fog change its contrast.
+uniform vec3 uRange;
+float ridgeNoise(vec2 metres,float count){
+  vec2 p=metres*(count/18432.);
+  vec2 offset=floor(vec2(197.,523.)*uRange.z);
+  vec2 a=mod(floor(p),count)+offset,b=mod(floor(p)+1.,count)+offset;
+  vec2 f=fract(p);f=f*f*(3.-2.*f);
+  return mix(mix(hash(a),hash(vec2(b.x,a.y)),f.x),mix(hash(vec2(a.x,b.y)),hash(b),f.x),f.y);
+}
+vec3 hills(vec3 col,vec3 origin,vec3 v){
+  if(uDistrict.z==0.||v.y>.24||v.y<-.04)return col;
+  vec2 base=origin.xz+uRange.xy;
+  for(int i=0;i<2;i++){
+    bool farHill=i==0;
+    float range=farHill?3570.:1570.;
+    vec2 point=base+range*v.xz;
+    float shape=ridgeNoise(point,14.)*.42+ridgeNoise(point,37.)*.24
+        +ridgeNoise(point,121.)*.19+ridgeNoise(point,357.)*.094
+        +ridgeNoise(point,916.)*.037+ridgeNoise(point,2700.)*.019;
+    float limit=(farHill?.033+.214*shape:.009+.138*shape)-origin.y/range;
+    float mask=(1.-smoothstep(limit-.0018,limit+.0018,v.y))*smoothstep(-.015,.024,v.y);
+    float layer=smoothstep(-.01,.15,v.y);
+    float density=(farHill?.48:.71)*(.6+.4*layer)*(1.-.74*uRain)*(1.-.93*uMist);
+    vec3 ridge=horizon(v)*(farHill?vec3(.48,.63,.72):vec3(.26,.46,.48));
+    vec3 distant=mix(horizon(v),ridge,density);
+    col=mix(col,distant,mask);
+  }
+  return col;
+}
 vec3 skyRadiance(vec3 origin,vec3 v){
   float up=max(v.y,0.);
   float mu=clamp(dot(v,uSun),-1.,1.);
@@ -82,7 +113,7 @@ vec3 skyRadiance(vec3 origin,vec3 v){
   vec3 sky=mix(night,sunlit,daylight);
   sky+=stars(v)*(1.-smoothstep(.0,.25,daylight))*(1.-grey);
   sky=addMoon(sky,v);
-  vec3 solar=mix(vec3(1.,.929,.825),vec3(1.,.559,.231),uDusk);
+  vec3 solar=mix(vec3(1.,.945,.86),vec3(1.,.69,.43),uDusk);
   float disc=smoothstep(.999947,.999968,mu);
   sky+=solar*(17.*disc+.0026/max(.00024,1.00004-mu))*smoothstep(-.013,.025,uSun.y)*(1.-grey);
 
@@ -93,7 +124,7 @@ vec3 skyRadiance(vec3 origin,vec3 v){
   float angle=sat(mu);
   float scatter=hg(mu,.704)*.094+.61*hg(mu,-.174);
   float glow=pow(angle,7.);
-  vec3 lit=mix(vec3(1.18,1.166,1.097),vec3(1.28,.623,.293),uDusk);
+  vec3 lit=mix(vec3(1.18,1.166,1.097),vec3(1.20,.79,.53),uDusk);
   vec3 shade=mix(vec3(.126,.195,.317),vec3(.156,.122,.191),uDusk);
   vec3 ambient=shade*(.627+1.09*height)*mix(1.,.698,grey);
   vec3 sun=lit*(.51+.685*height)*(.247+scatter+.46*glow)*(.043+1.09*visibility)*(1.-.913*grey);
@@ -109,7 +140,7 @@ vec3 skyRadiance(vec3 origin,vec3 v){
   float distanceFog=exp(-up*(8.32-2.2*grey));
   sky=mix(sky,horizon(v),sat(distanceFog*.884+uMist*.624));
   sky=mix(horizon(v),sky,smoothstep(-.01,.094,v.y));
-  return sky;
+  return hills(sky,origin,v);
 }
 #ifndef SECONDARY
 void main(){

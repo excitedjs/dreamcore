@@ -1,19 +1,20 @@
+import {plateUV} from './plates.js'
 import rects from '../../assets/atlas.json' with { type: 'json' }
 
 // Coordinates are metres. Local +z is the front of a building and +y is up.
 // All static triangles are collected in spatial batches. The exact same generator
 // is used for the off-line visibility probes and the browser scene.
 export const PI=Math.PI, Q=PI/2, TAU=PI*2
-export const M={plain:-1,print:-2,leaves:-3,crack:0,asphalt:1,paving:2,plaster:3,moss:4,brick:5,redbrick:6,stone:7,soil:8,bark:9,iron:10,roof:11,paint:12,shutter:13,tile:14,floor:15,wood:16,grain:17}
-export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16,bottle:17,paper:18,bark:19}
+export const M={plain:-1,print:-2,crack:0,asphalt:1,paving:2,plaster:3,moss:4,brick:5,redbrick:6,stone:7,soil:8,bark:9,iron:10,roof:11,paint:12,shutter:13,tile:14,floor:15,wood:16,grain:17}
+export const FX={glass:1,wet:2,lamp:3,leaf:4,weed:5,metal:6,pool:7,fabric:8,shop:9,wall:10,lines:11,neon:12,blade:15,cloth:16,bottle:17,paper:18,bark:19,canvas:20,foliage:21,paver:22,earth:23,rainwater:24,stub:25}
 export const stride=16
 let seed=583, frame=[0,0,0,1,0], detail=0
-let chunks, collision, levels, lights, clocks, budSites, stand, rayWood
+let chunks, collision, levels, lights, clocks, budSites, stand, rayWood, contacts
 const sizes=[3.65,2.75,3.2,3.3,4.7,3.45,1.23,2.8,2.6,1.5,2,2.1,1.7,2.25,3.8,4.5,.84,1.37]
 const white=0xffffff
 export function begin(){
   seed=583;frame=[0,0,0,1,0];detail=0
-  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[];stand=[];rayWood=[]
+  chunks=new Map;collision=[];levels=[];lights=[];clocks=[];budSites=[];stand=[];rayWood=[];contacts=[]
 }
 export function finish(){
   const meshes=[]
@@ -22,7 +23,7 @@ export function finish(){
     ch.i=null
   }
   chunks=null
-  return {meshes,collision,levels,lights,clocks,budSites,stand,rayWood}
+  return {meshes,collision,levels,lights,clocks,budSites,stand,rayWood,contacts}
 }
 export function rand(a=0,b=1){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return a+(b-a)*(seed/4294967296)}
 // Decorative detail must not change placement decisions in neighbouring districts.
@@ -48,6 +49,12 @@ export function local(x,y,z,yaw,fn){
   frame=prev
 }
 export function lod(n,fn){const prev=detail;detail=n;fn();detail=prev}
+// Thin objects can be smaller than one texel of the district contact map.
+// Record the long axis of the part resting on the ground in world space.
+export function groundContact(x0,x1,radius){
+  const [x,y,z]=at(x0,0,0),[u,,v]=at(x1,0,0)
+  contacts.push([x,y,z,radius,u-x,v-z])
+}
 export function light(x,y,z,power=1,kind=0){
   lights.push([...at(x,y,z),power,kind])
 }
@@ -103,28 +110,33 @@ export function recordWood(paths,bark,paint){
 export function recordTree(model){
   stand.push(model)
 }
-// A curved foliage fan, pinned to its tip of wood at (u=.5,v=1). The
-// curvature and nonparallel supporting fans survive side and overhead views.
-export function cluster(root,u,v,bend,normal,tint,species,rows=2,cols=2){
-  const origin=at(...root),ch=batch(origin[0],origin[2],1)
-  const first=reserve(ch,(rows+1)*(cols+1))
-  const edge=unit(u),tip=unit(v)
-  for(let j=0;j<=rows;j++){
-    const t=j/rows
-    for(let i=0;i<=cols;i++){
-      const a=i/cols-.5
-      const arch=Math.sin(t*PI)*.75+3.1*a*a*(.29+.73*t)
-      const p=vadd(root,vadd(vmul(u,a),vadd(vmul(v,t),vmul(bend,arch))))
-      const n=unit(vadd(normal,vadd(vmul(edge,.628*a),vmul(tip,.518*(t-.29)))))
-      const index=first+j*(cols+1)+i
-      // The plane-tree image includes a small transparent border below the stem.
-        const stem=species===0?(1.-t)*(1.-2.*Math.abs(a)):0
-        vertex(ch,at(...p),rot(...n),a+.5-.0128*stem,1.-t-.0097*stem,tint,M.leaves,FX.leaf,species)
-      if(i&&j){
-        const k=index-cols-1
-        ch.i.push(k-1,k,index,index,index-1,k-1)
-      }
+// A folded leaf with a ridge. The base, midrib and tip share positions
+// across both halves. UVs run from the petiole (v=1) to the apex (v=0).
+export function bladeLeaf(base,tip,side,fold,color,weight=0,kind=0){
+  const p=at(...base), ch=batch(p[0],p[2],3)
+  const axis=vsub(tip,base), normal=unit(cross(side,axis))
+  const left=unit(cross(vadd(side,fold),axis)),right=unit(cross(vsub(side,fold),axis))
+  const k=reserve(ch,kind===0?9:7)
+  function point(t,s,f,n){
+    const q=vadd(base,vadd(vmul(axis,t),vadd(vmul(side,s),vmul(fold,f))))
+    vertex(ch,at(...q),rot(...n),.5+.5*s,1-t,color,M.plain,FX.foliage,weight,kind,0)
+  }
+  point(0,0,0,normal)
+  point(.43,0,1,normal)
+  point(1,0,-.18,normal)
+  for(const s of [-1,1]){
+    const n=s===1?right:left
+    let prev=k
+    const outer=(t,w)=>{
+      const id=ch.n/stride
+      point(t,s*w,0,n)
+      ch.i.push(prev,k+1,id)
+      prev=id
     }
+    if(kind===0){outer(.24,.82);outer(.42,.68);outer(.62,1)}
+    else if(kind===1){outer(.28,1);outer(.59,.82)}
+    else {outer(.32,.93);outer(.66,.86)}
+    ch.i.push(prev,k+1,k+2)
   }
 }
 // One batch per tree and LOD, shared vertices at each bark facet. UVs on the
@@ -148,20 +160,20 @@ function pushQuad(ch,a,b,c,d,n,col,m,fx,glow,u,v,U,V){
   ch.i.push(i,i+1,i+2,i+2,i+3,i)
 }
 // Points wind counter-clockwise from bottom-left. Texture v grows down.
-export function triangle(a,b,c,col=white,m=-1,fx=0,glow=0,uv=null){
+export function triangle(a,b,c,col=white,m=-1,fx=0,glow=0,uv=null,edge=null){
   const p=at(...a),q=at(...b),r=at(...c),v=cross(vsub(q,p),vsub(r,p))
   if(Math.hypot(...v)<1e-8)return
   const n=unit(v),ch=batch((p[0]+q[0]+r[0])/3,(p[2]+q[2]+r[2])/3)
   const k=reserve(ch,3)
-  for(const [i,t] of [p,q,r].entries())vertex(ch,t,n,uv?uv[2*i]:t[0],uv?uv[2*i+1]:t[2],col,m,fx,glow)
+  for(const [i,t] of [p,q,r].entries())vertex(ch,t,n,uv?uv[2*i]:t[0],uv?uv[2*i+1]:t[2],col,m,fx,glow,edge?.[i]??0)
   ch.i.push(k,k+1,k+2)
 }
 export function quad(a,b,c,d,col=white,m=-1,fx=0,glow=0,uv=null,normal=null){
   const p=at(...a),q=at(...b),r=at(...c),s=at(...d)
   const n=normal?rot(...normal):unit(cross(vsub(q,p),vsub(s,p)))
-  const ch=batch((p[0]+r[0])/2,(p[2]+r[2])/2,m===-3?1:0)
+  const ch=batch((p[0]+r[0])/2,(p[2]+r[2])/2)
   if(typeof m==='string'){
-    uv=rects[m]
+    uv=rects[m]??plateUV[m]
     if(!uv)throw Error('Missing atlas entry '+m)
     m=-2
   }
@@ -174,6 +186,14 @@ export function quad(a,b,c,d,col=white,m=-1,fx=0,glow=0,uv=null,normal=null){
   }
   pushQuad(ch,p,q,r,s,n,col,m,fx,glow,...uv)
 }
+// Four independent normals keep highlights continuous across curved strips,
+// including where an atlas label interrupts the underlying material.
+export function smoothQuad(points,normals,col,mat,fx,uv=[0,0,1,1]){
+  const [u,v,U,V]=uv,world=points.map(p=>at(...p))
+  const ch=batch(world[0][0],world[0][2]),start=reserve(ch,4)
+  for(let i=0;i<4;i++)vertex(ch,world[i],rot(...normals[i]),i===0||i===3?u:U,i<2?V:v,col,mat,fx,0)
+  ch.i.push(start,start+1,start+2,start+2,start+3,start)
+}
 export function panel(x,y,z,w,h,mat,col=white,fx=0,glow=0,uv=null){
   const a=x-w/2,b=x+w/2,c=y-h/2,d=y+h/2
   quad([a,c,z],[b,c,z],[b,d,z],[a,d,z],col,mat,fx,glow,uv)
@@ -181,6 +201,21 @@ export function panel(x,y,z,w,h,mat,col=white,fx=0,glow=0,uv=null){
 export function flat(x,y,z,w,d,col,m=-1,fx=0,size=0){
   const a=x-w/2,b=x+w/2,c=z-d/2,e=z+d/2,sz=size||sizes[m]
   quad([a,y,e],[b,y,e],[b,y,c],[a,y,c],col,m,fx,0,sz?[a/sz,c/sz,b/sz,e/sz]:null)
+}
+// Convex fragment, with a chipped perimeter and a skirt embedded in the
+// bedding. One indexed ring per level keeps large paved areas inexpensive.
+export function pavingBlock(points,col,x,z,w,d,u,v){
+  const p=at(x,0,z),ch=batch(p[0],p[2]),n=points.length,k=reserve(ch,n*2)
+  const normal=unit(cross(vsub(points[1],points[0]),vsub(points[n-1],points[0])))
+  for(let ring=0;ring<2;ring++)for(const [a,h,b,s=(a-x)/w,t=(b-z)/d,tint=col] of points){
+    const y=ring?-.081:h
+    vertex(ch,at(a,y,b),rot(...normal),u+a/1.87,v+b/1.87,ring?0x4d4132:tint,M.stone,FX.paver,frame[1],s,t)
+  }
+  for(let i=1;i<n-1;i++)ch.i.push(k,k+i,k+i+1)
+  for(let i=0;i<n;i++){
+    const a=k+i,b=k+(i+1)%n
+    ch.i.push(a,a+n,b,b,a+n,b+n)
+  }
 }
 export function box(x,y,z,w,h,d,col,m=-1,fx=0,glow=0){
   const [X,Y,Z]=at(x,y,z)

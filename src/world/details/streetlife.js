@@ -18,10 +18,48 @@ function wheel(x,z){
     loop(x,y,z,.275,.0035,0x676960,true,28)
   })
 }
-function iceCart(){
+// Sewn panels stretched over bowed spokes. Sample the seam itself for the
+// ribs, so no daylight shows between the cloth and the umbrella skeleton.
+function parasol(){
+  const colours=[0xee5b38,0xffedbc,0x379f9a,0xffdc70,0xed503d,0xffedbc,0x438caf,0xffdc70]
+  const canvas=0xffedc5, enamel=0xede3ca
+  column(0,.48,0,.019,2.23,enamel,M.iron,10)
+  for(const y of [.56,.94,1.35,2.06])column(0,y,0,.028,.074,iron,M.iron,10)
+  column(0,2.682,0,.078,.082,red,M.paint,12,.047)
+  column(0,2.76,0,.026,.065,cream,M.iron,8,.016)
+  const n=colours.length, m=16, rings=[.035,.14,.24,.36,.47,.58,.69,.78,.86,.94,1]
+  for(let i=0;i<n;i++){
+    const point=(u,t,drop=0)=>{
+      const a=TAU*(i+u)/n, mid=Math.sin(PI*u)
+      const fold=.009*Math.sin(8*PI*u)*mid
+      const radius=t*(1.28-.06*mid*t+fold*(t+5*drop))
+      return [Math.cos(a)*radius,2.718-.16*t-.363*t*t-.055*t*mid-drop+fold*t*t,Math.sin(a)*radius]
+    }
+    const fabric=colours[i]
+    for(let k=0;k<m;k++){
+      const u=k/m,v=(k+1)/m
+      for(let j=1;j<rings.length;j++){
+        const t=rings[j-1],s=rings[j]
+        quad(point(u,t),point(v,t),point(v,s),point(u,s),fabric,M.plain,FX.canvas)
+      }
+      const hem=(a)=>.104+.054*Math.sin(PI*a)
+      quad(point(u,1),point(v,1),point(v,1,hem(v)),point(u,1,hem(u)),fabric,M.plain,FX.canvas)
+      quad(point(u,1,hem(u)),point(v,1,hem(v)),point(v,1,hem(v)+.018),point(u,1,hem(u)+.018),canvas)
+    }
+    lod(1,()=>{
+      tube(rings.map(t=>point(0,t)),.009,canvas,M.plain,5)
+      tube(rings.map(t=>point(0,t,.014)),.008,iron,M.iron,5)
+      rod([0,2.09,0],point(0,.69,.006),.008,iron,M.iron,5)
+      const [x,y,z]=point(0,1)
+      column(x,y-.04,z,.013,.055,enamel,M.iron,6)
+    })
+  }
+}
+export function iceCart(){
   // Long axis follows the pavement. An insulated wooden chest sits in a steel frame.
-  local(5.02,.055,21.75,Q+.08,()=>{
-    solid(.048,.588,0,1.47,.946,.854)
+  // The wheel radius and tyre thickness reach .346 m below their axle.
+  local(0,.006,0,0,()=>{
+    solid(.19,.588,0,1.81,.946,.94)
     for(const z of [-.43,.43])wheel(-.08,z)
     rod([-.08,.34,-.48],[-.08,.34,.48],.027,iron,M.iron,8)
     for(const z of [-.34,.34]){
@@ -43,8 +81,8 @@ function iceCart(){
     // Push handle and rear parking legs.
     for(const z of [-.29,.29]){
       tube([[.59,.45,z],[.94,.61,z],[1.08,.91,z]],.023,iron,M.iron,6)
-      rod([.56,.31,z],[.69,.04,z],.023,iron,M.iron,6)
-      box(.69,.035,z,.15,.035,.09,0x494b44,M.iron)
+      rod([.56,.31,z],[.69,.0115,z],.023,iron,M.iron,6)
+      box(.69,.0115,z,.15,.035,.09,0x494b44,M.iron)
     }
     rod([1.08,.91,-.29],[1.08,.91,.29],.024,0x5c4c3b,M.paint,8)
     lod(1,()=>{
@@ -59,22 +97,18 @@ function iceCart(){
         box(x,y,z,rand(.018,.07),rand(.006,.016),.003,i%3?0xbda88d:0x6e4d3d)
       }
     })
-    // Folded, tied parasol: a modest vertical accent, no large canopy.
-    rod([-.54,.48,-.37],[-.54,1.91,-.37],.018,0x7c7159,M.iron,7)
-    lod(1,()=>{
-      for(let i=0;i<8;i++){
-        const a=TAU*i/8,b=TAU*(i+1)/8, r=.082
-        quad([-.54+Math.cos(a)*r,1.37,-.37+Math.sin(a)*r],[-.54+Math.cos(b)*r,1.37,-.37+Math.sin(b)*r],[-.54+Math.cos(b)*.018,1.88,-.37+Math.sin(b)*.018],[-.54+Math.cos(a)*.018,1.88,-.37+Math.sin(a)*.018],i%2?0xc6b99d:0xa86c5a,M.paint,FX.fabric)
-      }
-      loop(-.54,1.47,-.37,.083,.008,0x716954,false,12)
-    })
+    local(-.48,0,-.388,.15,parasol)
   })
+  solid(1.39,.39,.72,.37,.78,.31)
+  stool(1.39,.72,-.22)
+  thermos(1.39,.72)
+  basin(1.84,.91)
 }
 function stool(x,z,yaw=0){
-  local(x,.055,z,yaw,()=>{
+  local(x,0,z,yaw,()=>{
     const bamboo=0x8d7655
     for(const a of [-1,1])for(const b of [-1,1]){
-      rod([a*.17,0,b*.14],[a*.135,.39,b*.11],.023,bamboo,M.paint,6)
+      rod([a*.17,.003,b*.14],[a*.135,.39,b*.11],.023,bamboo,M.paint,6)
     }
     for(const b of [-1,1])rod([-.16,.15,b*.13],[.16,.15,b*.13],.014,bamboo,M.paint,5)
     for(const a of [-1,1])rod([a*.15,.18,-.13],[a*.15,.18,.13],.014,bamboo,M.paint,5)
@@ -83,15 +117,16 @@ function stool(x,z,yaw=0){
   })
 }
 function basin(x,z){
-  local(x,.055,z,0,()=>{
-    column(0,.01,0,.18,.12,0xc7c8b8,M.paint,16,.26)
+  local(x,0,z,0,()=>{
+    column(0,0,0,.18,.13,0xc7c8b8,M.paint,16,.26)
     column(0,.13,0,.265,.025,0xede4ca,M.paint,20,.265)
     column(0,.155,0,.225,.006,0x8d9c8c,M.paint,16)
     lod(1,()=>loop(0,.156,0,.259,.009,0x577d79,false,24))
   })
 }
 function thermos(x,z){
-  local(x,.49,z,0,()=>{
+  // The stool seat ends at .4275 m, directly below the flask.
+  local(x,.4275,z,0,()=>{
     column(0,0,0,.079,.29,0x833d30,M.paint,12,.083)
     column(0,.29,0,.071,.035,0xc4ad87,M.paint,12,.055)
     column(0,.325,0,.057,.03,0x47463e,M.paint,12)
@@ -99,28 +134,5 @@ function thermos(x,z){
       tube([[.075,.25,0],[.13,.25,0],[.14,.08,0],[.08,.07,0]],.009,0xb2a387,M.iron,5)
       column(0,.05,0,.081,.012,0xbaaa8c,M.paint,12)
     })
-  })
-}
-function facadeDetails(){
-  // West-facing shop return, above the street furniture and away from doors.
-  lod(1,()=>{
-    wire([5.69,2.75,9.0],[5.69,2.63,11.3],.12,.009,0x45443e,10)
-    tube([[5.68,2.64,11.3],[5.68,2.35,11.3],[5.68,2.25,11.22]],.015,0x69685d,M.iron,5)
-    box(5.67,2.30,11.12,.09,.30,.25,0x8a8879,M.iron)
-    // A service pipe and small electrical box on the end of the western block.
-    tube([[-10.57,.10,34.8],[-10.57,2.64,34.8],[-10.57,2.78,34.66],[-10.57,2.78,34.25]],.035,0x77766a,M.iron,7)
-    for(const y of [.5,1.5,2.5])box(-10.57,y,34.8,.09,.045,.12,0x605f55,M.iron)
-    box(-10.54,1.64,33.9,.10,.38,.29,0x8b897b,M.iron)
-    wire([-10.52,1.85,33.9],[-10.52,2.73,34.24],.06,.009,0x3e403b,6)
-  })
-}
-export function streetlife(){
-  seeded(19980719,()=>{
-    iceCart()
-    stool(5.75,20.45,-.22)
-    thermos(5.75,20.45)
-    basin(5.91,19.97)
-    stool(-10.35,34.0,.23)
-    facadeDetails()
   })
 }

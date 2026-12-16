@@ -1,18 +1,9 @@
 import {clamp} from './atmosphere.js'
 
-export const landmarks=[
-  ['梧桐里',[-.38,1.58,27.56],[.9,7.51,-18.58]],
-  ['红星商店',[2.46,1.58,17.51],[6.8,2.12,13.1]],
-  ['老水塔',[.81,1.58,-12.4],[7.3,8.63,-46.73]],
-  ['篮球场',[-34.3,1.58,-25.6],[-46.7,2.35,-50.2]],
-  ['五年级',[-41.68,2.102,-63.48],[-50.57,2.36,-67]],
-  ['游泳池',[43,1.7,-24.6],[45.8,1.95,-50]],
-  ['游乐场',[33.674,1.58,34.367],[42.24,1.71,23.23]],
-  ['晒衣场',[-24.91,1.58,23.69],[-40,2.73,28.08]],
-  ['公交站',[6.7,1.72,63.35],[11.7,1.89,57.63]],
-  ['云梯',[51.39,1.58,77.736],[51.39,11.713,54.413]]
-]
-const EYE=1.58,RADIUS=.26,edge=78.16
+import {landmarks,edge} from '../world/neighborhood.js'
+export {landmarks}
+
+const EYE=1.58,RADIUS=.26
 const grid=(x,z)=>Math.floor(x/6)*100+Math.floor(z/6)
 function spatialIndex(list,level){
   const index=new Map()
@@ -28,16 +19,26 @@ function spatialIndex(list,level){
   return index
 }
 export class Walker{
-  constructor({collision,levels}){
+  constructor(world){
+    this.speed=0;this.phase=0;this.keys=new Set();this.stick=[0,0]
+    this.setWorld(world)
+    this.go(0)
+  }
+  setWorld({collision,levels,surfaces=[],travelLimit=edge}){
+    this.limit=travelLimit
+    this.surfaces=surfaces
     // A platform above stepping height also has an underside. Without this,
     // it would be possible to enter the concrete slab from the side.
     const slabs=levels.filter(p=>p[1]>.345&&!p[7]).map(([x,y,z,w,d,c,s])=>[x,y-.251,z,w,.091,d,c,s])
     this.walls=spatialIndex([...collision,...slabs],false);this.floors=spatialIndex(levels,true)
-    this.speed=0;this.phase=0;this.keys=new Set();this.stick=[0,0]
-    this.go(0)
   }
   floor(x,z,cap){
-    let floor=0
+    let floor=-Infinity
+    for(const sample of this.surfaces){
+      const y=sample(x,z)
+      if(y!=null&&y<=cap)floor=Math.max(floor,y)
+    }
+    if(floor===-Infinity)floor=0
     for(const [a,y,b,w,d,c,s,rise] of this.floors.get(grid(x,z))||[]){
       const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
       if(Math.abs(xx)>w+.001||Math.abs(zz)>d+.001)continue
@@ -69,7 +70,7 @@ export class Walker{
       if(!moved)break
       y=this.floor(x,z,feet+.345)
     }
-    return [clamp(x,-edge,edge),y,clamp(z,-edge,edge)]
+    return [clamp(x,-this.limit,this.limit),y,clamp(z,-this.limit,this.limit)]
   }
   stop(){
     this.keys.clear();this.stick=[0,0]
@@ -110,11 +111,15 @@ export class Walker{
     }else this.flying=true
   }
   get indoor(){
-    const {x,y,z}=this
-    if(y<3.73&&x>4.3&&x<12.1&&z>8.34&&z<17.92)return .97
-    if(y<3.03&&Math.abs(z-23)<1.775&&[-15.721,17.6,-64.1,66.4].some(a=>Math.abs(a-x)<5.1))return .87
-    if(y<7.31&&x< -15.4&&x> -70.1&&z< -59.5&&z> -71.2)return z< -62.43?.98:.72
-    if(y<4&&z>69.7&&z<75&&Math.abs(x)<31)return .92
+    // A broad collision volume directly overhead is a roof or passage slab.
+    // The test follows the actual rotated geometry and also works while flying.
+    const {x,y,z}=this, feet=y-EYE
+    for(const [a,h,b,w,half,d,c,s] of this.walls.get(grid(x,z))||[]){
+      const underside=h-half
+      if(underside<feet+2||underside>feet+4||w<.7||d<.7)continue
+      const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
+      if(Math.abs(xx)<=w&&Math.abs(zz)<=d)return .95
+    }
     return 0
   }
   update(dt,camera){
@@ -133,8 +138,8 @@ export class Walker{
     const startX=this.x,startZ=this.z
     if(fly){
       this.vy+=(ascend*speed*.712-this.vy)*ease
-      this.x=clamp(this.x+this.vx*dt,-78.14,78.14)
-      this.z=clamp(this.z+this.vz*dt,-78.14,78.14)
+      this.x=clamp(this.x+this.vx*dt,-this.limit,this.limit)
+      this.z=clamp(this.z+this.vz*dt,-this.limit,this.limit)
       this.y=clamp(this.y+this.vy*dt,.44,57)
     }else{
       const n=Math.max(1,Math.ceil(Math.hypot(this.vx,this.vz)*dt/.092))

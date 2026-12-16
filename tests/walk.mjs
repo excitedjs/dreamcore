@@ -18,20 +18,26 @@ for(const {index,data} of world.meshes){
 console.log({tris,degenerate:bad,lamps:world.lights.length,solids:world.collision.length,steps:world.levels.length})
 assert.equal(bad,0)
 const tests=[
-  ['Main lane', [0,27,0],[0,-69,0]],
-  ['South gate',[0,25,0],[0,63,0]],
-  ['West underpass',[0,23,0],[-25,23,0],[-38,23,0]],
-  ['East underpass',[0,23,0],[28,23,0]],
-  ['Grocery',[0,13.15,0],[6.2,13.15,0],[7.92,13.15,0]],
-  ['School upper floor',[-43.48,-53,0],[-43.48,-60.75,.51],[-20.06,-60.75,.51],[-20.06,-64.99,2.19],[-17.04,-64.99,2.19],[-17.04,-60.77,3.87],[-30.13,-60.77,3.87],[-30.13,-63.3,3.882]],
-  ['School lower classroom',[-43.48,-57,0],[-43.48,-60.96,.51],[-49.49,-60.96,.51],[-49.49,-63.45,.522]],
-  ['Pool ladder',[45,-59.715,.12],[45,-54.014,2.472]],
-  ['Pool west gate',[16,-41,0],[31,-41,.12]],
-  ['Pool south gate',[44,-3,0],[44,-25,.12]],
-  ['Sky stair',[51.39,77.736,0],[51.39,40,13.6]],
-  ['Photo studio',[-5.065,66,.16],[-5.065,71,.21]],
-  ['Video store',[9.80,66,.16],[9.80,71.05,.21]],
-  ['Barber',[21.108,66,.16],[21.108,71.08,.21]],
+  ['South gate and crossing',[0,27,0],[0,51.6,-.072],[0,57.3,0]],
+  ['Textile Road',[-73,51.6,-.072],[73,51.6,-.072]],
+  ['Market approach',[-52,51.6,-.072],[-52,-20,0],[-52.45,-36,0],[-52.45,-48,0]],
+  ['Mill entrance',[-50,-48,0],[0,-48,0],[0,-58,.04]],
+  ['East quay',[49,51.6,-.072],[49,-48,0],[0,-48,0]],
+  ['Stone bridge',[49,6.4,0],[58,6.4,.14],[65,6.4,0]],
+  ['Arch bridge',[49,-28,0],[58,-28,.32],[65,-28,0]],
+  ['Canal loop',[65,-28,0],[62.56,-28,0],[62.56,6.4,0],[65,6.4,0]],
+  ['East shortcut',[19,6.4,0],[19,2.63,0],[22.68,2.63,0],[23.3,2.04,0],[37.92,2.04,0],[38.8,3.02,0],[39.72,3.49,0],[49,4.61,0]],
+  ['Market shortcut',[-19,0,0],[-19,-.8,0],[-47,-.8,0],[-52,-1.95,0]],
+  ['Back lane to factory',[19,-23,0],[19,-48,0]],
+  ['Main avenue', [0,27,0],[0,-24,0]],
+  ['West crossing', [0,0,0],[-19,0,0]],
+  ['East crossing', [0,6.4,0],[19,6.4,0]],
+  ['West lane', [-19,13,0],[-19,-22,0]],
+  ['East lane', [19,-24,0],[19,30,0]],
+  ['West passage', [0,18,0],[-18,18,0]],
+  ['North west passage', [0,-14,0],[-19,-14,0]],
+  ['East passage', [0,-7,0],[19,-7,0]],
+  ['Shop entry', [0,13.15,0],[4.5,13.15,0]],
 ]
 const walker=new Walker(world)
 const failures=[]
@@ -52,8 +58,14 @@ function trial(name,...points){
 }
 for(const [i,[name,[x,y,z]]] of landmarks.entries()){
   walker.go(i)
-  trial(name,[x,z,walker.floorY],[x,z,walker.floorY])
+  const [a,,b]=walker.resolve(x,z,walker.floorY)
+  if(Math.hypot(a-x,b-z)>.065)failures.push(name+' arrival intersects an obstacle')
 }
+// The passage ceiling suppresses rain and muffles outdoor ambience.
+walker.x=-9.35;walker.z=18;walker.y=1.58
+assert(walker.indoor>.8,'passage should be sheltered')
+walker.x=0;walker.z=18
+assert.equal(walker.indoor,0,'avenue should be outdoors')
 for(const [name,...path] of tests){
   trial(name,...path)
   trial(name+' return',...path.reverse())

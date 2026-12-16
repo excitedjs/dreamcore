@@ -29,6 +29,8 @@ vec3 shadeHit(RayHit hit,vec3 p,vec3 d){
       albedo=mix(albedo,vec3(.784,.775,.696),lime)*(.592+.408*smoothstep(.062,.47,p.y));
       texel=mix(texel,vec3(1.),.236*lime);
     }
+    if(mat==14&&fx==10&&min(albedo.r,min(albedo.g,albedo.b))>.72)
+      texel=mix(vec3(1.),texel,.14);
     albedo*=texel;
     if(fx==2)albedo*=1.-.279*uWet;
   }
@@ -52,10 +54,10 @@ vec3 shadeHit(RayHit hit,vec3 p,vec3 d){
   }
   indirect+=(vec3(1.,.533,.216)*ir.z+vec3(.824,.968,.849)*ir.w)*(.019+1.102*uLamps);
   float nl=sat(dot(N,uLight));
-  bool leaf=fx==4;
+  bool leaf=fx==4||fx==21;
   float vis=(leaf||nl>0.)?reflectedShadow(p,N,nl):0.;
   if(leaf){
-    nl=.279+.674*nl;
+    nl=.224+.674*nl+.61*max(0.,dot(-N,uLight));
     vis=.109+.891*vis;
   }
   vec3 direct=uKey*(vis*cloud);

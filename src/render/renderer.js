@@ -1,18 +1,21 @@
 import * as T from 'three'
+import {blockSize,farRing} from '../world/town.js'
 import {stride} from '../world/geometry.js'
-import {fineLeaves} from '../world/vegetation/leafdetail.js'
+import {GeometryPages} from './geometry-pages.js'
 import {Motion} from './motion.js'
 import common from './common.glsl'
 import vertexSource from './materials/scene.vert'
 import wind from './materials/wind.glsl'
 import material from './materials/scene.glsl'
 import surfaceLib from './materials/surface.glsl'
+import paving from './materials/paving.glsl'
 import depth from './lighting/depth.glsl'
 import sky from './atmosphere/sky.glsl'
 import volume from './atmosphere/volume.glsl'
 import skyline from './materials/skyline.glsl'
 import {RayWorld} from './reflections/rayworld.js'
 import receiver from './reflections/receiver.glsl'
+import radiance from './lighting/radiance.glsl'
 import indirect from './lighting/indirect.glsl'
 import intersect from './reflections/intersect.glsl'
 import secondary from './reflections/secondary.glsl'
@@ -108,12 +111,13 @@ export class View{
     this.quadScene.add(this.screenQuad)
     this.quadCam=ortho(2,2)
     this.lastLight=V3();this.lastShadow=-1;this.lastNear=-1;this.tick=0
-    this.near=[];this.static=[];this.sao=true;this.reflect=true
+    this.static=[];this.sao=true;this.indirect=true;this.reflect=true
     this.main=target(true,false,8,2)
     // Only colour needs half floats. The second attachment encodes material,
     // roughness and a local normal on a fixed, byte-exact grid.
     const surfaceInfo=this.main.textures[1]
     surfaceInfo.magFilter=surfaceInfo.minFilter=T.NearestFilter
+    this.localGI=target()
     this.rayField=target()
     this.rayField.texture.magFilter=this.rayField.texture.minFilter=T.NearestFilter
     this.rayWorld=new RayWorld(data)
@@ -128,7 +132,11 @@ export class View{
     this.quality=quality;this.scale=1
     this.floatTargets=r.extensions.has('EXT_color_buffer_float')
     const {visibility,...maps}=tex
-    const values={...maps,uFrame:0,uSunPhase:0,uBounceGain:1,uHazeGain:1,uShaftGain:1,uFog:this.aerial.texture,uLightView:V3(),
+    this.contacts=(data.contacts??[]).map(row=>({row,distance:0}))
+    this.closeContacts=[]
+    const values={...maps,uDistrict:V3(),uRange:V3(),uContactCount:0,uContactBase:new Float32Array(12*4),uContactAxis:new Float32Array(12*4),
+      uFrame:0,uSunPhase:0,uBounceGain:1,uHazeGain:1,uShaftGain:1,uFog:this.aerial.texture,uLightView:V3(),
+      uLocalGI:this.localGI.texture,uIndirectGain:0,
       uSurface:surfaceInfo,uRays:this.rayField.texture,uRayTree:null,uRaySize:V2(),uNodeLimit:0,
       uNearVP:M4(),uNearShadow:this.detailShadow.depthTexture,uNearRes:this.detailShadow.width,uNearCenter:this.nearCenter,uCloudPrevious:null,uCloudNext:null,uCloudBlend:1,uWindDelta:V2(),uCloudSun:V3(),uCloudTime:0,uCoverage:0,uCloudSteps:24,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
       uReproject:M4(),uHistory:0,uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),
@@ -145,7 +153,7 @@ export class View{
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
     const airLibrary=lampLibrary+'\n'+medium+'\n'
     this.atmosphere=shader(airLibrary+airShader,'Scattering')
-    this.surface=shader([lampLibrary,waves,skyline,receiver,indirect,surfaceLib,basin,material].join('\n'),'Patina',sceneVertex,true)
+    this.surface=shader([lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,material].join('\n'),'Patina',sceneVertex,true)
     const rayPrefix=['#define SECONDARY',sky,receiver].join('\n')
     this.screenShader=shader([rayPrefix,rays].join('\n'),'Screen rays')
     this.worldShader=shader(['#define WORLD_RAYS',rayPrefix,airLibrary,indirect,skyline,wind,intersect,secondary,rays].join('\n'),'World rays')
@@ -156,6 +164,7 @@ export class View{
     this.sky=shader(sky,'Clouds',VS.replace('position.xy,0.,1.','position.xy,1.,1.'))
     this.sky.depthTest=true
     this.ao=shader(sao,'SAO')
+    this.diffusePass=shader(radiance,'Local indirect light')
     this.drawSky=new T.Mesh(this.screenQuad.geometry,this.sky)
     this.drawSky.renderOrder=3
     this.drawSky.frustumCulled=false
@@ -167,33 +176,22 @@ export class View{
     this.grade=shader(receiver+'\n'+combine,'Reflectance and air')
     this.fastGrade=shader('#define FAST\n'+receiver+'\n'+combine,'Fast composite')
     this.finish=shader(finish,'AA')
+    this.pages=new GeometryPages(this.scene,this.surface)
     let offset=0
     const matching=visibility?.length===data.meshes.reduce((n,m)=>n+m.data.length/stride,0)
-    for(const {data:vertices,index,detail} of data.meshes){
-      const g=new T.BufferGeometry()
-      const buffer=new T.InterleavedBuffer(vertices,stride)
-      for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6],['tint',3,8],['params',3,11],['corner',2,14]]){
-        g.setAttribute(name,new T.InterleavedBufferAttribute(buffer,size,offset))
-      }
+    for(const mesh of data.meshes){
+      const {data:vertices,index,detail}=mesh
       const count=vertices.length/stride
       const corners=matching?visibility.subarray(offset,offset+count):new Uint8Array(count).fill(255)
-      g.setAttribute('aVisibility',new T.BufferAttribute(corners,1,true))
       offset+=count
-      g.setIndex(new T.BufferAttribute(index,1));g.computeBoundingSphere()
-      const obj=new T.Mesh(g,this.surface)
-      obj.matrixAutoUpdate=false
-      if(vertices[11]===-3)obj.renderOrder=2
-      this.scene.add(obj)
-      this.static.push(obj)
-      if(detail){obj.range=detail===2?22:52;this.near.push(obj)}
+      if(detail){this.pages.add(mesh,corners);continue}
+      this.addBase(mesh,corners)
     }
-    for(const g of fineLeaves(data)){
-      const obj=new T.Mesh(g,this.surface)
-      obj.matrixAutoUpdate=false
-      obj.layers.set(1);obj.range=31
-      this.static.push(obj);this.near.push(obj)
-      this.scene.add(obj)
-    }
+    this.pages.build()
+    if(data.blocks)this.placeBlocks(data)
+    // Dispose while the lost context still owns its VAOs. Running dispose
+    // after restoration would try to delete stale handles in the new context.
+    r.domElement.addEventListener('webglcontextlost',()=>this.pages.reset())
     this.lamps=new Practicals(this,data)
     this.motion=new Motion(this.scene,data.clocks,u)
     this.pass=(target,mat)=>{
@@ -201,6 +199,84 @@ export class View{
       r.render(this.quadScene,this.quadCam)
     }
     this.size(innerWidth,innerHeight)
+  }
+  addBase({data:vertices,index,sphere},corners){
+    const g=new T.BufferGeometry(),buffer=new T.InterleavedBuffer(vertices,stride)
+    for(const [name,size,offset] of [['position',3,0],['normal',3,3],['uv',2,6],['tint',3,8],['params',3,11],['corner',2,14]]){
+      g.setAttribute(name,new T.InterleavedBufferAttribute(buffer,size,offset))
+    }
+    g.setAttribute('aVisibility',new T.BufferAttribute(corners,1,true))
+    g.setIndex(new T.BufferAttribute(index,1))
+    if(sphere)g.boundingSphere=new T.Sphere(new T.Vector3().fromArray(sphere),sphere[3])
+    else g.computeBoundingSphere()
+    const obj=new T.Mesh(g,this.surface)
+    obj.matrixAutoUpdate=false
+    this.scene.add(obj)
+    this.static.push(obj)
+    return obj
+  }
+  placeBlocks({a,b,blocks,seed}){
+    // Wrap noise coordinates only. Geometry keeps its integer block address.
+    this.u.uDistrict.value.set(a%32*blockSize,b%32*blockSize,farRing*blockSize)
+    this.u.uRange.value.set(a%512*blockSize,b%512*blockSize,((seed^seed>>>16)&65535)/65536)
+    const offsets=new Map(),previous=this.baseBlocks??new Map(),next=new Map()
+    this.static=[]
+    for(const {x,z,tile} of blocks){
+      const offset=[x,0,z]
+      for(const mesh of tile.meshes){
+        if(mesh.detail){offsets.set(mesh,offset);continue}
+        let obj=previous.get(mesh)
+        if(obj)this.static.push(obj)
+        else obj=this.addBase(mesh,new Uint8Array(mesh.data.length/stride).fill(255))
+        obj.matrix.makeTranslation(...offset)
+        obj.matrixWorldNeedsUpdate=true
+        next.set(mesh,obj)
+      }
+    }
+    for(const [mesh,obj] of previous)if(!next.has(mesh)){
+      this.scene.remove(obj)
+      obj.geometry.dispose()
+    }
+    this.baseBlocks=next
+    this.pages.moveBlocks(offsets)
+  }
+  replaceTown(data,maps){
+    this.placeBlocks(data)
+    for(const key of ['uIrr','uSunBounce','uContact']){
+      this.u[key].value.dispose()
+      this.u[key].value=maps[key]
+    }
+    this.contacts=data.contacts.map(row=>({row,distance:0}))
+    this.closeContacts.length=0
+    this.lamps.dispose()
+    this.lamps=new Practicals(this,data)
+    this.rayWorld.texture?.dispose()
+    this.rayWorld=new RayWorld(data)
+    this.rayAttempted=false
+    this.u.uRayTree.value=null
+    this.lastLight.set(0,0,0)
+    this.lastHour=-1
+    this.roofDirty=true
+  }
+  // Keep the few centimetre-scale contacts near the eye. The broader
+  // occlusion field still serves all surfaces beyond the first six metres.
+  updateContacts(){
+    const {x,y,z}=this.camera.position,{u,closeContacts:near}=this
+    near.length=0
+    for(const contact of this.contacts){
+      const [a,b,c]=contact.row
+      contact.distance=(a-x)**2+(b-y)**2+(c-z)**2
+      if(contact.distance<42.25)near.push(contact)
+    }
+    near.sort((a,b)=>a.distance-b.distance)
+    const count=u.uContactCount.value=Math.min(12,near.length)
+    for(let i=0;i<count;i++){
+      const [a,b,c,r,dx,dz]=near[i].row
+      const base=u.uContactBase.value,axis=u.uContactAxis.value,k=i*4
+      base[k]=a;base[k+1]=b;base[k+2]=c;base[k+3]=1/(r*r)
+      axis[k]=dx;axis[k+1]=dz;axis[k+2]=1/(dx*dx+dz*dz)
+      axis[k+3]=Math.min(1,(42.25-near[i].distance)/16)
+    }
   }
   prepareRays(){
     if(!this.reflect||this.quality===0||this.rayAttempted)return
@@ -263,10 +339,6 @@ export class View{
     this.camera.fov=65+Math.max(0,1-this.camera.aspect)*27
     this.camera.updateProjectionMatrix()
     const quality=this.quality
-    for(const c of [this.camera,this.mapCamera,this.nearCamera]){
-      if(quality===3)c.layers.enable(1)
-      else c.layers.disable(1)
-    }
     const hdr=quality===3&&this.floatTargets
     const type=hdr?T.HalfFloatType:T.UnsignedByteType
     for(const rt of [this.main,this.mix,this.history,this.film,this.bloom,this.small,this.aerial,...this.softBloom,...this.wideBloom]){
@@ -280,7 +352,6 @@ export class View{
     const limit=Math.min(this.r.capabilities.maxTextureSize,this.r.getContext().getParameter(this.r.getContext().MAX_RENDERBUFFER_SIZE))
     const pr=Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
-    this.r.setSize(w,h,false)
     resizeWithDepth(this.main,w,h,this.u.uDepth);this.mix.setSize(w,h)
     this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
     const aoRatio=[.42,.57,.7375,.65][quality]
@@ -291,6 +362,9 @@ export class View{
     this.u.uRaySize.value.set(this.rayField.width,this.rayField.height)
     this.u.uNodeLimit.value=[0,78,116,168][quality]
     this.prepareRays()
+    // Limit the secondary gather independently of the output resolution.
+    const giRatio=Math.min([0,.25,.333,.425][quality],Math.sqrt(470000/(w*h)))
+    this.localGI.setSize(Math.max(1,Math.round(w*giRatio)),Math.max(1,Math.round(h*giRatio)))
     const fogRatio=[0,.269,.421,1][quality]
     this.aerial.setSize(Math.max(2,Math.round(w*fogRatio)),Math.max(2,Math.round(h*fogRatio)))
     this.ambient.setSize(Math.floor(w*aoRatio),Math.floor(h*aoRatio))
@@ -336,7 +410,6 @@ export class View{
     multiplyVP(mat,camera)
     this.r.setRenderTarget(target)
     this.r.clear(true,true,true)
-    for(const o of this.static)o.visible=this.quality>0||target===this.roof||!o.range
     for(const obj of this.scene.children)if(obj.material!==this.surface)obj.visible=false
     this.scene.overrideMaterial=this.occluder
     this.r.render(this.scene,camera)
@@ -365,17 +438,27 @@ export class View{
     }
     r.render(this.scene,cam)
   }
+  // Offline stills and exact pixel comparisons can wait for a settled LOD.
+  settleGeometry(){
+    this.camera.updateMatrixWorld()
+    this.pages.settle(this.camera,this.main.height,this.quality)
+  }
   render(s){
     const r=this.r,u=this.u,cam=this.camera
+    // A canvas resize clears the frame before the browser presents it.
+    // Quality changes and photo capture can resize targets after render().
+    // Resize the visible canvas only when its replacement frame is ready to draw.
+    const {width,height}=this.main
+    if(r.domElement.width!==width||r.domElement.height!==height)r.setSize(width,height,false)
     r.info.reset()
     const distance=this.previousEye.distanceToSquared(cam.position)
     const turn=this.previousRot.angleTo(cam.quaternion)
     const continuous=this.temporal&&this.tick>0&&Math.abs(this.lastHour-s.hour)<.035&&u.uNightGain.value===s.nightGain&&
-      this.lastAO===this.sao&&this.lastRef===this.reflect&&Math.abs(this.lastCloud-s.cloud)<.104&&Math.abs(this.lastWet-s.wet)<.13
+      this.lastAO===this.sao&&this.lastRef===this.reflect&&this.lastIndirect===this.indirect&&Math.abs(this.lastCloud-s.cloud)<.104&&Math.abs(this.lastWet-s.wet)<.13
     const still=continuous&&s.rain<.035&&distance<1e-9&&turn<.000001
     const tracking=continuous&&this.quality>0&&!still&&distance<1.72&&turn<.19
     this.lastCloud=s.cloud;this.lastWet=s.wet
-    this.lastAO=this.sao;this.lastRef=this.reflect
+    this.lastAO=this.sao;this.lastRef=this.reflect;this.lastIndirect=this.indirect
     this.previousEye.copy(cam.position);this.previousRot.copy(cam.quaternion);this.lastHour=s.hour
     const cinema=this.quality===3
     const sequence=cinema?cinePattern:pattern
@@ -389,8 +472,11 @@ export class View{
     for(const key of ['time','day','dusk','lamps','wet','rain','cloud','mist','sun','moon','light','key','fill','haze','nightGain']){
       u['u'+key[0].toUpperCase()+key.slice(1)].value=s[key]
     }
+    this.updateContacts()
     this.dome.update(s,!this.tick)
-    if(!this.tick){
+    this.pages.hide()
+    if(!this.tick||this.roofDirty){
+      this.roofDirty=false
       const c=this.roofCamera
       c.position.set(0,60,0);c.up.set(0,0,-1);c.lookAt(0,0,0)
       this.shadowPass(this.roof,c,u.uRoofVP.value)
@@ -429,16 +515,17 @@ export class View{
     this.motion.update(s)
     this.prepareRays()
     u.uReflect.value=this.reflect?1:0
-    for(const obj of this.near){
-      const sphere=obj.geometry.boundingSphere
-      const range=this.quality===0?Math.min(obj.range,24):obj.range
-      obj.visible=cam.position.distanceToSquared(sphere.center)<(range+sphere.radius)**2
-    }
+    // Keep the roof and solar cascades stable across streaming and camera
+    // cuts. The base pass carries structural casters and leafy silhouettes.
+    cam.updateMatrixWorld()
+    this.pages.update(cam,this.main.height,this.quality)
     this.cameraPass(cam,this.main)
     if(this.reflect)this.pass(this.rayField,this.worldRays?this.worldShader:this.screenShader)
     u.uLightView.value.copy(s.light).transformDirection(cam.matrixWorldInverse)
     u.uShowAO.value=this.sao?1:0
     u.uProj.value=cam.projectionMatrix.elements[5]
+    u.uIndirectGain.value=this.indirect&&this.quality>0?1:0
+    if(u.uIndirectGain.value)this.pass(this.localGI,this.diffusePass)
     if(this.sao)this.pass(this.ambient,this.ao)
     if(this.quality>0)this.pass(this.aerial,this.atmosphere)
     this.bloomPass()

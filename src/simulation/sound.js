@@ -1,13 +1,14 @@
+import {key, stream} from '../world/world-seed.js'
+
 const RATE = 24000
 const TAU = Math.PI * 2
 const clamp = (x, low = 0, high = 1) => Math.max(low, Math.min(high, x))
-const random = (low, high) => low + Math.random() * (high - low)
-const choose = (items) => items[Math.floor(Math.random() * items.length)]
+// Each role owns an instance-local stream, so movement cannot change
+// weather or animal calls. Legacy scenes get a fresh seed per instance.
+const soundStream = (seed, role) => stream(key(seed, 'sound/' + role))
 
-// Courtyard trees, the grove by the tower, and the western service garden.
-const GROVES = [[-9, 26], [14, -24], [-39, 13]]
-const SCHOOL = [-40, -52]
-const BELL_HOURS = [8, 16.75]
+// Trees along the avenue and the two residential lanes.
+const GROVES = [[-3.39, 22.72], [-21.04, -2.76], [21.29, 25.56]]
 
 function fade(low, high, value) {
   const t = clamp((value - low) / (high - low))
@@ -30,7 +31,7 @@ function filter(context, type, frequency, q = 0.707) {
   return node
 }
 
-function loopNoise(context, destination, duration, low, high) {
+function loopNoise(context, destination, duration, low, high, random) {
   const buffer = context.createBuffer(2, Math.ceil(RATE * duration), RATE)
   const left = buffer.getChannelData(0)
   const right = buffer.getChannelData(1)
@@ -59,7 +60,7 @@ function clip(context, seconds, sample) {
   return buffer
 }
 
-function cicada(context, length, pitch, trill) {
+function cicada(context, random, length, pitch, trill) {
   let phase = 0
   return clip(context, length, (t) => {
     phase += TAU * (pitch + 39 * Math.sin(t * 12.1) + 15 * Math.sin(t * 37.4)) / RATE
@@ -83,7 +84,7 @@ function cricket(context, pitch, count, interval) {
   })
 }
 
-function bird(context, notes) {
+function bird(context, random, notes) {
   return clip(context, 0.94, (t) => {
     let value = 0
     for (const [start, length, pitch, slide, level] of notes) {
@@ -97,7 +98,7 @@ function bird(context, notes) {
   })
 }
 
-function droplet(context, pitch, decay) {
+function droplet(context, random, pitch, decay) {
   return clip(context, 0.09, (t) => {
     const ring = Math.sin(TAU * (0.68 * pitch * t + 0.32 * pitch * (1 - Math.exp(-t * 95)) / 95))
     const impact = random(-1, 1) * Math.exp(-t * 270)
@@ -105,7 +106,7 @@ function droplet(context, pitch, decay) {
   })
 }
 
-function footstep(context) {
+function footstep(context, random) {
   const toe = random(0.027, 0.059)
   const weight = random(99, 136)
   let grit = 0
@@ -119,35 +120,19 @@ function footstep(context) {
   })
 }
 
-function schoolBell(context) {
-  const modes = [[334, 0.45, 0.53], [668, 0.16, 0.39], [914, 0.27, 0.37], [1397, 0.13, 0.22], [2005, 0.09, 0.13]]
-  const strikes = [[0, 1], [0.101, 0.18], [0.182, 0.1], [0.51, 0.7], [0.624, 0.14]]
-  return clip(context, 2.9, (t) => {
-    let value = 0
-    for (const [start, level] of strikes) {
-      const dt = t - start
-      if (dt <= 0) continue
-      let ring = 0
-      for (const [frequency, amount, decay] of modes) {
-        ring += amount * Math.exp(-dt / decay) * Math.sin(TAU * frequency * dt)
-      }
-      value += level * fade(0, 0.008, dt) * ring
-    }
-    return value * (1 - fade(2.4, 2.9, t))
-  })
-}
-
 export class Soundscape {
-  constructor() {
+  constructor(seed = null) {
+    const soundSeed = seed == null ? Math.floor(Math.random() * 4294967296) : seed
+    this.weatherRandom = soundStream(soundSeed, 'weather')
+    this.wildlifeRandom = soundStream(soundSeed, 'wildlife')
+    this.footstepRandom = soundStream(soundSeed, 'footsteps')
     this.context = null
     this.enabled = false
     this.toggleId = 0
     this.lastTime = undefined
-    this.lastHour = undefined
     this.stepTravel = 0
     this.stepSide = 1
     this.strideScale = 1
-    this.nextBell = 0
   }
 
   async setEnabled(enabled) {
@@ -156,7 +141,7 @@ export class Soundscape {
     clearTimeout(this.suspendTimer)
 
     if (!this.enabled) {
-      this.lastTime = this.lastHour = undefined
+      this.lastTime = undefined
       this.stepTravel = 0
       this.fadeOut()
       return false
@@ -201,34 +186,34 @@ export class Soundscape {
   }
 
   initialize(context) {
+    const weather = this.weatherRandom, wildlife = this.wildlifeRandom, footsteps = this.footstepRandom
     this.master = context.createGain()
     this.master.gain.value = 0
     this.master.connect(filter(context, 'highpass', 55)).connect(context.destination)
     this.outside = filter(context, 'lowpass', 7400)
     this.outside.connect(this.master)
-    this.wind = loopNoise(context, this.outside, 9.37, 135, 570)
-    this.rain = loopNoise(context, this.outside, 12.71, 410, 3200)
+    this.wind = loopNoise(context, this.outside, 9.37, 135, 570, weather)
+    this.rain = loopNoise(context, this.outside, 12.71, 410, 3200, weather)
     this.cicadaLevel = context.createGain()
     this.cicadaLevel.gain.value = 0
     this.cicadaLevel.connect(filter(context, 'bandpass', 2860, 0.95)).connect(this.outside)
     this.sole = filter(context, 'lowpass', 2000)
     this.sole.connect(this.master)
 
-    this.cicadas = [[3.64, 2390, 84], [4.73, 2720, 111], [2.91, 3040, 93]].map((args) => cicada(context, ...args))
+    this.cicadas = [[3.64, 2390, 84], [4.73, 2720, 111], [2.91, 3040, 93]].map((args) => cicada(context, wildlife, ...args))
     this.crickets = [[3510, 3, 0.095], [3860, 4, 0.074], [3220, 3, 0.12]].map((args) => cricket(context, ...args))
     this.birds = [
-      bird(context, [[0, 0.12, 1920, 770, 0.53], [0.18, 0.19, 2480, -700, 0.62], [0.44, 0.12, 1900, -560, 0.34]]),
-      bird(context, [[0, 0.21, 1560, -250, 0.62], [0.29, 0.24, 1430, 110, 0.53]])
+      bird(context, wildlife, [[0, 0.12, 1920, 770, 0.53], [0.18, 0.19, 2480, -700, 0.62], [0.44, 0.12, 1900, -560, 0.34]]),
+      bird(context, wildlife, [[0, 0.21, 1560, -250, 0.62], [0.29, 0.24, 1430, 110, 0.53]])
     ]
-    this.drops = [[740, 0.022], [1090, 0.012], [1520, 0.016], [1770, 0.01]].map((args) => droplet(context, ...args))
-    this.steps = Array.from({ length: 7 }, () => footstep(context))
-    this.bell = schoolBell(context)
+    this.drops = [[740, 0.022], [1090, 0.012], [1520, 0.016], [1770, 0.01]].map((args) => droplet(context, weather, ...args))
+    this.steps = Array.from({ length: 7 }, () => footstep(context, footsteps))
 
     const now = context.currentTime
     this.nextControl = now
-    this.nextCicada = GROVES.map(() => now + random(0.2, 3.7))
-    this.nextCricket = GROVES.map(() => now + random(0.5, 2.6))
-    this.nextBird = now + random(5, 12)
+    this.nextCicada = GROVES.map(() => now + wildlife(0.2, 3.7))
+    this.nextCricket = GROVES.map(() => now + wildlife(0.5, 2.6))
+    this.nextBird = now + wildlife(5, 12)
     this.nextDrop = now
   }
 
@@ -259,6 +244,7 @@ export class Soundscape {
   update({ time, hour, rain = 0, cloud = 0, mist = 0, speed = 0, flying = false, indoor = 0, x = 0, z = 0 }) {
     if (!this.enabled || this.context?.state !== 'running') return
 
+    const weather = this.weatherRandom, wildlife = this.wildlifeRandom, footsteps = this.footstepRandom
     const now = this.context.currentTime
     const clock = Number.isFinite(time) ? time : now
     const dt = this.lastTime === undefined ? 0 : clamp(clock - this.lastTime, 0, 0.11)
@@ -278,32 +264,18 @@ export class Soundscape {
       if (this.stepTravel >= stride) {
         this.stepTravel -= stride
         this.stepSide *= -1
-        this.strideScale = random(0.91, 1.09)
+        this.strideScale = footsteps(0.91, 1.09)
         const softGround = fade(5, 13, Math.abs(x)) * (1 - indoor)
         this.sole.frequency.setTargetAtTime(1850 - 460 * softGround + 520 * rain + 550 * indoor, now, 0.04)
         const level = (0.043 + 0.018 * fade(1, 3.5, speed)) * (1 - 0.16 * softGround)
-        this.play(choose(this.steps), now, this.sole, level * random(0.79, 1.13), this.stepSide * 0.13, random(0.84, 1.18))
-      }
-    }
-
-    const previousHour = this.lastHour
-    this.lastHour = h
-    if (previousHour !== undefined && now >= this.nextBell && rain < 0.62) {
-      const elapsed = (h - previousHour + 24) % 24
-      const crossedBellHour = BELL_HOURS.some((mark) => h >= mark && previousHour < mark)
-      if (elapsed > 0 && elapsed < 0.45 && crossedBellHour) {
-        const proximity = distanceGain(SCHOOL, x, z, 55)
-        if (proximity > 0.19) {
-          this.nextBell = now + 42
-          this.play(this.bell, now, this.outside, 0.043 * proximity * exposure * (1 - 0.75 * rain), panTo(SCHOOL, x))
-        }
+        this.play(footsteps.pick(this.steps), now, this.sole, level * footsteps(0.79, 1.13), this.stepSide * 0.13, footsteps(0.84, 1.18))
       }
     }
 
     if (rain > 0.025 && indoor < 0.88 && now >= this.nextDrop) {
-      this.nextDrop = now + random(0.45, 1.65) / (1.7 + 11 * rain)
+      this.nextDrop = now + weather(0.45, 1.65) / (1.7 + 11 * rain)
       const level = fade(0.025, 0.18, rain) * (0.031 - 0.013 * rain) * exposure
-      this.play(choose(this.drops), now, this.outside, level * random(0.42, 1), random(-0.58, 0.58), random(0.74, 1.19))
+      this.play(weather.pick(this.drops), now, this.outside, level * weather(0.42, 1), weather(-0.58, 0.58), weather(0.74, 1.19))
     }
 
     if (now < this.nextControl) return
@@ -326,18 +298,18 @@ export class Soundscape {
       const proximity = distanceGain(grove, x, z, 33)
       const pan = panTo(grove, x)
       if (now >= this.nextCicada[i]) {
-        this.nextCicada[i] = now + random(0.45, 2.3)
+        this.nextCicada[i] = now + wildlife(0.45, 2.3)
         if (cicadas > 0.04) {
-          const call = choose(this.cicadas)
-          const rate = random(0.9, 1.09)
-          this.nextCicada[i] = now + call.duration / rate + random(1.1, 6.5) / (0.4 + heat)
-          this.play(call, now, this.cicadaLevel, 0.14 * proximity * random(0.64, 1), pan, rate)
+          const call = wildlife.pick(this.cicadas)
+          const rate = wildlife(0.9, 1.09)
+          this.nextCicada[i] = now + call.duration / rate + wildlife(1.1, 6.5) / (0.4 + heat)
+          this.play(call, now, this.cicadaLevel, 0.14 * proximity * wildlife(0.64, 1), pan, rate)
         }
       }
       if (now >= this.nextCricket[i]) {
-        this.nextCricket[i] = now + random(0.72, 3.3) / (0.4 + 0.6 * crickets)
+        this.nextCricket[i] = now + wildlife(0.72, 3.3) / (0.4 + 0.6 * crickets)
         if (crickets > 0.055) {
-          this.play(choose(this.crickets), now, this.outside, 0.035 * crickets * proximity * random(0.42, 1), pan, random(0.91, 1.05))
+          this.play(wildlife.pick(this.crickets), now, this.outside, 0.035 * crickets * proximity * wildlife(0.42, 1), pan, wildlife(0.91, 1.05))
         }
       }
     }
@@ -345,10 +317,10 @@ export class Soundscape {
     const daylight = fade(5.25, 6.05, h) * (1 - fade(18.4, 19.55, h))
     if (daylight > 0.2 && rain < 0.47 && indoor < 0.83 && now >= this.nextBird) {
       const midday = fade(7.1, 11, h) * (1 - fade(15.8, 18, h))
-      this.nextBird = now + random(13, 31) * (1 + 0.72 * midday + cloud)
-      const grove = choose(GROVES)
+      this.nextBird = now + wildlife(13, 31) * (1 + 0.72 * midday + cloud)
+      const grove = wildlife.pick(GROVES)
       const level = 0.068 * daylight * exposure * (1 - 0.86 * rain) * distanceGain(grove, x, z, 52)
-      this.play(choose(this.birds), now, this.outside, level, panTo(grove, x), random(0.88, 1.08))
+      this.play(wildlife.pick(this.birds), now, this.outside, level, panTo(grove, x), wildlife(0.88, 1.08))
     }
   }
 }

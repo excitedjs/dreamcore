@@ -1,6 +1,6 @@
 import * as T from 'three'
 import {stride,FX,M} from '../../world/geometry.js'
-import {buildRayTree} from './raytree.js'
+import {buildRayTree,MAX_PRIMITIVES as LIMIT} from './raytree.js'
 
 // Each four-texel record holds the actual metre-space triangle/parallelogram
 // or a tapered branch. Float bits are never passed through a colour conversion.
@@ -14,10 +14,10 @@ const atlasUV=(x,y)=>Math.round(x*65535)|(Math.round(y*65535)<<16)
 const byte=x=>Math.max(0,Math.min(255,Math.round(x*255)))
 const rgb=(x,y,z)=>byte(x)|(byte(y)<<8)|(byte(z)<<16)
 const flags=(mat,fx,k)=>(mat+3)|(fx<<8)|(half(k)<<16)
-const LIMIT=540000
 
-function collect(world){
-  let room=196608,count=0
+
+export function rayPrimitives(world,room=196608){
+  let count=0
   let words=new Uint32Array(room*16),v=new Float32Array(words.buffer)
   let bounds=new Float32Array(room*6)
   function reserve(){
@@ -37,36 +37,51 @@ function collect(world){
   // parallelograms with affine UVs; everything else stays triangular.
   const affine=(p,a,b,c,d,i)=>Math.abs(p[a+i]+p[c+i]-p[b+i]-p[d+i])<.00008
   for(const {data:p,index:ix,detail} of world.meshes){
-    if(p[12]===FX.bark||detail&&p[11]===M.leaves)continue
+    if(p[12]===FX.bark||detail&&p[12]===FX.foliage)continue
+    // Project each resident base leaf to a two-triangle hull. This keeps
+    // individual silhouettes in reflections without duplicating every fold.
+    const leaf=p[12]===FX.foliage
     for(let j=0;j<ix.length;j+=3){
-      const a=ix[j]*stride,b=ix[j+1]*stride
-      let c=ix[j+2]*stride
-      const fx=p[a+12],mat=p[a+11]
+      let a=ix[j]*stride,b=ix[j+1]*stride,c=ix[j+2]*stride
+      if(leaf){
+        const wide=p[a+14]===0
+        const right=ix[j+2]-ix[j]===(wide?6:5)
+        b=a+2*stride
+        c=a+(right?(wide?8:6):(wide?5:3))*stride
+        j+=wide?9:6
+      }
+      // One proxy per section for secondary rays. Exclude the narrow brick
+      // joints and the water itself so a reflected ray cannot hit its origin.
+      const path=p[a+12]===FX.rainwater
+      if(p[a+12]===FX.earth||p[a+12]===FX.paver)continue
+      const fx=path?FX.wet:p[a+12],mat=path?M.stone:p[a+11]
       if(fx===FX.pool||fx===FX.bark||fx===FX.blade||fx===FX.weed)continue
       let shape=0
-      if(j+5<ix.length&&ix[j+3]===ix[j+2]&&ix[j+5]===ix[j]){
+      if(!leaf&&j+5<ix.length&&ix[j+3]===ix[j+2]&&ix[j+5]===ix[j]){
         const d=ix[j+4]*stride
         if(affine(p,a,b,c,d,0)&&affine(p,a,b,c,d,1)&&affine(p,a,b,c,d,2)&&
             affine(p,a,b,c,d,6)&&affine(p,a,b,c,d,7)){
           c=d;shape=1;j+=3
         }
       }
-      const x=p[a],y=p[a+1],z=p[a+2]
-      const i=p[b]-x,k=p[b+1]-y,l=p[b+2]-z
-      const m=p[c]-x,n=p[c+1]-y,o=p[c+2]-z
+      const x=p[a],y=p[a+1]-(path?.085:0),z=p[a+2]
+      const i=p[b]-x,k=p[b+1]-p[a+1],l=p[b+2]-z
+      const m=p[c]-x,n=p[c+1]-p[a+1],o=p[c+2]-z
       const cx=k*o-l*n,cy=l*m-i*o,cz=i*n-k*m
       const area2=cx*cx+cy*cy+cz*cz
       const important=fx===FX.glass||fx===FX.lamp||fx===FX.neon||mat===M.print
-      const minimum=important?.00025:detail===2?.013:detail?.016:mat===M.leaves?.002:.0032
+      // Omit fittings smaller than a few centimetres on secondary rays.
+      // Retain printed labels, glazing and the individual leaf silhouettes.
+      const minimum=important?.00025:detail===2?.016:detail?.019:leaf?.001:.0056
       if(area2<minimum*minimum)continue
-      const endX=shape?p[b]+m:x,endY=shape?p[b+1]+n:y,endZ=shape?p[b+2]+o:z
+      const endX=shape?p[b]+m:x,endY=shape?y+k+n:y,endZ=shape?p[b+2]+o:z
       const x0=Math.min(x,p[b],p[c],endX),x1=Math.max(x,p[b],p[c],endX)
       const z0=Math.min(z,p[b+2],p[c+2],endZ),z1=Math.max(z,p[b+2],p[c+2],endZ)
       if(x0>155||x1< -155||z0>155||z1< -155)continue
       reserve()
       const s=count*16
       v[s]=x;v[s+1]=y;v[s+2]=z
-      words[s+3]=rgb(p[a+8],p[a+9],p[a+10])|(shape<<24)
+      words[s+3]=(path?rgb(.48,.48,.46):rgb(p[a+8],p[a+9],p[a+10]))|(shape<<24)
       v[s+4]=i;v[s+5]=k;v[s+6]=l
       words[s+7]=flags(mat,fx,p[a+13])
       v[s+8]=m;v[s+9]=n;v[s+10]=o
@@ -79,9 +94,9 @@ function collect(world){
       v[s+15]=Math.sqrt(Math.abs(det)/Math.sqrt(area2))
       // Conservative horizontal swept bounds for the bend in wind.glsl.
       // Only leaves move here. Their stem is fixed even in driving rain.
-      const swing=mat===M.leaves?(p[a+13]>3.5?.12:.052)*(1+.382+.63)*1.57:0
+      const swing=leaf?.034*p[a+13]*(1+.382+.63)*1.57:0
       const dx=.72*swing,dz=.52*swing
-      commit(x0-dx,Math.min(y,p[b+1],p[c+1],endY),z0-dz,x1+dx,Math.max(y,p[b+1],p[c+1],endY),z1+dz)
+      commit(x0-dx,Math.min(y,y+k,y+n,endY),z0-dz,x1+dx,Math.max(y,y+k,y+n,endY),z1+dz)
     }
   }
   const p=world.rayWood
@@ -98,19 +113,24 @@ function collect(world){
     v[s+8]=r;v[s+9]=R;v[s+15]=.74
     commit(Math.min(x,X),Math.min(y,Y),Math.min(z,Z),Math.max(x,X),Math.max(y,Y),Math.max(z,Z),Math.max(r,R)+.001)
   }
+  return {words,bounds,count}
+}
+
+function rayTree(world){
+  const {words,bounds,count}=rayPrimitives(world)
   return buildRayTree(words,bounds,count)
 }
 
 export class RayWorld{
   constructor(world){
-    this.source={meshes:world.meshes,rayWood:world.rayWood}
+    this.source=world.rays??{meshes:world.meshes,rayWood:world.rayWood}
     this.texture=null
   }
   // Build just once, never on a camera move, and never on the low setting.
   prepare(maxSize){
     if(!this.source||maxSize<2048)return this.texture
     try{
-      const {data,width,height}=collect(this.source)
+      const {data,width,height}=this.source.data?this.source:rayTree(this.source)
       const texture=new T.DataTexture(data,width,height,T.RGBAIntegerFormat,T.UnsignedIntType)
       texture.internalFormat='RGBA32UI'
       texture.magFilter=texture.minFilter=T.NearestFilter

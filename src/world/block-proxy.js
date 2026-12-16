@@ -1,0 +1,360 @@
+import {entryDesign,entryRoof} from './districts/entry-roof.js'
+import {balconyBay} from './architecture.js'
+import {lakeshore} from './districts/lakeshore.js'
+import {waterTower} from './districts/water-tower.js'
+import {countryGround} from './districts/countryside.js'
+import {riverBelt} from './districts/river-belt.js'
+import {key,stream} from './world-seed.js'
+import {houseFinish,estateIdentity} from './districts/houses.js'
+import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
+import {shopLayout} from './districts/highstreet.js'
+
+// North and west roads are owned by this tile. Unowned boundaries are
+// continuous paving; sidewalks only taper where a real side road meets them.
+function ground({lots}){
+  const lot=lots[0],{b,front,j,kind,turn=j===1?2:0}=lot
+  const north=(lot.north??Math.max(0,lot.back+18))>0,west=(lot.west??Math.max(0,lot.a+18))>0
+  const eastRoad=(lot.east??0)>0,southRoad=(lot.south??0)>0
+  const a=west?lot.a:-18,back=north?lot.back:-18,east=b,south=front
+  const road=(a,b,c,d)=>{
+    const scale=13/36
+    for(const points of [[a,b,c],[c,d,a]])triangle(...points,0x696865,M.asphalt,FX.wet,-.071,
+      points.flatMap(([x,,z])=>[x*scale,z*scale]))
+  }
+  const roadPoint=(x,z)=>[x,-.071,z]
+  const face=(a,b)=>quad([a[0],-.082,a[2]],[b[0],-.082,b[2]],[b[0],0,b[2]],[a[0],0,a[2]],0x817d70,M.stone)
+  const rect=(left,right,top,bottom,col=0x83817a)=>{
+    if(right>left&&bottom>top)flat((left+right)/2,0,(top+bottom)/2,right-left,bottom-top,col,M.stone,FX.wet)
+  }
+  if(lot.estate){
+    const lane=lot.lane
+    if(lane&&lane.width>0&&(lane.axis==='x'||lane.axis==='z')){
+      const alongZ=lane.axis==='z',lo=Math.max(alongZ?a:back,lane.center-lane.width/2)
+      const hi=Math.min(alongZ?east:south,lane.center+lane.width/2)
+      if(lo<hi){
+        if(alongZ){rect(a,lo,back,south);rect(lo,hi,back,south,0x797b77);rect(hi,east,back,south)}
+        else {rect(a,east,back,lo);rect(a,east,lo,hi,0x797b77);rect(a,east,hi,south)}
+      }else rect(a,east,back,south)
+    }else rect(a,east,back,south)
+  }else local((a+east)/2,0,(back+south)/2,turn*Q,()=>{
+    const w=turn%2?south-back:east-a,d=turn%2?east-a:south-back,depth=kind==='market'?3.82:3.24
+    flat(0,0,(depth-d)/2,w,depth,0x797b77,M.stone,FX.wet)
+    flat(0,0,depth/2,w,d-depth,0x83817a,M.stone,FX.wet)
+  })
+  if(north)face([a,0,back],[east,0,back])
+  if(west)face([a,0,south],[a,0,back])
+  if(eastRoad)face([east,0,back],[east,0,south])
+  if(southRoad)face([east,0,south],[a,0,south])
+  function street(horizontal,curb,from,to,startRoad,endRoad){
+    const wide=curb+18>=3.9,width=wide?1.66:0
+    const start=from+(startRoad?.48:0),end=to-(endRoad?.48:0)
+    const reach=t=>t<from-1e-8||t>to+1e-8?0:
+      Math.max(0,Math.min(width,startRoad?t-start:width,endRoad?end-t:width))
+    const stations=horizontal?[-18,18,from,to]:[from,to]
+    if(wide){
+      if(startRoad)stations.push(start,start+width)
+      if(endRoad)stations.push(end-width,end)
+    }
+    stations.sort((a,b)=>a-b)
+    const ts=stations.filter((t,i)=>i===0||t-stations[i-1]>1e-7)
+    const p=(t,k=0,y=0)=>horizontal?[t,y,curb-k]:[curb-k,y,t]
+    for(let i=1;i<ts.length;i++){
+      const t=ts[i-1],u=ts[i],rt=reach(t),ru=reach(u)
+      const A=p(t,rt,-.071),B=p(u,ru,-.071)
+      const O=horizontal?roadPoint(t,-18):roadPoint(-18,t)
+      const P=horizontal?roadPoint(u,-18):roadPoint(-18,u)
+      if(horizontal)road(A,B,P,O);else road(B,A,O,P)
+      if(rt||ru){
+        const C=p(t,0),D=p(u,0),E=p(u,ru),F=p(t,rt)
+        if(horizontal)quad(C,D,E,F,0x8a8780,M.stone,FX.wet)
+        else quad(D,C,F,E,0x8a8780,M.stone,FX.wet)
+        face(F,E)
+      }
+    }
+  }
+  if(north)street(true,back,a,east,west,eastRoad)
+  if(west)street(false,a,back,south,north,southRoad)
+}
+
+function roof(w,d,h,rise,tint=0x565854){
+  for(const s of [-1,1]){
+    const a=w*s/2,b=d*s/2
+    quad([-a,h,b],[a,h,b],[a,h+rise,0],[-a,h+rise,0],tint,M.roof)
+    triangle([a,h,b],[a,h,-b],[a,h+rise,0],0x938978,M.brick)
+  }
+}
+
+// Atlas panes pick up the existing glass response and night emission.
+function windowPane(x,y,z,w,h){
+  const lit=rand()<.3
+  panel(x,y,z,w,h,'curtain'+Math.floor(rand(0,9)),lit?0xc5b69a:vary(0x7a8b88),FX.glass,lit?.72:0)
+}
+
+function house({slots=7,levels=4,depth=9.4,num=0,family,seed}){
+  const w=3.6*slots,h=levels*3.05,gap=3.55
+  const identity=family==null?null:estateIdentity(family)
+  const [tint,mat]=family!=null?houseFinish(family,seed):pick([[0xc1baa5,M.plaster],[0xb2957c,M.brick],[0x995d47,M.redbrick],[0xccc4ae,M.plaster]])
+  // Keep the through-passage open when a loaded neighbour is seen behind it.
+  for(const s of [-1,1])box(s*(w+gap)*.25,1.52,0,(w-gap)/2,3.04,depth,tint,mat,FX.wall)
+  box(0,(3.04+h)/2,0,w,h-3.04,depth,tint,mat,FX.wall)
+  box(0,h+.24,0,w+.57,.48,depth+.64,0x999587,M.stone)
+  if(family==null)roof(w+.58,depth+.42,h+.48,.81)
+  else{
+    const kind=identity.roof
+    if(kind===0)box(0,h+.74,0,w,.52,depth,tint,mat)
+    else roof(w+.58,depth,h+.47,kind===1?.95:.61,kind===1?0x855d4e:0x606662)
+    const r=stream(key(seed,'roof features')),type=Math.floor(r(0,3)),reach=w*.23
+    box(r(-reach,reach),h+(kind?1.78:1.32),0,type===0?2.3:1.7,type===1?2.1:1.53,1.6,0x999587,M.stone)
+  }
+  for(const side of [-1,1])local(0,0,side*depth/2,side===1?0:PI,()=>{
+    for(let i=0;i<slots;i++){
+      const x=(i-(slots-1)/2)*3.6
+      const projecting=side===1&&balconyBay(identity?.balconies,i,slots)
+      for(let k=0;k<levels;k++){
+        if(!k&&Math.abs(x)<2)continue
+        const y=k*3.05,balcony=projecting&&k>0
+        windowPane(x,y+1.55,.058,balcony?2.6:(identity?.window??1.95),balcony?2.05:1.66)
+        if(balcony){
+          box(x,y+.49,.69,3.18,1,1.39,vary(identity?.paint??0xaaa08c),M.brick,FX.wall)
+          if(rand()<.58){
+            windowPane(x,y+1.84,1.34,3.08,1.71)
+            for(const s of [-1,1])local(x+s*1.54,y+1.84,.67,s*Q,()=>{
+              panel(0,0,0,1.34,1.71,M.plain,0x677a76,FX.glass)
+            })
+          }
+        }
+      }
+    }
+  })
+  for(const s of [-1,1]){
+    local(s*w/2,0,0,s*Q,()=>{
+      for(let k=0;k<levels;k++)for(const side of [-1,1])
+        windowPane(side*2.92,3.05*k+1.73,.07,1.57,1.47)
+      panel(0,h-2,.08,1.57,.97,family!==undefined?'unit'+num:'no'+num%9)
+    })
+    if(family==null)for(const t of [-1,1])box(s*w*.281,h+1.12,t*2.745,.65,1.4,.64,0x9d8d74,M.brick)
+  }
+}
+
+function cottage({width,style}){
+  const h=rand(3.035,3.37),w=width-.4,tall=style===1||style===3
+  const upper=style===3?w*.624:w,x=(upper-w)/2
+  const brick=style===1||style===2,tint=vary(brick?0x98634e:0xc3bba6)
+  const frame=pick([0x365e56,0x49675c,0x774739,0x665442,0x506265])
+  const eaves=h+(tall?rand(2.81,3.05):0)
+  box(0,h/2,0,w,h,5.5,tint,brick?M.redbrick:M.plaster,FX.wall)
+  if(tall)box(x,(h+eaves)/2,0,upper,eaves-h,5.5,vary(style===3?0x98634e:0xc3bba6),
+    style===3?M.redbrick:M.plaster,FX.wall)
+  local(x,0,0,0,()=>roof(upper+.34,6.16,eaves-.13,rand(1.04,1.56)))
+  panel(-w*.22,1.17,2.8,style===2?2.63:1.36,2.34,M.wood,frame)
+  windowPane(w*.22,1.54,2.8,1.7,1.33)
+  for(const s of [-1,1]){
+    if(tall)windowPane(x+upper*s*.24,h+1.45,2.8,upper*.253,1.4)
+    local(0,0,-2.8,PI,()=>windowPane(s*w*.23,1.63,0,1.3,1.25))
+  }
+}
+
+function shops(item){
+  const {width:w,levels,style,sign}=item,{wall,mat,paint,opening}=shopLayout(item)
+  const pitch=2.98,h=4.22+(levels-1)*pitch
+  box(0,h/2,0,w-.16,h,7,wall,mat,FX.wall)
+  panel(0,1.38,3.56,opening,2.66,'shelf',0x817c73,FX.shop,.38)
+  panel(0,3.53,3.79,w-.34,1.29,sign??'street'+style,0xe4ddc9,FX.neon,.63)
+  const a=w/2-.27
+  quad([-a,2.34,4.9],[a,2.34,4.9],[a,2.8,3.5],[-a,2.8,3.5],paint,M.paint,FX.canvas)
+  panel(0,2.24,4.9,w-.54,.2,M.paint,paint,FX.canvas)
+  const n=Math.max(2,Math.round(w/3.18)),span=w/n,bay=Math.floor(rand(0,n))
+  for(let i=0;i<n;i++)for(let k=1;k<levels;k++){
+    const x=(i+.5-n/2)*span,y=4.22+(k-1)*pitch
+    const out=i===bay||rand()<.21
+    if(out)box(x,y+1.46,3.98,span-.68,2.51,.96,0x9e9279,M.brick,FX.wall)
+    windowPane(x,y+1.75,out?4.52:3.55,Math.min(2.18,span-.85),1.52)
+    local(0,0,-3.55,PI,()=>windowPane(-x,y+1.75,0,1.61,1.36))
+  }
+  box(0,h+.12,0,w,.25,7.35,0xa19c90,M.stone)
+  if(rand()<.48)roof(w-.1,7.22,h+.25,rand(.76,1.26),0x65645b)
+  else{
+    panel(0,h+.49,3.48,w-.08,.52,mat,wall)
+    if(rand()<.79)box(w*pick([-.22,.22]),h+1.24,1.73,w*.41,2.01,2.6,0x9b8475,M.brick)
+  }
+}
+
+// Two wings and a short arc keep the corner hotel's rounded skyline.
+function corner({width=17}){
+  const w=width-4.881,d=9.12,r=3.61,h=5.62+6*2.94
+  local(width/2-4.58,0,2.42,0,()=>{
+    box(-w/2,h/2,(r-d)/2,w,h,d+r,0xc0b6a3,M.tile,FX.wall)
+    box(r/2,h/2,-d/2,r,h,d,0xc0b6a3,M.tile,FX.wall)
+    box(-w*.596,h+1.09,-d*.594,5,2.18,3.46,0xa59f90,M.tile)
+    const edge=(i,y)=>[r*Math.sin(i*Q/5),y,r*Math.cos(i*Q/5)]
+    for(let i=0;i<5;i++){
+      quad(edge(i,0),edge(i+1,0),edge(i+1,h),edge(i,h),vary(0x4eb3a0),M.plain,FX.glass,.075)
+      quad(edge(i,h),edge(i+1,h),edge(i+1,h+.95),edge(i,h+.95),0xb26155,M.paint)
+      triangle([0,h+.95,0],edge(i,h+.95),edge(i+1,h+.95),0x938c7c,M.stone)
+    }
+    local(0,0,0,Q/2,()=>panel(0,14.756,3.83,1.93,10.17,'hotel',0xffeed4,FX.neon,.93))
+    for(const side of [0,1]){
+      const span=side?d:w,sign=side?'bank':'pharmacy',bays=side?3:4
+      local(side?r:-w/2,0,side?-d/2:r,side*Q,()=>{
+        panel(0,1.53,.055,span,3.05,'shelf',0x565f57,FX.shop,.22)
+        panel(0,4.09,.1,span,2.18,sign,0xe4daba,FX.neon,.58)
+        panel(0,h+.37,.055,span,.77,M.paint,0xb26155)
+        for(let k=0;k<6;k++)for(let i=0;i<bays;i++)
+          windowPane(span*((i+.5)/bays-.5),7.389+k*2.94,.07,1.94,1.62)
+      })
+      local(side?-w:(r-w)/2,0,side?(r-d)/2:-d,side?-Q:PI,()=>{
+        const count=side?4:5
+        for(let k=0;k<6;k++)for(let i=0;i<count;i++)
+          windowPane((span+r)*((i+.5)/count-.5),7.24+k*2.94,.065,1.46,1.48)
+      })
+    }
+  })
+}
+
+// Match the species-specific height draw in stand.js. Irregular lobes have
+// actual volume and cover the branch tips from every viewing direction.
+const forms={
+  plane:[.95,1.102,.29],poplar:[1.246,1.513,.142],pagoda:[.837,1.078,.37],
+  camphor:[.807,1.124,.326],willow:[.942,1.18,.356]
+}
+function tree({height=7,width=1,species='plane'}){
+  const [min,max,reach]=forms[species],age=rand(.859,1.165),h=height*rand(min,max)
+  const phase=rand(0,TAU),spread=Math.min(1.4,h*reach*width*age),slender=species==='poplar'
+  const tint=vary(slender?0x738641:0x63753c),fork=[0,h*.245,0]
+  rod([0,0,0],[0,h*.75,0],height*.024,0x70634f,M.bark,5,height*.008,0,0,false)
+  for(let i=0;i<6;i++){
+    const a=phase+i*2.39996,l=i?spread*rand(.48,.84):0
+    const x=Math.cos(a)*l,z=Math.sin(a)*l,r=spread*rand(.56,.79)
+    const y=i?h*rand(slender?.426:.53,.748):h*.847,ry=h*rand(.17,.237)
+    if(i)rod(fork,[x,y,z],.065,0x675643,M.bark,3,.022,0,0,false)
+    const top=[x+.09*r,y+ry,z],bottom=[x,y-ry,z-.12*r]
+    const ring=[]
+    for(let k=0;k<7;k++){
+      const t=k*TAU/7+a,radius=r*rand(.78,1.23)
+      ring.push([x+radius*Math.cos(t),y+ry*rand(-.38,.38),z+radius*Math.sin(t)])
+    }
+    for(let k=0;k<7;k++){
+      const p=ring[k],q=ring[(k+1)%7]
+      triangle(q,p,top,vary(tint,rand(.94,1.22)),M.moss)
+      triangle(p,q,bottom,vary(tint,rand(.67,.94)),M.moss)
+    }
+  }
+}
+
+function shelter({type,style=0}){
+  const tent=type==='marketTent',stall=type==='marketStall',bus=type==='busStop'
+  const x=tent?2.017:stall?1.88:bus?3.34:3.8,z=tent?1.64:stall?1.184:bus?1.04:1.37
+  const h=tent?2.39:stall?2.31:bus?2.49:2.14
+  const col=tent?(style?0xb9322c:0xe77e27):stall?[0x789daa,0x66866d,0xc08e62][style%3]:bus?0x43756a:0x858c86
+  if(tent){
+    const apex=[0,h+.96,0],corners=[[-x,h,z],[x,h,z],[x,h,-z],[-x,h,-z]]
+    for(let i=0;i<4;i++)triangle(corners[i],corners[(i+1)%4],apex,col,M.paint,FX.canvas)
+  }else if(stall||bus)roof(x*2,z*2,h,.34,col)
+  else quad([-x,h,z],[x,h,z],[x,h+.41,-z],[-x,h+.41,-z],col,M.roof)
+  for(const s of [-1,1])for(const t of [-1,1])
+    rod([x*s*.952,0,z*t*.94],[x*s*.952,h+(t<0&&type==='bikeShed'?.406:0),z*t*.94],.058,0x6b6050,M.iron,3,.058,0,0,false)
+  if(tent||stall)box(0,.485,.36,2.98,.97,.91,0x946842,M.wood)
+  else panel(0,1.03,-z*.94,x*1.87,1.79,M.wood,bus?0x788875:0x786650)
+}
+
+// Preserve the thin silhouette at both ends of a full-detail wire span.
+function streetLine({before=true,after=true}){
+  const h=12.44
+  for(const z of [-5,13]){
+    const base=.14,tip=.083
+    for(let i=0;i<4;i++)local(0,0,z,i*Q,()=>{
+      quad([-base,0,base],[base,0,base],[tip,h+.23,tip],[-tip,h+.23,tip],0x968f7f,M.stone)
+    })
+    for(const y of [h-.26,h-1.3])box(0,y,z,2.16,.117,.14,0x49443a,M.iron)
+  }
+  for(const x of [-.97,.97,.64]){
+    const low=x===.64,y=h-(low?1.04:0),sag=low?.84:.58
+    const point=(z,t)=>[x,y-4*sag*t*(1-t),z]
+    const points=[point(-18,5/18),point(-14,.5),point(-5,1),point(4,.5),point(13,1),point(18,5/18)]
+    for(let i=before?1:3;i<(after?points.length:5);i++){
+      const a=points[i-1],b=points[i]
+      quad(a,b,[x,b[1]+.036,b[2]],[x,a[1]+.036,a[2]],0x292926)
+    }
+  }
+}
+
+// Silhouettes keep the entrance open and avoid adding distant collisions.
+function estateGate(item){
+  const design=entryDesign(item),{hand,x,family}=design
+  const h=[3.08,3.42,2.87][design.v],tint=family?.wall??0xa99c8b
+  for(const u of [-2.25,2.25])box(u,h*.5,0,.64,h,.83,tint,M.plaster)
+  box(-6.1*hand,.85,0,2.6,1.7,.4,family?.base??0x986d5b,M.brick)
+  box(x,1.25,0,3.12,2.5,3.08,tint,M.plaster)
+  entryRoof(item,design,true)
+  for(const x of [-3.7*hand,3.45*hand]){
+    box(x,.96,0,1.7,.08,.07,0x535c58,M.iron)
+    box(x,1.75,0,1.7,.08,.07,0x535c58,M.iron)
+  }
+}
+function marketArch({plate='marketSign'}){
+  for(const x of [-2.84,2.84])box(x,2.31,0,.2,4.62,.2,0x783926,M.iron)
+  box(0,3.986,0,5.69,1.194,.177,0x864329,M.iron)
+  for(const angle of [0,PI])local(0,4,0,angle,()=>panel(0,0,.095,5.43,1.139,plate,0xf8f0d3,FX.neon,.33))
+}
+function yardScene({variant=0}){
+  const v=((Math.trunc(variant)%4)+4)%4
+  if(v===0){
+    box(0,.42,0,.26,.84,.26,0x88877c,M.stone)
+    box(0,.84,0,1.12,.08,.82,0xa4a092,M.stone)
+    for(const x of [-1.15,1])box(x,.24,.15,.4,.48,.38,0x896b4e,M.wood)
+  }else if(v===2){
+    for(const x of [-1.7,1.7])box(x,1.1,0,.08,2.2,.08,0x6c6c60,M.iron)
+    box(0,2.15,0,3.4,.07,.07,0x6c6c60,M.iron)
+    panel(0,1.49,.01,1.55,1.06,M.plain,0xc2bcb0,FX.fabric)
+  }else{
+    box(0,.5,0,1.6,1,.8,v===1?0x5a5751:0x847363,M.wood)
+    box(1.2,.22,0,.65,.44,.56,0x9d8870,M.wood)
+  }
+}
+
+const models={
+  streetLine,
+  lakeshore:item=>lakeshore(item,true),
+  waterTower:item=>waterTower(item,true),
+  countryGround:item=>countryGround(item,true),riverBelt:item=>riverBelt(item,true),
+  townGround:ground,estateGate,gate:estateGate,marketArch,yardScene,house,oldLaneHouse:cottage,highStreet:shops,arcadeCorner:corner,tree,
+  bikeShed:shelter,busStop:shelter,marketStall:shelter,marketTent:shelter,
+  brickStores(){
+    box(0,1.19,-.14,8.62,2.38,3.88,0xa47760,M.brick,FX.wall)
+    quad([-4.38,2.38,2.12],[4.38,2.38,2.12],[4.38,2.67,-2.12],[-4.38,2.67,-2.12],0x7c8380,M.roof)
+    for(const x of [-2.82,0,2.82])panel(x,1.09,1.88,1.54,2.05,M.wood,0x5d6256)
+  },
+  patchedWall({width}){box(0,1.18,0,width,2.36,.28,0xa28e77,M.brick,FX.wall)},
+  lamp(){
+    rod([0,0,0],[0,4.34,0],.085,0x6c7266,M.iron,4,.062,0,0,false)
+    rod([0,4.34,0],[0,4.4,1.24],.093,0x787970,M.iron,3,.087,0,0,false)
+  }
+}
+
+// The renderer culls a distant block as a whole. Collect the geometry
+// builder's spatial bins into one draw with no per-object render state.
+export function blockProxy(plan){
+  return seeded(0,()=>{
+    begin()
+    for(const item of plan){
+      const {type,x,y=0,z,yaw=0,seed}=item
+      if(Object.hasOwn(models,type))seeded(seed,()=>local(x,y,z,yaw,()=>models[type](item)))
+    }
+    const world=finish(),meshes=world.meshes
+    if(meshes.length>1){
+      const data=new Float32Array(meshes.reduce((n,m)=>n+m.data.length,0))
+      const Index=data.length/stride>65535?Uint32Array:Uint16Array
+      const index=new Index(meshes.reduce((n,m)=>n+m.index.length,0))
+      let offset=0,k=0
+      for(const mesh of meshes){
+        data.set(mesh.data,offset)
+        const start=offset/stride
+        for(const i of mesh.index)index[k++]=start+i
+        offset+=mesh.data.length
+      }
+      world.meshes=[{data,index,detail:0}]
+    }
+    world.surfaces=[]
+    return world
+  })
+}

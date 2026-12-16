@@ -1,6 +1,6 @@
 const WIDTH = 2048
 const MAX_HEIGHT = 2048
-const MAX_PRIMITIVES = 540_000
+export const MAX_PRIMITIVES = 790_000
 const MAX_DEPTH = 27
 const LEAF_SIZE = 4
 const LEAF_FLAG = 0x80000000

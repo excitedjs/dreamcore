@@ -3,11 +3,12 @@
 // GPU result. Used alongside travel.mjs, which measures actual frame pacing.
 import {browserTest} from '../../tools/browser.mjs'
 import assert from 'node:assert/strict'
+import {gpuArgs} from '../../tools/preview/gpu.mjs'
 const width=+(process.env.WIDTH||3840),height=+(process.env.HEIGHT||2160)
 const n=+(process.env.FRAMES||96)
-const args=['--enable-gpu','--enable-webgl','--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']
+const args=gpuArgs()
 await browserTest(async p=>{
-  const cases=[['street',0,17.17,0],['rain',0,13,2],['night',0,21.12,0],['shop',1,15.62,0],['pool',5,13.65,0],['trees',7,14.87,0],['indoors',4,15.23,0],['cloud',9,17.14,1]]
+  const cases=[['street',0,13.5,0],['rain',0,13.5,2],['night',0,21.12,0],['shop',1,13.5,0],['bikes',4,13.5,0],['laundry',5,13.5,0],['wash',8,13.5,0],['cloud',9,13.5,1]]
   await p.evaluate(()=>document.querySelector('[data-q="3"]').click())
   if(process.env.FOG)await p.evaluate(f=>{
     const v=window.__tour.view
@@ -20,10 +21,10 @@ await browserTest(async p=>{
       const buffer=new Uint8Array(4)
       const sync=()=>gl.readPixels(Math.floor(gl.drawingBufferWidth/2),Math.floor(gl.drawingBufferHeight/2),1,1,gl.RGBA,gl.UNSIGNED_BYTE,buffer)
       w.go(pos);w.update(0,v.camera)
-      s.setHour(hour);s.changeWeather(weather,true);s.cycle=true;s.wet=.848
+      s.setHour(hour);s.changeWeather(weather,true);s.cycle=true;s.wet=.60
       v.dome.refresh(s,true)
       for(let i=0;i<6;i++)v.render(s)
-      w.keys.add(pos===5||pos===1?'KeyD':'KeyW')
+      w.keys.add(pos===1?'KeyD':'KeyW')
       const yaw=w.yaw, pitch=w.pitch
       const values=[]
       sync()
