@@ -1,5 +1,4 @@
 * text=auto eol=lf
-*.webp binary
-*.png binary
-*.gz binary
-/dist/*.html binary
+assets/*.webp filter=lfs diff=lfs merge=lfs -text
+assets/*.gz filter=lfs diff=lfs merge=lfs -text
+tools/art/*.png filter=lfs diff=lfs merge=lfs -text

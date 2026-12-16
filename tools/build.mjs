@@ -5,9 +5,23 @@ import {transformVolume,volumeLayout} from '../src/volume-codec.js'
 import {build} from 'esbuild'
 const preview=process.argv.includes('--preview')
 const template=preview?'<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>夏日回声</title><style>*{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="world"></canvas><script>/*app*/</script></body></html>':fs.readFileSync('src/index.html','utf8')
-const textures=fs.readdirSync('assets').filter(name=>/\.(webp|gz)$/.test(name)&&!['clouds.webp','overcast.webp'].includes(name)).sort()
+// Embed only runtime inputs. Missing files or Git LFS pointers must fail
+// the build before it replaces the last working offline file.
+const materials=JSON.parse(fs.readFileSync('assets/materials.json','utf8'))
+const textures=[
+  'atlas.webp','canopy.webp','contact.webp','luna.webp','paving.webp',
+  'crown1.webp','crown2.webp','crown3.webp','crown4.webp',
+  'cloudvolume.gz','corners.gz','irradiance.gz','sunbounce.gz',
+  ...materials.flatMap((_,i)=>['m'+i+'.webp','n'+i+'.webp','h'+i+'.webp'])
+].sort()
+const pointer=Buffer.from('version https://git-lfs.github.com/spec/v1')
 function embed(name){
-  const source=fs.readFileSync(path.join('assets',name))
+  const file=path.join('assets',name)
+  const source=fs.existsSync(file)?fs.readFileSync(file):null
+  if(!source?.length||source.subarray(0,pointer.length).equals(pointer)){
+    const reason=source?.length?'仍是 Git LFS 指针':'缺失或为空'
+    throw Error(file+' '+reason+'。请在仓库根目录执行 git lfs install 和 git lfs pull，再运行 npm run build。')
+  }
   const key=path.parse(name).name
   if(!volumeLayout(key))return source.toString('base64')
   const bytes=gunzipSync(source)
