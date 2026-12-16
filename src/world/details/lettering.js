@@ -1,5 +1,5 @@
-import glyphs from '../assets/letters.json' with { type: 'json' }
-import {box,local,quad,triangle,M} from './geometry.js'
+import glyphs from '../../../assets/letters.json' with { type: 'json' }
+import {box,local,quad,triangle,M} from '../geometry.js'
 
 // The outlines are baked from SimHei by tools/letters-font.py and letters-mesh.mjs.
 // They are individual enamel-faced metal letters, mounted proud of the backing.

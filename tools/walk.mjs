@@ -1,7 +1,7 @@
-import {makeWorld} from '../src/world.js'
-import {Walker,landmarks} from '../src/navigation.js'
+import {makeWorld} from '../src/world/create-world.js'
+import {Walker,landmarks} from '../src/simulation/navigation.js'
 import assert from 'node:assert/strict'
-import {stride} from '../src/geometry.js'
+import {stride} from '../src/world/geometry.js'
 
 const world=makeWorld()
 let tris=0,bad=0

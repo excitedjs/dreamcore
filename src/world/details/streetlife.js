@@ -1,5 +1,5 @@
 import {cartLettering} from './lettering.js'
-import {PI,Q,TAU,local,lod,seeded,rand,box,quad,flat,panel,rod,column,tube,wire,loop,solid,M,FX} from './geometry.js'
+import {PI,Q,TAU,local,lod,seeded,rand,box,quad,flat,panel,rod,column,tube,wire,loop,solid,M,FX} from '../geometry.js'
 
 // Leave an open route between the cart and the shop.
 const iron=0x555750, dark=0x343632, cream=0xc9bda2, red=0x9b4336

@@ -1,5 +1,5 @@
-import {makeWorld} from '../src/world.js'
-import {stride} from '../src/geometry.js'
+import {makeWorld} from '../src/world/create-world.js'
+import {stride} from '../src/world/geometry.js'
 import {spawnSync} from 'node:child_process'
 import fs from 'node:fs'
 import sharp from 'sharp'

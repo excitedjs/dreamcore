@@ -1,7 +1,7 @@
 import {
   PI, Q, TAU, M, FX, block, box, clock, column, flat, ground, light, local,
   loop, panel, quad, rod, solid, wire
-} from './geometry.js'
+} from '../geometry.js'
 
 const concrete = 0xa29e8f
 const stucco = 0xb4b2a2

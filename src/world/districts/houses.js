@@ -1,9 +1,9 @@
-﻿import {stockShelves} from './stock.js'
-import {merchandise} from './merchandise.js'
+import {stockShelves} from '../details/stock.js'
+import {merchandise} from '../details/merchandise.js'
 import {roofDetail} from './rooftops.js'
-import {shopLettering} from './lettering.js'
-import {Q,PI,TAU,local,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,M,FX} from './geometry.js'
-import {tuft,verge,tree,bush,pot,bicycle,awning,bench,laundry,notice,lamp} from './props.js'
+import {shopLettering} from '../details/lettering.js'
+import {Q,PI,TAU,local,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,M,FX} from '../geometry.js'
+import {tuft,verge,tree,bush,pot,bicycle,awning,bench,laundry,notice,lamp} from '../props.js'
 
 const green=0x37625a, metal=0x646a60, dark=0x3b403c, wood=0x785036
 function windowUnit(x,y,z,w,h,far=false,bars=false,lampChance=.36){

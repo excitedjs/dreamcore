@@ -1,4 +1,4 @@
-import {FX, M, TAU, box, column, lod, quad, rod, triangle, tube, vary} from './geometry.js'
+import {FX, M, TAU, box, column, lod, quad, rod, triangle, tube, vary} from '../geometry.js'
 
 const chrome = 0xb0b1a8
 const darkSteel = 0x66655c

@@ -1,4 +1,4 @@
-import rects from '../assets/atlas.json' with { type: 'json' }
+import rects from '../../assets/atlas.json' with { type: 'json' }
 
 // Coordinates are metres. Local +z is the front of a building and +y is up.
 // All static triangles are collected in spatial batches. The exact same generator

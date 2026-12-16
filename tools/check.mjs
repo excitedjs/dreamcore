@@ -1,6 +1,6 @@
 import {browserTest} from './browser.mjs'
 import {spawnSync} from 'node:child_process'
-import {Atmosphere} from '../src/atmosphere.js'
+import {Atmosphere} from '../src/simulation/atmosphere.js'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import sharp from 'sharp'

@@ -1,4 +1,4 @@
-﻿import {TAU,local,box,quad,column,panel} from './geometry.js'
+import {TAU,local,box,quad,column,panel} from '../geometry.js'
 
 // The city is visual scenery only: no collision volumes or changes to estate access.
 // A private generator keeps the remainder of the world independent of its layout.

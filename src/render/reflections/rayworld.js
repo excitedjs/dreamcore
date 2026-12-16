@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {stride,FX,M} from './geometry.js'
+import {stride,FX,M} from '../../world/geometry.js'
 import {buildRayTree} from './raytree.js'
 
 // Each four-texel record holds the actual metre-space triangle/parallelogram

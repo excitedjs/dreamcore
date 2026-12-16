@@ -1,4 +1,4 @@
-﻿import {seeded,lod,rand,pick,box,column,panel,flat,M,FX} from './geometry.js'
+import {seeded,lod,rand,pick,box,column,panel,flat,M,FX} from '../geometry.js'
 
 // Called in shop()'s local frame. Shelf and counter heights follow houses.js.
 export function merchandise(){

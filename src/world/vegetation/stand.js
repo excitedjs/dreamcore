@@ -1,7 +1,7 @@
 // The trees are generated in the same coordinate system as the bake.
 // A centimetre position selects a persistent individual. Independent streams
 // let us add small sprays without moving a scaffold, a lamp or the next tree.
-import {TAU,rand,pick,vary,lod,seeded,skipRandom,cluster,solid,recordTree,unit,vadd,vsub,vmul,cross} from './geometry.js'
+import {TAU,rand,pick,vary,lod,seeded,skipRandom,cluster,solid,recordTree,unit,vadd,vsub,vmul,cross} from '../geometry.js'
 import {growWood} from './arbor.js'
 
 const PLANE=0,POPLAR=1,PAGODA=2,CAMPHOR=3,WILLOW=4

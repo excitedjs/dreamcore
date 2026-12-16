@@ -1,5 +1,5 @@
-import atlas from '../assets/atlas.json' with {type:'json'}
-import {panel,box,M,FX} from './geometry.js'
+import atlas from '../../../assets/atlas.json' with {type:'json'}
+import {panel,box,M,FX} from '../geometry.js'
 
 // Mix individual sections of the original 1990s grocery artwork on the
 // actual shelves. Labels keep their reading direction in every case.

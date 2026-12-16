@@ -1,4 +1,4 @@
-import {TAU,seeded,lod,rand,pick,local,triangle,box,quad,card,M,FX} from './geometry.js'
+import {TAU,seeded,lod,rand,pick,local,triangle,box,quad,card,M,FX} from '../geometry.js'
 
 // Small, isolated accents: road surface is y=0, pavement is y=.052,
 // kerb top is y=.112, and the lane beds are at y=.075.

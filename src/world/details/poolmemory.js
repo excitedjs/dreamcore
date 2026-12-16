@@ -1,4 +1,4 @@
-import {Q, TAU, local, lod, quad, triangle, vary} from './geometry.js'
+import {Q, TAU, local, lod, quad, triangle, vary} from '../geometry.js'
 
 // The small profiles below are in millimetres. Placement stays in world metres.
 const mm = (x, y, z) => [x / 1000, y / 1000, z / 1000]

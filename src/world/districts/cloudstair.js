@@ -1,5 +1,5 @@
-import {PI,TAU,Q,local,box,block,flat,panel,quad,solid,rod,tube,ground,light,clock,column,rand,wire,loop,M,FX} from './geometry.js'
-import {lamp,bench,tree,verge,bush,grove,pot} from './props.js'
+import {PI,TAU,Q,local,box,block,flat,panel,quad,solid,rod,tube,ground,light,clock,column,rand,wire,loop,M,FX} from '../geometry.js'
+import {lamp,bench,tree,verge,bush,grove,pot} from '../props.js'
 
 // One impossible exterior stair beyond the terminus. It climbs through an
 // ordinary apartment door to a lookout facing back over the neighborhood.

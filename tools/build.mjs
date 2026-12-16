@@ -1,10 +1,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {gzipSync,gunzipSync} from 'node:zlib'
-import {transformVolume,volumeLayout} from '../src/volume-codec.js'
+import {transformVolume,volumeLayout} from '../src/resources/volume-codec.js'
 import {build} from 'esbuild'
 const preview=process.argv.includes('--preview')
-const template=preview?'<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>夏日回声</title><style>*{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="world"></canvas><script>/*app*/</script></body></html>':fs.readFileSync('src/index.html','utf8')
+const template=preview?'<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><title>夏日回声</title><style>*{margin:0}canvas{display:block;width:100vw;height:100vh}</style></head><body><canvas id="world"></canvas><script>/*app*/</script></body></html>':fs.readFileSync('src/app/index.html','utf8')
 // Embed only runtime inputs. Missing files or Git LFS pointers must fail
 // the build before it replaces the last working offline file.
 const materials=JSON.parse(fs.readFileSync('assets/materials.json','utf8'))
@@ -34,7 +34,7 @@ const plugin={name:'embedded',setup(b){
   b.onResolve({filter:/^virtual:assets$/},args=>({path:args.path,namespace:'local'}))
   b.onLoad({filter:/.*/,namespace:'local'},()=>({contents:'export default '+JSON.stringify(assets),loader:'js'}))
 }}
-const {outputFiles}=await build({entryPoints:[preview?'tools/preview.js':'src/main.js'],bundle:true,write:false,
+const {outputFiles}=await build({entryPoints:[preview?'tools/preview.js':'src/app/main.js'],bundle:true,write:false,
   define:{__TEST__:process.argv.includes('--test')?'true':'false'},platform:'browser',format:'iife',target:'es2020',legalComments:'none',minify:true,charset:'utf8',plugins:[plugin],
   loader:{'.glsl':'text','.vert':'text'}})
 const code=outputFiles[0].text.replace(/<\/script/gi,'<\\/script')

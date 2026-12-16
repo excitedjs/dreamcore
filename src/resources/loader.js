@@ -1,7 +1,7 @@
 import * as T from 'three'
 import assets from 'virtual:assets'
 import {transformVolume,volumeLayout} from './volume-codec.js'
-import scales from '../assets/materials.json' with {type:'json'}
+import scales from '../../assets/materials.json' with {type:'json'}
 function image(key){
   const img=new Image()
   img.src='data:image/webp;base64,'+assets[key+'.webp']

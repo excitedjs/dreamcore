@@ -1,4 +1,4 @@
-import {PI,local,seeded,rand,pick,box,panel,quad,rod,M,FX} from './geometry.js'
+import {PI,local,seeded,rand,pick,box,panel,quad,rod,M,FX} from '../geometry.js'
 
 // Added after house() has left its local frame. The +z facade of the background
 // slabs faces the estate; its bays and storeys use the same pitch as house().

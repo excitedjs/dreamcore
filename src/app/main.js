@@ -1,9 +1,9 @@
-import {graphics,View} from './renderer.js'
-import {resources} from './resources.js'
-import {makeWorld} from './world.js'
-import {Walker,landmarks} from './navigation.js'
-import {Atmosphere,weatherNames,clockText,clamp} from './atmosphere.js'
-import {Soundscape} from './sound.js'
+import {graphics,View} from '../render/renderer.js'
+import {resources} from '../resources/loader.js'
+import {makeWorld} from '../world/create-world.js'
+import {Walker,landmarks} from '../simulation/navigation.js'
+import {Atmosphere,weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
+import {Soundscape} from '../simulation/sound.js'
 
 const $=id=>document.getElementById(id), body=document.body
 const canvas=$('world'),loading=$('loading'),lookHint=$('lookHint')

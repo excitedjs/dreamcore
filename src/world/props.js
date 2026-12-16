@@ -1,6 +1,6 @@
 import {Q,PI,TAU,hangingFabric,local,at,lod,rand,pick,vary,box,block,quad,flat,panel,rod,column,tube,solid,light,wire,loop,card,vadd,vmul,unit,cross,vsub,M,FX} from './geometry.js'
-import {plant} from './stand.js'
-import {bikeDetail} from './bikedetail.js'
+import {plant} from './vegetation/stand.js'
+import {bikeDetail} from './details/bikedetail.js'
 const dark=0x363936,steel=0x858987,fern=0x385635
 export function tuft(x,y,z,size=.6){
   local(x,y,z,rand(0,TAU),()=>{

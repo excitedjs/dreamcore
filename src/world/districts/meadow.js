@@ -1,5 +1,5 @@
-import {TAU,rand,pick,vary,seeded,lod,box,flat,triangle,M,FX} from './geometry.js'
-import {tree,bush} from './props.js'
+import {TAU,rand,pick,vary,seeded,lod,box,flat,triangle,M,FX} from '../geometry.js'
+import {tree,bush} from '../props.js'
 
 // Fine understory comes in clusters, with smaller and drier stalks at the
 // perimeter. The triangles carry root-to-tip UVs for light and wind response.

@@ -1,7 +1,7 @@
 import {
   FX, M, PI, Q, TAU, block, box, clock, column, flat, ground, light, local,
   panel, quad, rod, solid, tube, vary, wire,
-} from './geometry.js'
+} from '../geometry.js'
 
 const blue = 0x3f7290
 const steel = 0x9baeb0

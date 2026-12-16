@@ -1,5 +1,5 @@
 import * as T from 'three'
-import {stride, M, FX} from './geometry.js'
+import {stride, M, FX} from '../geometry.js'
 
 // Each spray is attached to a woody shoot. The cap bounds both generation
 // cost and GPU work; cells are small enough for distance culling by the caller.

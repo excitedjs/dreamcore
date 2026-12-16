@@ -1,9 +1,9 @@
 // Verify attachment without relying on leaves to hide seams.
 import assert from 'node:assert/strict'
 import {createHash} from 'node:crypto'
-import {makeWorld} from '../src/world.js'
-import {stride as S,FX} from '../src/geometry.js'
-import {fineLeaves} from '../src/leafdetail.js'
+import {makeWorld} from '../src/world/create-world.js'
+import {stride as S,FX} from '../src/world/geometry.js'
+import {fineLeaves} from '../src/world/vegetation/leafdetail.js'
 const world=makeWorld()
 const trees=world.stand, walkable=trees.filter(t=>!t.coarse)
 const species=['plane','poplar','pagoda','camphor','willow']
