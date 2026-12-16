@@ -10,16 +10,39 @@
 
 ```sh
 git lfs install
-git clone https://github.com/excitedjs/dreamcore.git
+git clone --depth=1 https://github.com/excitedjs/dreamcore.git
 cd dreamcore
 git lfs pull
 npm ci
 npm run build
 ```
 
-已有仓库可以跳过克隆步骤。若素材文件只有约 130 字节，说明本地只有 LFS 指针，请在仓库根目录运行 `git lfs pull`。普通构建直接使用现有贴图与光照数据，无需 Python、重新烘焙或打开浏览器。
+上面的浅克隆只取当前版本，能避开历史提交中的大文件。已有仓库可跳过克隆，直接在项目根目录执行 `git lfs pull`、`npm ci` 和 `npm run build`。若看到“仍是 Git LFS 指针”，请检查是否已安装 Git LFS，并在 Git 克隆的仓库里重新拉取素材。
+
+普通构建只用本地贴图与光照数据，无需 Python 或重新烘焙。以下命令都只打包文件，不启动浏览器。
+
+| 命令 | 本地输出 | 用途 |
+| --- | --- | --- |
+| `npm run build` | `dist/夏日回声.html` | 可双击打开的离线成品 |
+| `npm run build:preview` | `work/preview.html` | 为场景取景工具生成预览页 |
+| `npm run build:test` | `work/test.html` | 生成带自动化测试接口的页面 |
 
 双击生成的 HTML 即可漫游，也可以将它单独复制到其他电脑离线打开。推荐使用开启硬件加速的新版桌面 Chrome 或 Edge。浏览器需要支持 WebGL 2 和 gzip 解压。画面卡顿时，可在设置中选择「流畅」。
+
+## 目录
+
+| 位置 | 职责 |
+| --- | --- |
+| [src/app/](src/app/) | 页面模板、样式、界面事件和应用入口 [main.js](src/app/main.js) |
+| [src/simulation/](src/simulation/) | 昼夜天气、移动碰撞、地图落点和环境音 |
+| [src/resources/](src/resources/) | 加载内嵌素材，编解码光照和云层数据 |
+| [src/world/](src/world/) | [组装场景](src/world/create-world.js)，生成网格、分区建筑、街道细节和植被 |
+| [src/render/](src/render/) | [渲染流程](src/render/renderer.js)、动态物体、材质、灯光、大气、[光追反射](src/render/reflections/)和后期处理 |
+| [assets/](assets/) | 打包所需的纹理、预计算数据和 JSON 元数据 |
+| [tools/](tools/) | 单文件打包、素材制作、离线烘焙和取景工具 |
+| [tests/](tests/) | 交互和画面检查，以及 [性能测试](tests/perf/) |
+
+[Git LFS 规则](.gitattributes) 覆盖 `assets/*.webp`、`assets/*.gz` 和 `tools/art/*.png`。JSON 元数据和源码由 Git 直接跟踪。`dist/` 和 `work/` 只存放本地生成的文件。
 
 ## 操作
 
@@ -71,7 +94,7 @@ npm run build
 | `npm run test:effects` | 固定相机和时刻，比较 SAO、反射、动态阴影和室内外雨丝的实际渲染像素 |
 | `npm run test:night` | 对比三档夜间亮度、正午画面、四种天气的午夜照度、晨昏交接以及月面宽度 |
 
-浏览器验证使用已安装的 Chrome 和 Edge 以及可用的 WebGL 2 环境。测试版入口与截图只写入 `work/`，正式文件不包含测试接口。
+浏览器验证会启动已安装的 Chrome 或 Edge 并使用 WebGL 2。测试页面和截图保存在 `work/`，正式文件不包含测试接口。仅生成离线成品时，执行 `npm run build` 即可。
 
 ### 按需更新素材
 
