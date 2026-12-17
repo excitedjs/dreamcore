@@ -1,13 +1,8 @@
 import {estateIdentity} from '../architecture.js'
 import {key,stream} from '../world-seed.js'
-import {M,FX,PI,Q,at,flat,box,local,seeded,rand,vary,quad,triangle,pavingBlock} from '../geometry.js'
+import {M,FX,PI,Q,at,flat,local,seeded,rand,vary,quad,triangle,pavingBlock} from '../geometry.js'
 import {footingMask,footpath} from '../footpath.js'
 import {scatterLitter} from '../details/litter.js'
-import {frontage} from './frontage.js'
-import {mudShoulder} from './shoulder.js'
-import {repair,bed} from './outside.js'
-import {house} from './houses.js'
-import {skyline} from './skyline.js'
 import {grassFan} from '../vegetation/understory.js'
 
 const roadLevel=-.071,edge=18
@@ -172,7 +167,7 @@ function estateCourt(left,right,back,front,mask,grid,brick=false){
       const weather=.5+.5*Math.sin((i+shift)*dx*.61+phase)*Math.cos(j*dz*.71-phase*.7)
       const missing=!fixed&&r()<(brick?.04:.08+.06*weather)
       const y=missing?bed:fixed?0:r(-.005,.002),cell={y,points:null}
-      cells.set(i+'/'+j,cell)
+      cells.set((j+8192)*16384+(i+8192),cell)
       if(missing){
         if(!brick&&r()<.018)seeded(key(id,'joint-grass'),()=>
           local(x,bed,z,rand(0,2*PI),()=>grassFan(.20,rand(.065,.13),vary(0x75804c))))
@@ -202,7 +197,7 @@ function estateCourt(left,right,back,front,mask,grid,brick=false){
   return (x,z,exact=false)=>{
     const j=Math.floor((Math.min(z,front-1e-7)+grid.z)/dz),shift=(j%2+2)%2*.5
     const i=Math.floor((Math.min(x,right-1e-7)+grid.x)/dx-shift)
-    const cell=cells.get(i+'/'+j)
+    const cell=cells.get((j+8192)*16384+(i+8192))
     if(!cell)return 0
     if(exact&&cell.points){
       const points=cell.points
@@ -241,14 +236,14 @@ function blockGround(lot,seed,context){
     return z<-d+depth?pave(walk-z,x,exact):yard(x,z,exact)
   }
   seeded(seed,()=>{
-    const supports=footingMask(context.flatMap(p=>p.type==='streetLine'?[-5,0,13].map(t=>({
+    const supports=footingMask(context.flatMap(p=>p.type==='streetLine'?[-5,13].map(t=>({
       type:'lamp',x:p.x+Math.sin(p.yaw)*t,z:p.z+Math.cos(p.yaw)*t})):p))
     if(hasNorth){
-      north=wideWalk(a,east,back,true,seed^0xd29a7,supports,hasWest,hasEast)
+      north=wideWalk(a,east,back,true,seed^0xd29a7,supports,hasWest||!!lot.westTaper,hasEast||!!lot.eastTaper)
       roadStrip(-edge,edge,back,-edge,true,a,east,north)
     }
     if(hasWest){
-      west=wideWalk(back,south,a,false,seed^0x7b113,mask,hasNorth,hasSouth)
+      west=wideWalk(back,south,a,false,seed^0x7b113,mask,hasNorth||!!lot.northTaper,hasSouth||!!lot.southTaper)
       roadStrip(back,south,a,-edge,false,back,south,west)
     }
     const face=(x,z,X,Z)=>quad([x,-.082,z],[X,-.082,Z],[X,0,Z],[x,0,z],0x776f60,M.stone)
@@ -313,105 +308,6 @@ function blockGround(lot,seed,context){
 
 // The plan partitions the ground; do not draw a second pavement under a
 // crossing. Each frontage and each narrow side street has a separate bond.
-export function townGround({roads,lots,seed,chunk=false},context){
-  if(chunk)return blockGround(lots[0],seed,context)
-  const mask=footingMask(context),samplers=[],kerbs=[],borders=new Map()
-  const props=footingMask(context.filter(p=>p.type!=='highStreet'))
-  const wear={holes:[],market:false,free:(x,z)=>Math.abs(x)<72&&Math.abs(z)<72?1:0}
-  flat(0,-.18,0,810,810,0x726559,M.soil)
-  const pave=(x,z,w,l,angle,surface,key,kerbSide=0,walk=0)=>{
-    const c=Math.cos(angle),s=Math.sin(angle)
-    local(x,0,z,angle,()=>{
-      const pathSeed=seed^Math.imul(key,196613)
-      const h=footpath({borders,width:w,length:l,seed:pathSeed,surface,grass:.64,
-        frontage:walk?frontage(context,pathSeed,w,kerbSide,walk,props):null,
-        damage:surface==='stone'?.49:.39,kerbSide},mask)
-      samplers.push((a,b,exact)=>h(c*(a-x)-s*(b-z),s*(a-x)+c*(b-z),exact))
-    })
-  }
-  for(const [k,{x,z,width:w,length:d}] of roads.entries()){
-    if(w<6&&d>w){
-      pave(x,z,w,d,0,'stone',k+1)
-      continue
-    }
-    // The patched tarmac sits below the sidewalks. An intersecting street
-    // terminates exactly at the carriageway's edge.
-    const broad=d>8&&w>d
-    const shoulder=broad?(d-5.28)*.5:0
-    const cuts=Math.ceil(Math.max(w,d)/6.42)
-    for(let i=0;i<cuts;i++){
-      const X=w>d?x+w*((i+.5)/cuts-.5):x,Z=w>d?z:z+d*((i+.5)/cuts-.5)
-      const a=w>d?w/cuts:w,b=w>d?d-2*shoulder:d/cuts
-      if((d<8||w<d)&&rand()<.64)repair(X-a/2,X+a/2,Z-b/2,Z+b/2,-.071,true,wear)
-      else flat(X,-.071,Z,a,b,vary(0x626360,rand(.93,1.054)),M.asphalt,FX.wet)
-    }
-    if(broad){
-      const fixed=context.find(p=>p.type==='townLine')?.stations.map(u=>[u,z+d/2-.64,.52,.49])??[]
-      for(const s of [-1,1]){
-        const curb=z+s*d/2,openings=roads.filter(r=>r.width<r.length&&
-          Math.abs(r.z-s*r.length/2-curb)<.01).map(r=>[r.x,r.width/2])
-        samplers.push(mudShoulder({a:x-w/2,b:x+w/2,curb,side:s,width:shoulder,
-          level:-.071,seed:seed^Math.imul(k+s,67681),openings,fixed}))
-      }
-    }
-    samplers.push((a,b)=>Math.abs(a-x)<=w/2&&Math.abs(b-z)<=d/2?bed(wear.holes,a,b,-.071):null)
-  }
-  for(const [i,lot] of lots.entries()){
-    const {a,b,back,front,j}=lot,w=b-a,d=front-back
-    const s=j<2?1:-1,z=s>0?front:back,x=(a+b)/2
-    const walk=lot.kind==='shops'||lot.kind==='corner'?Math.min(4.28,d/3):0
-    const depth=lot.kind==='market'?d-.24:Math.min(walk?5.66:4.28,d/3)
-    const extent=w-.24
-    // Face paving follows each street's actual orientation. Even the
-    // market court is a single watertight bed beneath its portable stalls.
-    const start=z-s*.12
-    for(let u=a+5.4;u<b-2;u+=14.37)kerbs.push([u,z,-s])
-    pave(x,start-s*depth/2,depth,extent,Q,lot.kind==='market'?'stone':j%2?'square':'brick',128+i,-s,walk)
-    const rest=d-depth-.24
-    if(rest>.01){
-      const rear=d>22?3.48:0
-      if(rear)pave(x,start-s*(depth+rest-rear/2),rear,extent,Q,'stone',256+i,s)
-      const nz=Math.ceil((rest-rear)/5.3),nx=Math.ceil(extent/5.72)
-      const dx=extent/nx,dz=(rest-rear)/nz
-      flat(x,0,start-s*(depth+(rest-rear)/2),extent,rest-rear,0x6b5942,M.plain,FX.rainwater)
-      for(let u=0;u<nx;u++)for(let v=0;v<nz;v++){
-        const left=a+.12+u*dx,mid=start-s*(depth+(v+.5)*dz)
-        if(rand()<.54)repair(left,left+dx,mid-dz/2,mid+dz/2,0,false,wear)
-        else flat(left+dx/2,0,mid,dx,dz,0x785c42,M.soil,FX.earth)
-      }
-    }
-    const rim=(x,z,angle,length,key)=>local(x,0,z,angle,()=>seeded(seed^key,()=>{
-      const n=Math.ceil(length/1.19),step=length/n
-      for(let k=0;k<n;k++)box(0,-.052,(k+.5)*step-length/2,.12,.104,step-.006,vary(0x988d7d),M.stone)
-    }))
-    rim(x,front-.06,Q,w,523+i)
-    rim(x,back+.06,Q,w,741+i)
-    rim(a+.06,(back+front)/2,0,d-.24,320+i)
-    rim(b-.06,(back+front)/2,0,d-.24,969+i)
-    // Vertical asphalt against a raised lane must not leave a bright seam.
-    for(const t of [-1,1]){
-      const X=t<0?a:b,Z=t<0?back:front
-      quad([X,-.086,back],[X,-.086,front],[X,0,front],[X,0,back],0x655e52,M.stone)
-      quad([a,-.086,Z],[b,-.086,Z],[b,0,Z],[a,0,Z],0x655e52,M.stone)
-    }
-  }
-  const height=(x,z,exact=false)=>{
-    for(const sample of samplers){
-      const h=sample(x,z,exact)
-      if(h!=null)return h
-    }
-    return null
-  }
-  scatterLitter({seed,context,height,kerbs})
-  borders.clear()
-  return height
-}
-
-export function townBackdrop(){
-  for(let i=0;i<4;i++)local(0,0,0,i*Q,()=>{
-    for(const x of [-59,-30,0,30,59]){
-      house(x+rand(-.7,.7),rand(82,89),PI+rand(-.04,.04),0,Math.floor(rand(3,7)),rand()<.34?5:7,true,9.4)
-    }
-  })
-  skyline()
+export function townGround({lots,seed},context){
+  return blockGround(lots[0],seed,context)
 }

@@ -40,7 +40,7 @@ export function journeys(seed,a=0,b=0,{neighbours=false}={}){
     visit('lane','院内主巷',-.51,-9.26,.206,.011)
     visit('chess','门前棋桌',10.84,5.13,.39,-.215)
   }else{
-    const [x,z]=court.stop
+    const [x,z]=court.stop??[0,0]
     add('estate',estate.name,estateI,estateJ,18+x,18+z,12,6,.07)
   }
   const crossing=survey(seed,channel,j)

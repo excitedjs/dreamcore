@@ -1,6 +1,7 @@
 // All distances in metres in the path's local frame. The seed controls the
 // bond, subsidence, damage and weeds without touching other assets' streams.
 import {at,seeded,rand,vary,pick,pavingBlock,quad,triangle,M,FX} from './geometry.js'
+import {footingSize} from './footprints.js'
 import {tuft} from './props.js'
 
 const clay=[0x777875,0x858581,0x757775,0x84817a,0x8c8a82,0x767673,0x797975,0x707474]
@@ -17,15 +18,11 @@ const clamp=x=>Math.min(1,Math.max(0,x))
 // Keep supports level under wheels, wall bases, tree surrounds and steps.
 // Index in world space once, even when a lane includes several raised paths.
 export function footingMask(plan){
-  const sizes={marketArch:[3.23,.4],estateGate:[7.45,1.7],yardScene:[2.35,1.22],tree:[.81,.81],planters:[1.13,.55],lamp:[.28,.28],bench:[1.12,.4],
-    iceCart:[2.06,1.1],shop:[5.41,5.21],bikeShed:[3.88,1.49],brickStores:[4.43,2.24],
-    notice:[1.08,.36],washStand:[1.32,.73],bicycle:[1.04,.33],pot:[.31,.31],drain:[.31,.31],washing:[3.24,.21],
-    marketStall:[1.95,1.35],marketTent:[2.05,1.68],deliveryTrike:[1.65,.78],busStop:[3.4,1.1],arcadeCorner:[8.5,7]}
   const bins=new Map(),key=(x,z)=>Math.floor(x/4)*65536+Math.floor(z/4)
-  for(const {type,x,z,yaw=0,slots=7,depth=9.4,width=10,family} of plan){
-    const size=type==='patchedWall'&&family!==undefined?[width/2,.28]:type==='house'?[1.8*slots+.13,depth*.5+.73]:
-      type==='highStreet'?[width/2,5.4]:type==='oldLaneHouse'?[width/2,4.22]:sizes[type]
+  for(const item of plan){
+    const size=footingSize(item)
     if(!size)continue
+    const {x,z,yaw=0}=item
     const [w,d]=size, c=Math.cos(yaw),s=Math.sin(yaw)
     const a=Math.abs(c)*w+Math.abs(s)*d+.68,b=Math.abs(c)*d+Math.abs(s)*w+.68
     const test=(u,v)=>Math.max(Math.abs(c*(u-x)-s*(v-z))-w,Math.abs(s*(u-x)+c*(v-z))-d)

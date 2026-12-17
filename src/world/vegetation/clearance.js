@@ -28,16 +28,18 @@ export function growthSpace(x,z,plan){
     }
     const house=item.type==='house'
     const outer=item.type==='highStreet'||item.type==='oldLaneHouse'||item.type==='arcadeCorner'
-    if(!house&&!outer&&item.type!=='shop')continue
-    const a=house?(item.slots??7)*1.8:outer?(item.type==='arcadeCorner'?8.5:item.width/2):4.8
-    const b=house?(item.depth??9.4)*.5:item.type==='arcadeCorner'?7:
+    const seededCivic=(item.family!==undefined||item.type==='waterTower')&&
+      ({estateGate:[7.4,1.65],marketArch:[3.23,.37],waterTower:[3.8,3.8],busStop:[3.4,1.1],bikeShed:[3.83,1.4],brickStores:[4.41,2.15]})[item.type]
+    if(!house&&!outer&&item.type!=='shop'&&!seededCivic)continue
+    const a=seededCivic?seededCivic[0]:house?(item.slots??7)*1.8:outer?(item.type==='arcadeCorner'?(item.width??17)/2:item.width/2):4.8
+    const b=seededCivic?seededCivic[1]:house?(item.depth??9.4)*.5:item.type==='arcadeCorner'?7:
       item.type==='highStreet'?(v>0?5.4:3.65):item.type==='oldLaneHouse'?(v>0?4.23:3.15):3.18
     const du=Math.abs(u)-a,dv=Math.abs(v)-b
     if(Math.max(du,dv)>10)continue
     const side=du>dv
     const sign=Math.sign(side?u:v)
     const nx=sign*(side?c:s),nz=sign*(side?-s:c)
-    const projection=outer?0:house?(side?.59:v>0?1.71:Math.abs(u)<4.5?1.54:.65):(side?1.1:v>0?2.1:.62)
+    const projection=seededCivic||outer?0:house?(side?.59:v>0?1.71:Math.abs(u)<4.5?1.54:.65):(side?1.1:v>0?2.1:.62)
     const room=Math.max(.23,(side?du:dv)-projection-.39)
     faces.push({nx,nz,room})
   }

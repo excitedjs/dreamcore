@@ -21,7 +21,7 @@ import {busStop,marketStall,marketTent,deliveryTrike} from './districts/street-f
 import {arcadeCorner} from './districts/corner.js'
 import {textileMill} from './districts/mill.js'
 import {canal} from './districts/canal.js'
-import {townGround,townBackdrop} from './districts/town-ground.js'
+import {townGround} from './districts/town-ground.js'
 import {outside} from './districts/outside.js'
 
 // The joint between curb and sidewalk is at the back of the curb.
@@ -190,7 +190,7 @@ function streetLine({before=true,after=true}){
 }
 const groundModels={townGround,outside,riverBelt:item=>riverBelt(item),countryGround:item=>countryGround(item),
   lakeshore:item=>lakeshore(item)}
-const models={estateGate,yardScene,marketArch,waterTower:item=>waterTower(item),streetLine,townBackdrop,townLine:({stations})=>powerLines(0,stations,12.36),streetUtilities,highStreet,oldLaneHouse,patchedWall,busStop,marketStall,marketTent,
+const models={estateGate,yardScene,marketArch,waterTower:item=>waterTower(item),streetLine,streetUtilities,highStreet,oldLaneHouse,patchedWall,busStop,marketStall,marketTent,
   deliveryTrike,arcadeCorner,textileMill,canal,planters,surroundings,bikeShed,washStand,brickStores,washing,iceCart,
   // Only the shopfront goods stand on the paving. The building keeps its
   // own floor, and the bicycle can sit on the lower side of the kerb.
@@ -199,11 +199,20 @@ const models={estateGate,yardScene,marketArch,waterTower:item=>waterTower(item),
     return Math.max(0,surfaceHeight(u,v,context)-y)
   }),
   lamp:()=>lamp(0,0,0,4.37),notice:()=>notice(0,0),bench:()=>bench(0,0,0,.005),
-  bicycle:()=>bicycle(0,0,0,pick([0x32504b,0x493531,0x355561])),
+  bicycle:item=>bicycle(0,0,0,pick([0x32504b,0x493531,0x355561]),item.seed===undefined?null:item.seed),
   pot:({size})=>pot(0,0,0,size),bush:({size})=>bush(0,0,0,size),
   grass:({size})=>tuft(0,0,0,size)}
+function sampledHeight(x,z,context,surfaces){
+  const h=surfaceHeight(x,z,context)
+  if(h!==0||!surfaces.length||context.some(p=>p.type==='lane'||p.type==='footpath'))return h
+  for(const surface of surfaces){
+    const y=surface(x,z)
+    if(y!=null)return y
+  }
+  return 0
+}
 export function placeAsset(item,context=[],surfaces=[]){
-  const {type,x,z,y=groundProps.has(type)?surfaceHeight(x,z,context):0,yaw=0,seed=treeSeed(x,z)}=item
+  const {type,x,z,y=groundProps.has(type)?sampledHeight(x,z,context,surfaces):0,yaw=0,seed=treeSeed(x,z)}=item
   if(![x,y,z,yaw,seed].every(Number.isFinite))throw Error('Invalid asset transform: '+type)
   seeded(seed,()=>{
     if(type==='tree'){
@@ -264,8 +273,8 @@ export function placeAsset(item,context=[],surfaces=[]){
     local(x,y,z,yaw,()=>models[type](item,context))
   })
 }
-export function makeWorld(plan=neighborhood,context=plan){
-  begin()
+export function makeWorld(plan=neighborhood,context=plan,options){
+  begin(options)
   const surfaces=[]
   // A multi-block diagnostic snapshot must use the same neighbours as the
   // isolated runtime worker when growing trees and supporting street props.

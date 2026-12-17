@@ -120,7 +120,7 @@ export function bench(x,z,yaw=0,base=.045){
     solid(0,.42,0,2,.9,.53)
   })
 }
-export function bicycle(x,z,angle=0,col=0x243d3a){
+export function bicycle(x,z,angle=0,col=0x243d3a,detailSeed=null){
   // Radius plus tyre thickness is .359 m; place the contact on the ground.
   local(x,.009,z,angle,()=>{
     const rubber=0x242529,rim=0xb4b5ad
@@ -150,7 +150,7 @@ export function bicycle(x,z,angle=0,col=0x243d3a){
     rod([-.11,.26,0],[-.23,.006,.16],.014,rim)
     for(const y of [.832,.94,1.025])for(const s of [-1,1])tube([[.356,y,s*.159],[.677,y,s*.159],[.677,y,0]],.007,dark,-1,4)
     for(let j=0;j<=4;j++)for(const k of [-1,1])rod([.36+.079*j,.83,k*.16],[.36+.079*j,1.03,k*.16],.005,dark,-1,4)
-    bikeDetail(x,z,col)
+    bikeDetail(detailSeed===null?x:(detailSeed&0xffff)/1000,detailSeed===null?z:(detailSeed>>>16)/1000,col)
     solid(0,.49,0,1.68,.91,.366)
   })
 }

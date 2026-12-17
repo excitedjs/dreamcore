@@ -6,17 +6,9 @@ import {riverProfile} from './districts/river-belt.js'
 import {shoreDistance,shoreStop,landing} from './districts/lakeshore.js'
 import {survey} from './region.js'
 import {countryPlan} from './districts/countryside.js'
+import {placementFootprints as props} from './footprints.js'
 
 const P=Math.PI,Q=P/2
-
-const props={
-  // Half width and half depth including furniture, wheels and awnings.
-  estateGate:[7.4,1.65],yardScene:[2.25,1.12],marketArch:[3.23,.37],
-  bikeShed:[3.83,1.4],brickStores:[4.41,2.15],washing:[3.19,.25],
-  busStop:[3.4,1.1],marketTent:[2.05,1.68],marketStall:[1.95,1.35],
-  bicycle:[.99,.31],deliveryTrike:[1.65,.78],planters:[1.27,.56],
-  notice:[2.05,.33],washStand:[1.21,.64],bench:[1.06,.39],lamp:[.33,.21,1.46],iceCart:[2.16,1.71]
-}
 
 export function blockPlan(seed,i,j){
   const site=survey(seed,i,j)
@@ -60,7 +52,9 @@ export function blockPlan(seed,i,j){
     const plan=countryPlan({seed:id,family,west,north,i,j,village:kind==='village'})
     if(site.tower){
       const n=plan.findIndex(p=>p.type==='oldLaneHouse')
-      plan[n]={type:'waterTower',x:-6.95,z:-7.5,yaw:0,seed:key(id,'tower')}
+      const tower={type:'waterTower',x:-6.95,z:-7.5,yaw:0,seed:key(id,'tower')}
+      if(n>=0)plan[n]=tower
+      else plan.push(tower)
     }
     return {plan,roads,lots,name}
   }
@@ -74,7 +68,10 @@ const urban=p=>['flats','shops','market','corner','cottages'].includes(p.kind)
 function urbanBlock(seed,i,j,site,roads){
   const cacheKey=[seed,site.left,site.top].join('/')
   let blocks=plans.get(cacheKey)
-  if(!blocks){
+  if(blocks){
+    plans.delete(cacheKey)
+    plans.set(cacheKey,blocks)
+  }else{
     blocks=districtPlan(seed,site)
     if(plans.size>=32)plans.delete(plans.keys().next().value)
     plans.set(cacheKey,blocks)
@@ -94,8 +91,12 @@ function districtPlan(seed,{left,top,right,bottom}){
     const site=survey(seed,i,j)
     if(!urban(site))continue
     const {west,north,family,kind,name,city,turn}=site
+    const eastSite=survey(seed,i+1,j),southSite=survey(seed,i,j+1)
+    const westSite=survey(seed,i-1,j),northSite=survey(seed,i,j-1)
     const lot={a:-18+west,b:18,back:-18+north,front:18,i,row:j,kind,name,family,city:city.name,
-      north,west,east:survey(seed,i+1,j).west,south:survey(seed,i,j+1).north,
+      north,west,east:eastSite.west,south:southSite.north,
+      eastTaper:!urban(eastSite),southTaper:!urban(southSite),
+      westTaper:!urban(westSite),northTaper:!urban(northSite),
       district:[left,top,right,bottom],j:turn<2?2:1,turn}
     cells.set(i+','+j,{i,j,lot,site,items:[],neighbors:[],bounds:[]})
   }
@@ -272,7 +273,7 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,pla
     row('east',.27,d-.27,w-4.53,-Q,false,true)
     const width=w-20.96
     const grocer=width>8.3
-    if(grocer)place('counter','highStreet',w/2,d-4.07,P,{width,style:1,sign:'food',levels:2},[width/2+.02,3.7,5.5])
+    if(grocer)place('counter','highStreet',w/2,d-4.07,P,{width,style:1,sign:'food',levels:2,variant:'shelf'},[width/2+.02,3.7,5.5])
     else place('counter','oldLaneHouse',w/2,d-3.62,P,{width,style:2},[width/2,3.18,4.27])
     for(const hand of [-1,1]){
       const stalls=key(id,'vendor/'+hand),spacing=stream(key(stalls,'spacing'))

@@ -170,46 +170,50 @@ function flats(width,levels,wall,mat,frame,family,seed){
   }
   // Uneven extensions leave some roofs with their old tile ridge intact.
   box(0,eave+.087,.064,width,.174,7.408,cement,M.stone)
-  if(rand()<.48){
-    const x=width*.5-.05,y=eave+.178,h=y+rand(.75,1.25)
-    for(const s of [-1,1]){
-      quad([-x,y,3.594*s],[x,y,3.594*s],[x,h,0],[-x,h,0],0x65645b,M.roof)
-      triangle([s*x,y,3.594],[s*x,y,-3.594],[s*x,h,0],wall,mat,FX.wall)
-    }
-    box(0,h,0,width-.035,.128,.19,0x68645e,M.stone)
-    seeded(Math.floor(pitch*1e8),()=>{
-      const x=rand(-.34,.34)*width
-      box(x,h-.191,1.882,.423,1.365,.494,0x95634c,M.redbrick)
-      box(x,h+.513,1.882,.513,.112,.582,cement,M.stone)
-      if(rand()<.65){
-        const edge=x>0?-width*.331:width*.125
-        const point=(u,t)=>[edge+width*.21*u,h-(h-y)*t+.027,3.594*t]
-        for(let i=0;i<4;i++){
-          const a=i/4,b=a+.25,t=rand(.847,1.014)
-          quad(point(a,t),point(b,t),point(b,.273),point(a,.273),vary(0x597780),M.iron)
-        }
+  const buildRoof=()=>{
+    if(rand()<.48){
+      const x=width*.5-.05,y=eave+.178,h=y+rand(.75,1.25)
+      for(const s of [-1,1]){
+        quad([-x,y,3.594*s],[x,y,3.594*s],[x,h,0],[-x,h,0],0x65645b,M.roof)
+        triangle([s*x,y,3.594],[s*x,y,-3.594],[s*x,h,0],wall,mat,FX.wall)
       }
-    })
-  }else{
-    const parapet=rand(.28,.58)
-    for(const s of [-1,1]){
-      box(0,eave+.174+parapet/2,s*3.43,width-.13,parapet,.162,wall,mat,FX.wall)
-      box(0,eave+.198+parapet,s*3.43,width-.079,.055,.223,0x79766e,M.stone)
-    }
-    seeded(Math.floor(pitch*1e8),()=>{
-      if(rand()<.79)roofShed(width,eave)
-      const x=pick([-1,1])*width*.317,w=width*.285
-      const y=eave+.226+parapet
-      box(x,y+.112,3.43,w,.224,.15,0x955b42,M.redbrick)
-      box(x+w*.17,y+.262,3.43,w*.64,.076,.15,0x7f5344,M.redbrick)
-    })
-    if(levels>1){
-      const x=rand(-.22,.22)*width
-      box(x,eave+1.23,-.85,.044,2.17,.044,iron,M.iron)
-      box(x,eave+2.22,-.85,1.84,.029,.032,iron,M.iron)
-      for(let i=-2;i<=2;i++)box(x+i*.34,eave+2.245,-.85,.021,.023,.92-i*.085,iron,M.iron)
+      box(0,h,0,width-.035,.128,.19,0x68645e,M.stone)
+      seeded(structure===null?Math.floor(pitch*1e8):componentKey(seed,'roof detail'),()=>{
+        const x=rand(-.34,.34)*width
+        box(x,h-.191,1.882,.423,1.365,.494,0x95634c,M.redbrick)
+        box(x,h+.513,1.882,.513,.112,.582,cement,M.stone)
+        if(rand()<.65){
+          const edge=x>0?-width*.331:width*.125
+          const point=(u,t)=>[edge+width*.21*u,h-(h-y)*t+.027,3.594*t]
+          for(let i=0;i<4;i++){
+            const a=i/4,b=a+.25,t=rand(.847,1.014)
+            quad(point(a,t),point(b,t),point(b,.273),point(a,.273),vary(0x597780),M.iron)
+          }
+        }
+      })
+    }else{
+      const parapet=rand(.28,.58)
+      for(const s of [-1,1]){
+        box(0,eave+.174+parapet/2,s*3.43,width-.13,parapet,.162,wall,mat,FX.wall)
+        box(0,eave+.198+parapet,s*3.43,width-.079,.055,.223,0x79766e,M.stone)
+      }
+      seeded(structure===null?Math.floor(pitch*1e8):componentKey(seed,'roof detail'),()=>{
+        if(rand()<.79)roofShed(width,eave)
+        const x=pick([-1,1])*width*.317,w=width*.285
+        const y=eave+.226+parapet
+        box(x,y+.112,3.43,w,.224,.15,0x955b42,M.redbrick)
+        box(x+w*.17,y+.262,3.43,w*.64,.076,.15,0x7f5344,M.redbrick)
+      })
+      if(levels>1){
+        const x=rand(-.22,.22)*width
+        box(x,eave+1.23,-.85,.044,2.17,.044,iron,M.iron)
+        box(x,eave+2.22,-.85,1.84,.029,.032,iron,M.iron)
+        for(let i=-2;i<=2;i++)box(x+i*.34,eave+2.245,-.85,.021,.023,.92-i*.085,iron,M.iron)
+      }
     }
   }
+  if(structure===null)buildRoof()
+  else seeded(componentKey(seed,'roof'),buildRoof)
   return eave
 }
 

@@ -36,7 +36,7 @@ export function county(seed,x,z){
   const tower=channel+1+key(id,'water tower')%2
   const extent=stream(key(id,'extent'))
   return {x,z,i,j,id,name,river,channel,market,estateI,estateJ,tower,
-    rx:extent(6.1,9.4),rz:extent(5.1,8.3)}
+    rx:extent(6.1,9.4),rz:extent(5.1,7.6)}
 }
 export function nearestCounty(seed,i,j){
   return county(seed,closest(seed,i,true),closest(seed,j,false))

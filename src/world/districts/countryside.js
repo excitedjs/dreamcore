@@ -87,6 +87,12 @@ function depth(p,x,z){
 function rect(a,b,c,d,y,color,mat,fx=0){
   if(b>a&&d>c)flat((a+b)/2,y,(c+d)/2,b-a,d-c,color,mat,fx)
 }
+function asphaltRect(a,b,c,d){
+  if(b<=a||d<=c)return
+  const uvScale=13/36
+  quad([a,ROAD,d],[b,ROAD,d],[b,ROAD,c],[a,ROAD,c],0x696865,M.asphalt,FX.wet,ROAD,
+    [a*uvScale,c*uvScale,b*uvScale,d*uvScale])
+}
 function bank(p){
   const {a,b,c,d}=p,outer=p.lip,inner=p.lip+p.slope
   const ring=(t,y)=>[[a+t,y,d-t],[b-t,y,d-t],[b-t,y,c+t],[a+t,y,c+t]]
@@ -124,54 +130,58 @@ function vegetation(p,r,scale=1){
 
 // Mixed-height plants soften the ends of dikes and surround tree margins.
 // Stay inside the parcel and leave the working paths and road lines open.
-function meadow(p,r,withShed=false,seed=0){
+function meadow(p,withShed=false,seed=0){
   const cx=(p.a+p.b)/2,cz=(p.c+p.d)/2
-  seeded(key(seed,'grass'),()=>{
-  for(let x=p.a+1;x<p.b-1;x+=1.0)for(let z=p.c+1;z<p.d-1;z+=1.0){
-    if(withShed&&Math.abs(x-cx)<1.8&&Math.abs(z-cz)<1.7)continue
-    if(r()<.30)continue
-    const X=x+r(-.3,.3),Z=z+r(-.3,.3)
-    const color=vary(r()<.3?0xb29e59:0x6f8a4e,r(.85,1.16))
-    local(X,.006,Z,r(0,6.283),()=>grassFan(r(.7,1.25),r(.23,.55),color))
-  }
-  })
-  // A broken hedge along one margin, with clusters and gaps.
-  seeded(key(seed,'hedge'),()=>{
-  const hedged=r()<.55
-  if(hedged)for(let z=p.c+1.5;z<p.d-1.3;z+=r(.7,1.25)){
-    if(r()<.32)continue
-    const x=p.a+.65,angle=r(0,6.283),height=r(.38,.7)
-    if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
-    shrubSpray([x+Math.cos(angle)*.2,height,z+Math.sin(angle)*.2],
-      [x,.01,z],.6,angle,.4,0,.52,vary(0x71864a))
-  }
-  })
-  // Small groups instead of an evenly spaced row of identical bushes.
-  seeded(key(seed,'shrubs'),()=>{
-  const n=Math.floor(r(1,4))
-  for(let j=0;j<n;j++){
-    const x=p.a+1.1+r(0,Math.max(.01,p.b-p.a-2.2))
-    const z=p.c+1.1+r(0,Math.max(.01,p.d-p.c-2.2))
-    if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
-    const color=vary(r()<.27?0x969754:0x67824c,r(.87,1.1))
-    for(let k=0;k<3;k++){
-      const a=r(0,6.283),d=r(.18,.38)
-      shrubSpray([x+Math.cos(a)*d,r(.36,.64),z+Math.sin(a)*d],
-        [x,.01,z],.65,a,.5,0,.47,color)
+  {
+    const r=stream(key(seed,'grass'))
+    for(let x=p.a+1;x<p.b-1;x+=1.0)for(let z=p.c+1;z<p.d-1;z+=1.0){
+      if(withShed&&Math.abs(x-cx)<1.8&&Math.abs(z-cz)<1.7)continue
+      if(r()<.30)continue
+      const X=x+r(-.3,.3),Z=z+r(-.3,.3)
+      const color=vary(r()<.3?0xb29e59:0x6f8a4e,r(.85,1.16))
+      const yaw=r(0,6.283),w=r(.7,1.25),h=r(.23,.55)
+      seeded(key(seed,`grass:${x}:${z}`),()=>local(X,.006,Z,yaw,()=>grassFan(w,h,color)))
     }
   }
-  })
+  // A broken hedge along one margin, with clusters and gaps.
+  {
+    const r=stream(key(seed,'hedge'))
+    const hedged=r()<.55
+    if(hedged)for(let z=p.c+1.5;z<p.d-1.3;z+=r(.7,1.25)){
+      if(r()<.32)continue
+      const x=p.a+.65,angle=r(0,6.283),height=r(.38,.7)
+      if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
+      const col=vary(0x71864a,r(.86,1.12))
+      seeded(key(seed,`hedge:${z}`),()=>shrubSpray([x+Math.cos(angle)*.2,height,z+Math.sin(angle)*.2],
+        [x,.01,z],.6,angle,.4,0,.52,col))
+    }
+  }
+  // Small groups instead of an evenly spaced row of identical bushes.
+  {
+    const r=stream(key(seed,'shrubs'))
+    const n=Math.floor(r(1,4))
+    for(let j=0;j<n;j++){
+      const x=p.a+1.1+r(0,Math.max(.01,p.b-p.a-2.2))
+      const z=p.c+1.1+r(0,Math.max(.01,p.d-p.c-2.2))
+      if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
+      const color=vary(r()<.27?0x969754:0x67824c,r(.87,1.1))
+      for(let k=0;k<3;k++){
+        const a=r(0,6.283),d=r(.18,.38),h=r(.36,.64)
+        seeded(key(seed,`shrub:${j}:${k}`),()=>shrubSpray([x+Math.cos(a)*d,h,z+Math.sin(a)*d],
+          [x,.01,z],.65,a,.5,0,.47,color))
+      }
+    }
+  }
 }
-function garden(a,b,r,seed){
+function garden(a,b,seed){
   // Kitchen plots sit on the south side of the arrival lane.
   const p={a,b,c:-1.35,d:1.65,kind:3,y:.006,inset:.32}
-  seeded(key(seed,'vegetables'),()=>vegetation(p,r))
-  seeded(key(seed,'border'),()=>{
+  vegetation(p,stream(key(seed,'vegetables')))
+  const r=stream(key(seed,'border'))
   for(let x=a+.35;x<b-.35;x+=.7){
-    const X=x+r(-.15,.15),Z=1.4+r(-.1,.1)
-    local(X,.008,Z,r(0,6.283),()=>grassFan(r(.65,1),r(.25,.45),vary(0x8d9b58)))
+    const X=x+r(-.15,.15),Z=1.4+r(-.1,.1),yaw=r(0,6.283),w=r(.65,1),h=r(.25,.45),col=vary(0x8d9b58,r(.86,1.12))
+    seeded(key(seed,`border:${x}`),()=>local(X,.008,Z,yaw,()=>grassFan(w,h,col)))
   }
-  })
 }
 function roadFace(a,b,c,d){
   quad([a,ROAD,b],[c,ROAD,d],[c,0,d],[a,0,b],0x85795f,M.soil,FX.earth)
@@ -213,8 +223,8 @@ export function countryGround(item,proxy=false){
   const spacingScale=Math.max(1,Math.sqrt(candidates/1650))
   seeded(key(item.seed>>>0,'countryside/geometry'),()=>{
     // Partition the road and the two edge routes without coplanar overlap.
-    rect(-EDGE,EDGE,-EDGE,-EDGE+north,ROAD,0x666762,M.asphalt,FX.wet)
-    rect(-EDGE,-EDGE+west,-EDGE+north,EDGE,ROAD,0x666762,M.asphalt,FX.wet)
+    asphaltRect(-EDGE,EDGE,-EDGE,-EDGE+north)
+    asphaltRect(-EDGE,-EDGE+west,-EDGE+north,EDGE)
     if(north)roadFace(-EDGE+west,-EDGE+north,EDGE,-EDGE+north)
     if(west)roadFace(-EDGE+west,EDGE,-EDGE+west,-EDGE+north)
     rect(-EDGE+west,left,-EDGE+north,EDGE,0,0x827657,M.soil,FX.earth)
@@ -226,7 +236,7 @@ export function countryGround(item,proxy=false){
       if(stream(key(item.seed>>>0,'countryside/hamlet-shed'))()<.12) pump({a:12.4,b:14.6,c:-.8,d:1.2},proxy)
       if(!proxy){
         for(const [n,[a,b]] of [[-12,-9.3],[-4.8,-2],[5.1,7.2]].entries())
-          garden(a,b,rand,key(item.seed>>>0,'countryside/garden/'+n))
+          garden(a,b,key(item.seed>>>0,'countryside/garden/'+n))
       }
       if(stream(key(item.seed>>>0,'countryside/hamlet-pole'))()<.8){
         // A concrete utility pole marks the lane without blocking it.
@@ -240,11 +250,11 @@ export function countryGround(item,proxy=false){
     for(const p of plots){
       if(p.grove){
         rect(p.a,p.b,p.c,p.d,0,0x6e8041,M.moss)
-        if(!proxy)meadow(p,rand,false,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
+        if(!proxy)meadow(p,false,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
       }else if(p.shed){
         rect(p.a,p.b,p.c,p.d,0,0x79844f,M.moss)
         pump(p,proxy)
-        if(!proxy)meadow(p,rand,true,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
+        if(!proxy)meadow(p,true,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
       }else{
         bank(p)
         if(!proxy){

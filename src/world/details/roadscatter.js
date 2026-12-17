@@ -1,4 +1,5 @@
 import {TAU,local,seeded,rand,pick,vary,triangle,quad,box} from '../geometry.js'
+import {scatterFootprint} from '../footprints.js'
 
 const litter=[0xa48349,0x816139,0xb59250,0x887a43,0x88853c,0x75642b,0x94723c,0x806043,0x777c39]
 // The centre fold sits above two curled margins. The stem and the lowest
@@ -46,17 +47,11 @@ function wrapper(){
   }
 }
 
-// Conservative ground footprints in each asset's own frame. Avoid spreading
-// into wells, under the shop entrance or across the feet of parked cycles.
-const feet={tree:[.72,.72],lamp:[.21,.21],bench:[1.06,.32],planters:[1.1,.45],
-  shop:[5.35,3.78],iceCart:[1.18,.58],bicycle:[.95,.29],washStand:[1.2,.62],
-  brickStores:[4.4,2.12],bikeShed:[3.8,1.41],notice:[1.06,.28]}
-
 export function roadScatter(lane,context,surfaceHeight,drains=[]){
   const c=Math.cos(lane.yaw??0),s=Math.sin(lane.yaw??0)
   const obstacles=[]
   for(const asset of context){
-    const size=asset.type==='house'?[(asset.slots??7)*1.8,(asset.depth??9.4)*.5+.58]:feet[asset.type]
+    const size=scatterFootprint(asset)
     if(size)obstacles.push({x:asset.x,z:asset.z,c:Math.cos(asset.yaw??0),s:Math.sin(asset.yaw??0),size})
   }
   const placed=[]

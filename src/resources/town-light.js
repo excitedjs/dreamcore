@@ -19,7 +19,8 @@ function texture(data,w,h,d){
 function blockers({collision=[],levels=[]}){
   const top=new Float32Array(N*N),solid=new Uint32Array(F*F)
   const ao=new Uint8Array(contactSize*contactSize).fill(255)
-  function stamp(x,y,z,w,h,d,c=1,s=0){
+  function stamp(x,y,z,w,h,d,c=1,s=0,occlude=1){
+    if(occlude===0)return
     const lo=y-h,hi=y+h
     // Water safety volumes extend far below grade. Low paving is the receiver.
     if(hi<.12||(lo<-.5&&hi<1.3&&w*d>5))return
@@ -100,9 +101,10 @@ function lamps(data,solid,lights){
   for(const [lx,y,lz,power,kind=0] of lights){
     // Keep a pendant below its own eave when their separation is smaller
     // than half a voxel. Only bias the traced source if it quantised solid.
-    const cell=Math.floor((lx+N/2)*3)+Math.floor((lz+N/2)*3)*F
+    const lu=Math.floor((lx+N/2)*3),lv=Math.floor((lz+N/2)*3)
     const layer=Math.round((y-.29)/.75)
-    const ly=y-(layer>=0&&layer<32&&(solid[cell]&(1<<layer))?.09:0)
+    const inSolid=lu>=0&&lu<F&&lv>=0&&lv<F&&layer>=0&&layer<32&&(solid[lu+lv*F]&(1<<layer))
+    const ly=y-(inSolid?.09:0)
     const r=4+4.7*power
     const left=Math.max(0,Math.ceil(lx-r+81.5)),right=Math.min(W-1,Math.floor(lx+r+81.5))
     const low=Math.max(0,Math.ceil((ly-r-.29)/.75)),high=Math.min(H-1,Math.floor((ly+r-.29)/.75))
@@ -116,7 +118,7 @@ function lamps(data,solid,lights){
       for(let n=0;n<steps;n++){
         const t=n/steps,u=Math.floor((x+pad+.5+dx*t)*3),v=Math.floor((z+pad+.5+dz*t)*3)
         const h=Math.floor(j+.5+dy*t/.75)
-        if(h>=0&&h<32&&(solid[u+v*F]&(1<<h))){blocked=true;break}
+        if(u>=0&&u<F&&v>=0&&v<F&&h>=0&&h<32&&(solid[u+v*F]&(1<<h))){blocked=true;break}
       }
       if(blocked)continue
       const cone=kind===0?.19+.81*clamp(.62+.52*dy):1

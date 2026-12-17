@@ -87,8 +87,11 @@ function forkMesh(paths,step,r,col,paint){
   }
   for(let j=0;j<queue.length;j++){
     const i=queue[j]
+    const x=i%X,y=Math.floor(i/X)%Y,z=Math.floor(i/slab)
     for(const u of [-1,1])for(const v of [-1,1]){
-      fix(i,u,v*X);fix(i,u,v*slab);fix(i,u*X,v*slab)
+      if(x+u>=0&&x+u<X&&y+v>=0&&y+v<Y)fix(i,u,v*X)
+      if(x+u>=0&&x+u<X&&z+v>=0&&z+v<Z)fix(i,u,v*slab)
+      if(y+u>=0&&y+u<Y&&z+v>=0&&z+v<Z)fix(i,u*X,v*slab)
     }
   }
   // Surface nets. Put one vertex in every sign-changing cell at the
@@ -128,12 +131,12 @@ function forkMesh(paths,step,r,col,paint){
       cells[i]=pos.length
       pos.push([px+ripple*n[0],py+ripple*n[1],pz+ripple*n[2]])
       normals.push(n)
-      if((b<0)!==s)emit(i,X,slab,s)
-      if((c<0)!==s)emit(i,slab,1,s)
-      if((e<0)!==s)emit(i,1,X,s)
+      if((b<0)!==s&&y>0&&z>0)emit(i,X,slab,s)
+      if((c<0)!==s&&z>0&&x>0)emit(i,slab,1,s)
+      if((e<0)!==s&&x>0&&y>0)emit(i,1,X,s)
     }
   }
-  woodMesh(pos,normals,index,col,paint,true)
+  if(pos.length)woodMesh(pos,normals,index,col,paint,true)
 }
 
 // Adjacent tapered sections share their whole ring. The frame is transported

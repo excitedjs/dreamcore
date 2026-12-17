@@ -399,7 +399,7 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
             panel(k*(gap*.5+.29),.5+j*.48,.458,.2,.11,M.tile,identity.frame)
         })
         panel(0,3.375,.756,1.048,.396,'enter')
-        panel(2.657,2.126,.063,.68,.437,family?'unit'+num:'no'+(num%9))
+        panel(2.657,2.126,.063,.68,.437,family?'unit'+(num%64):'no'+(num%9))
         panel(-2.59,1.647,.077,.674,.514,'notice',0xe4dac2)
         box(-1.051,2.834,1.012,.171,.158,.171,0xecd4a2,-1,3,4)
         light(-1,2.65,1.073,.77)
@@ -418,7 +418,7 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
         if(!far)box(0,y+2.975,.045,depth,.084,.121,identity?.band??0xc3bba5,7)
       }
       if(!far){
-        panel(0,h-2,.072,1.572,.967,family?'unit'+num:'no'+(num%9))
+        panel(0,h-2,.072,1.572,.967,family?'unit'+(num%64):'no'+(num%9))
         column(-.92,.09,.104,.067,h+.1,0x695e47,10)
         column(1.023,.09,.104,.05,h+.1,0x817b6d,10)
       }

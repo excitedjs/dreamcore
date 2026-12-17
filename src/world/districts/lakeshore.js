@@ -5,10 +5,17 @@ import {key,stream} from '../world-seed.js'
 const SIZE=36,STEP=1.5,WATER=-.48,DECK=.08
 const clamp=(v,a,b)=>Math.max(a,Math.min(b,v))
 const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)}
+const shapeCache=new Map()
 function shape(seed){
-  const r=stream(key(seed>>>0,'lake shape'))
-  return {cx:108+r(-3,3),cz:90+r(-3,3),rx:r(70,75),rz:r(50,55),
+  const k=seed>>>0
+  const hit=shapeCache.get(k)
+  if(hit)return hit
+  const r=stream(key(k,'lake shape'))
+  const s={cx:108+r(-3,3),cz:90+r(-3,3),rx:r(70,75),rz:r(50,55),
     a:r(0,TAU),b:r(0,TAU),c:r(0,TAU)}
+  if(shapeCache.size>=16)shapeCache.delete(shapeCache.keys().next().value)
+  shapeCache.set(k,s)
+  return s
 }
 function distance(s,x,z){
   const dx=x-s.cx,dz=z-s.cz,a=Math.atan2(dz/s.rz,dx/s.rx)
@@ -93,7 +100,7 @@ function barrier(x,z,w,d,j,ox,oz){
   const left=x-w/2,right=x+w/2,back=z-d/2,front=z+d/2
   const a=Math.max(left,j.start-.4),b=Math.min(right,j.end)
   const c=Math.max(back,j.z-j.half-.42),e=Math.min(front,j.z+j.half+.42)
-  const emit=(l,r,p,q)=>{if(r-l>.001&&q-p>.001)solid((l+r)/2-ox,.15,(p+q)/2-oz,r-l,1.4,q-p)}
+  const emit=(l,r,p,q)=>{if(r-l>.001&&q-p>.001)solid((l+r)/2-ox,.15,(p+q)/2-oz,r-l,1.4,q-p,false)}
   if(a>=b||c>=e){emit(left,right,back,front);return}
   emit(left,a,back,front);emit(b,right,back,front)
   emit(a,b,back,c);emit(a,b,e,front)

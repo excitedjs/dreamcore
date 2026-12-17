@@ -46,10 +46,13 @@ export function riverProfile(seed,globalZ){
 }
 
 // Interpolate the very same stations used to tessellate the visible banks.
-function station(seed,row,z){
+function stationTable(seed,row){
+  return Array.from({length:49},(_,i)=>riverProfile(seed,row*36+i*step))
+}
+function sampleStation(table,z){
   const n=Math.min(47,Math.max(0,Math.floor((z+edge)/step)))
-  const a=-edge+n*step,t=clamp((z-a)/step,0,1)
-  const A=riverProfile(seed,row*36+18+a),B=riverProfile(seed,row*36+18+a+step)
+  const t=clamp((z+edge-n*step)/step,0,1)
+  const A=table[n],B=table[n+1]
   return [A[0]+(B[0]-A[0])*t,A[1]+(B[1]-A[1])*t]
 }
 function slopeHeight(x,left,right){
@@ -111,7 +114,8 @@ export function riverBelt(item,proxy=false){
   // The column seed controls shared shore shape. A row seed then addresses
   // independent roles and individual sites, so edits to one cannot move another.
   const rowSeed=key(seed,`river:${row}`),role=name=>key(rowSeed,name)
-  const outline=z=>station(seed,row,z)
+  const table=stationTable(seed,row)
+  const outline=z=>sampleStation(table,z)
   const terrain=(x,z)=>{
     if(Math.abs(x)>edge||Math.abs(z)>edge)return null
     if(north>0&&z<=roadEnd)return base+road
@@ -143,12 +147,14 @@ export function riverBelt(item,proxy=false){
     if(!proxy&&!(north>0&&b<=roadEnd+1e-8)){
       // Overlap adjacent volumes slightly, but never occupy the outer bank path.
       const left=clamp(Math.min(l,L)-.08,-15.45,15.45),right=clamp(Math.max(r,R)+.08,-15.45,15.45)
-      solid((left+right)/2,.35,(a+b)/2,right-left,2.1,b-a)
+      solid((left+right)/2,.35,(a+b)/2,right-left,2.1,b-a,false)
     }
   }
   if(north>0){
-    // Flat road matches neighbouring roads at both x edges and the tile seam.
-    flat(0,road,-edge+north/2,36,north,0x696865,M.asphalt,FX.wet)
+    // Flat road matches neighbouring urban roads in UV phase and wetness datum.
+    const uvScale=13/36
+    quad([-edge,road,-edge+north],[edge,road,-edge+north],[edge,road,-edge],[-edge,road,-edge],
+      0x696865,M.asphalt,FX.wet,road,[-edge*uvScale,-edge*uvScale,edge*uvScale,(-edge+north)*uvScale])
     const [l0,r0]=outline(-edge),[l1,r1]=outline(roadEnd)
     const left=Math.max(-15.45,Math.min(l0,l1)-.4),right=Math.min(15.45,Math.max(r0,r1)+.4)
     const width=right-left,center=(left+right)/2

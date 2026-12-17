@@ -1,4 +1,4 @@
-import {TAU,local,box,quad,column,panel} from '../geometry.js'
+import {TAU,FX,local,box,quad,column,panel} from '../geometry.js'
 
 // The city is visual scenery only: no collision volumes or changes to estate access.
 // A private generator keeps the remainder of the world independent of its layout.
@@ -29,7 +29,7 @@ export function skyline(){
   function facade(w,h,d,family){
     const eps=.035, y0=.55,y1=h-.5
     const draw=(width,depth,yaw)=>local(0,0,0,yaw,()=>{
-      quad([-width/2,y0,depth/2+eps],[width/2,y0,depth/2+eps],[width/2,y1,depth/2+eps],[-width/2,y1,depth/2+eps],0xffffff,-1,13,family,[0,0,width,y1-y0])
+      quad([-width/2,y0,depth/2+eps],[width/2,y0,depth/2+eps],[width/2,y1,depth/2+eps],[-width/2,y1,depth/2+eps],0xffffff,-1,FX.skyline,family,[0,0,width,y1-y0])
     })
     draw(w,d,0);draw(w,d,Math.PI);draw(d,w,Math.PI/2);draw(d,w,-Math.PI/2)
   }

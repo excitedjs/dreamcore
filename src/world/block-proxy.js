@@ -5,6 +5,8 @@ import {waterTower} from './districts/water-tower.js'
 import {countryGround} from './districts/countryside.js'
 import {riverBelt} from './districts/river-belt.js'
 import {key,stream} from './world-seed.js'
+import {componentKey,property} from './household.js'
+import {treeSeed} from './vegetation/stand.js'
 import {houseFinish,estateIdentity} from './districts/houses.js'
 import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
 import {shopLayout} from './districts/highstreet.js'
@@ -66,14 +68,18 @@ function ground({lots}){
       if(horizontal)road(A,B,P,O);else road(B,A,O,P)
       if(rt||ru){
         const C=p(t,0),D=p(u,0),E=p(u,ru),F=p(t,rt)
-        if(horizontal)quad(C,D,E,F,0x8a8780,M.stone,FX.wet)
-        else quad(D,C,F,E,0x8a8780,M.stone,FX.wet)
-        face(F,E)
+        if(horizontal){
+          quad(C,D,E,F,0x8a8780,M.stone,FX.wet)
+          face(E,F)
+        }else{
+          quad(D,C,F,E,0x8a8780,M.stone,FX.wet)
+          face(F,E)
+        }
       }
     }
   }
-  if(north)street(true,back,a,east,west,eastRoad)
-  if(west)street(false,a,back,south,north,southRoad)
+  if(north)street(true,back,a,east,west||!!lot.westTaper,eastRoad||!!lot.eastTaper)
+  if(west)street(false,a,back,south,north||!!lot.northTaper,southRoad||!!lot.southTaper)
 }
 
 function roof(w,d,h,rise,tint=0x565854){
@@ -130,7 +136,7 @@ function house({slots=7,levels=4,depth=9.4,num=0,family,seed}){
     local(s*w/2,0,0,s*Q,()=>{
       for(let k=0;k<levels;k++)for(const side of [-1,1])
         windowPane(side*2.92,3.05*k+1.73,.07,1.57,1.47)
-      panel(0,h-2,.08,1.57,.97,family!==undefined?'unit'+num:'no'+num%9)
+      panel(0,h-2,.08,1.57,.97,family!=null?'unit'+(num%64):'no'+num%9)
     })
     if(family==null)for(const t of [-1,1])box(s*w*.281,h+1.12,t*2.745,.65,1.4,.64,0x9d8d74,M.brick)
   }
@@ -155,27 +161,32 @@ function cottage({width,style}){
 }
 
 function shops(item){
-  const {width:w,levels,style,sign}=item,{wall,mat,paint,opening}=shopLayout(item)
-  const pitch=2.98,h=4.22+(levels-1)*pitch
+  const {width:w,levels,style,sign,family,seed,variant}=item,{wall,mat,paint,opening}=shopLayout(item)
+  const structure=family==null?null:componentKey(seed,'flat structure')
+  const pitch=structure===null?2.98:property(structure,'floor pitch')(2.85,3.1),h=4.22+(levels-1)*pitch
   box(0,h/2,0,w-.16,h,7,wall,mat,FX.wall)
-  panel(0,1.38,3.56,opening,2.66,'shelf',0x817c73,FX.shop,.38)
+  if(variant==='shutter')panel(0,1.38,3.56,opening,2.66,M.shutter,0x8f928b)
+  else panel(0,1.38,3.56,opening,2.66,'shelf',0x817c73,FX.shop,.38)
   panel(0,3.53,3.79,w-.34,1.29,sign??'street'+style,0xe4ddc9,FX.neon,.63)
   const a=w/2-.27
   quad([-a,2.34,4.9],[a,2.34,4.9],[a,2.8,3.5],[-a,2.8,3.5],paint,M.paint,FX.canvas)
   panel(0,2.24,4.9,w-.54,.2,M.paint,paint,FX.canvas)
-  const n=Math.max(2,Math.round(w/3.18)),span=w/n,bay=Math.floor(rand(0,n))
+  const n=Math.max(2,Math.round(w/3.18)),span=w/n
+  const bay=Math.floor(structure===null?rand(0,n):property(structure,'kitchen bay')(0,n))
+  const hasBay=(structure===null?rand():property(structure,'bay presence')())<.53
   for(let i=0;i<n;i++)for(let k=1;k<levels;k++){
     const x=(i+.5-n/2)*span,y=4.22+(k-1)*pitch
-    const out=i===bay||rand()<.21
+    const out=(hasBay||k===1)&&i===bay
     if(out)box(x,y+1.46,3.98,span-.68,2.51,.96,0x9e9279,M.brick,FX.wall)
     windowPane(x,y+1.75,out?4.52:3.55,Math.min(2.18,span-.85),1.52)
     local(0,0,-3.55,PI,()=>windowPane(-x,y+1.75,0,1.61,1.36))
   }
   box(0,h+.12,0,w,.25,7.35,0xa19c90,M.stone)
-  if(rand()<.48)roof(w-.1,7.22,h+.25,rand(.76,1.26),0x65645b)
+  const roofDraw=family==null?rand:stream(componentKey(seed,'roof'))
+  if(roofDraw()<.48)roof(w-.1,7.22,h+.25,roofDraw(.76,1.26),0x65645b)
   else{
     panel(0,h+.49,3.48,w-.08,.52,mat,wall)
-    if(rand()<.79)box(w*pick([-.22,.22]),h+1.24,1.73,w*.41,2.01,2.6,0x9b8475,M.brick)
+    if(roofDraw()<.79)box(w*(roofDraw()<.5?-.22:.22),h+1.24,1.73,w*.41,2.01,2.6,0x9b8475,M.brick)
   }
 }
 
@@ -219,7 +230,7 @@ const forms={
 }
 function tree({height=7,width=1,species='plane'}){
   const [min,max,reach]=forms[species],age=rand(.859,1.165),h=height*rand(min,max)
-  const phase=rand(0,TAU),spread=Math.min(1.4,h*reach*width*age),slender=species==='poplar'
+  const phase=rand(0,TAU),spread=Math.min(2.1,h*reach*width*age),slender=species==='poplar'
   const tint=vary(slender?0x738641:0x63753c),fork=[0,h*.245,0]
   rod([0,0,0],[0,h*.75,0],height*.024,0x70634f,M.bark,5,height*.008,0,0,false)
   for(let i=0;i<6;i++){
@@ -337,7 +348,7 @@ export function blockProxy(plan){
   return seeded(0,()=>{
     begin()
     for(const item of plan){
-      const {type,x,y=0,z,yaw=0,seed}=item
+      const {type,x,y=0,z,yaw=0,seed=treeSeed(x,z)}=item
       if(Object.hasOwn(models,type))seeded(seed,()=>local(x,y,z,yaw,()=>models[type](item)))
     }
     const world=finish(),meshes=world.meshes
