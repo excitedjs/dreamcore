@@ -30,7 +30,6 @@ vec4 cloudsAt(vec3 dir){
 // the cloud layer, about 1.5 km above the estate. Use the same projection for
 // the visible sky and the source of a directional light anywhere in the world.
 vec3 cloudDirection(vec3 origin,vec3 ray){
-  if(uDistrict.z>0.)origin.xz-=uEye.xz;
   vec2 q=(origin.xz*ray.y-origin.y*ray.xz)/1490.;
   return normalize(ray+vec3(q.x,0.,q.y)*smoothstep(.008,.086,ray.y));
 }
@@ -41,7 +40,8 @@ float sunTransmission(vec3 p){
   if(uQuality>2.5&&shade.x>.018&&shade.x<.987){
     // Filter the solar disc at cloud edges. The cone greatly reduces
     // shimmer in the shadows of thin, moving clouds.
-    vec3 a=normalize(cross(ray,vec3(.0,1.,.0)))*.00424;
+    vec3 up=abs(ray.y)<.999?vec3(0.,1.,0.):vec3(1.,0.,0.);
+    vec3 a=normalize(cross(ray,up))*.00424;
     vec3 b=cross(ray,a);
     shade=.36*shade+.16*(cloudsAt(ray+a).rg+cloudsAt(ray-a).rg+
                          cloudsAt(ray+b).rg+cloudsAt(ray-b).rg);

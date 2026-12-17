@@ -48,7 +48,9 @@ void main(){
   vec3 p=viewAt(uv,z);
   vec3 dx=best(pointAt(uv+vec2(pixel.x,0.))-p,p-pointAt(uv-vec2(pixel.x,0.)));
   vec3 dy=best(pointAt(uv+vec2(0.,pixel.y))-p,p-pointAt(uv-vec2(0.,pixel.y)));
-  vec3 n=normalize(cross(dx,dy));
+  vec3 cr=cross(dx,dy);
+  float cr2=dot(cr,cr);
+  vec3 n=cr2>1.e-12?cr*inversesqrt(cr2):vec3(0.,0.,1.);
   float radius=min(2.35,.88+.031*z);
   float scale=min(uQuality>2.5?188.:96.,.5*uProj*radius*uSize.y/z);
   float ao=0.;

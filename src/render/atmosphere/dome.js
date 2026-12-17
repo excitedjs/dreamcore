@@ -35,10 +35,11 @@ export class Dome {
   }
   configure(){
     const q=this.quality=this.view.quality
-    this.size=[912,1536,2304,3072][q]
+    const maxSize=this.view.r.capabilities.maxTextureSize
+    this.size=Math.min(maxSize,[912,1536,2304,3072][q])
     this.count=[32,56,76,94][q]
     this.rows=[38,48,63,84][q]
-    const initial=[512,737,964,1296][q]
+    const initial=Math.min(maxSize,[512,737,964,1296][q])
     this.small.setSize(initial,initial)
     for(const t of [this.work,...this.tiles])t.setSize(this.size,this.size)
   }
@@ -66,6 +67,10 @@ export class Dome {
   }
   refresh(s,full=false){
     if(this.quality!==this.view.quality)this.configure()
+    else if(!full&&this.small.width<=8){
+      const initial=Math.min(this.view.r.capabilities.maxTextureSize,[512,737,964,1296][this.quality])
+      this.small.setSize(initial,initial)
+    }
     this.setConditions(s,full?this.count:[21,31,37,51][this.quality])
     const target=full?this.tiles[0]:this.small
     if(full){
@@ -100,8 +105,14 @@ export class Dome {
       this.last=this.front
       this.front=this.next
       this.next=this.tiles.find(t=>t!==this.front&&t!==this.last)
+      if(this.last!==this.small&&this.front!==this.small&&this.small.width>8)this.small.setSize(8,8)
       this.part=0
     }
     this.publish(this.part/this.rows)
+  }
+  dispose(){
+    this.small.dispose();this.work.dispose()
+    for(const t of this.tiles)t.dispose()
+    this.shader.dispose();this.resolve.dispose()
   }
 }

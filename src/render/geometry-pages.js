@@ -157,6 +157,7 @@ function createPage(node, material) {
   const items=node.run??(node.children ? node.items.filter((_,i)=>i%2===0) : node.items)
   const {data,index}=node.mesh, map=new Map()
   const v=new Float32Array(node.vertexCount*STRIDE), ao=new Uint8Array(node.vertexCount)
+  if(!node.visibility)ao.fill(255)
   const ix=node.vertexCount>65535?new Uint32Array(node.indexCount):new Uint16Array(node.indexCount)
   let offset=0
   eachIndex(items,node.mesh.runs??index,source=>{
@@ -164,7 +165,7 @@ function createPage(node, material) {
     if (target===undefined) {
       target=map.size; map.set(source,target)
       v.set(data.subarray(source*STRIDE,(source+1)*STRIDE),target*STRIDE)
-      ao[target]=node.visibility[source]
+      if(node.visibility)ao[target]=node.visibility[source]
     }
     ix[offset++]=target
   })
@@ -177,7 +178,10 @@ function createPage(node, material) {
   geometry.boundingSphere=geometry.boundingBox.getBoundingSphere(new T.Sphere())
   const object=new T.Mesh(geometry,material)
   object.matrixAutoUpdate=false
-  if(node.mesh.offset)object.matrix.makeTranslation(...node.mesh.offset)
+  if(node.mesh.offset){
+    object.matrix.makeTranslation(...node.mesh.offset)
+    object.matrixWorldNeedsUpdate=true
+  }
   object.visible=false
   return {object,bytes:v.byteLength+ix.byteLength+ao.byteLength}
 }
@@ -219,13 +223,10 @@ export class GeometryPages {
     }
     const keep=mesh=>offsets.has(mesh)
     for(const node of this.resident)if(!keep(node.mesh))this.evict(node)
-    this.sources=this.sources.filter(({mesh})=>keep(mesh))
     this.roots=this.roots.filter(({mesh})=>keep(mesh))
     for(const mesh of offsets.keys()){
       if(!mesh.offset&&mesh.tree){
-        const visibility=new Uint8Array(mesh.data.length/STRIDE).fill(255)
-        this.sources.push({mesh,visibility})
-        this.roots.push(unpackTree(mesh,visibility,mesh.tree))
+        this.roots.push(unpackTree(mesh,null,mesh.tree))
         delete mesh.tree
         mesh.offset=[0,0,0]
       }
@@ -355,8 +356,10 @@ export class GeometryPages {
     for(const node of requests) {
       if(node.object || stats.uploads>=limits.uploads || node.estimatedBytes>limits.bytes) continue
       // Never construct a page until it has room. Protect displayed fallbacks.
-      candidates=victims().filter(n=>!protectedPages.has(n))
-      while((stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) && candidates.length) this.evict(candidates.shift())
+      if(stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) {
+        candidates=victims().filter(n=>!protectedPages.has(n))
+        while((stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) && candidates.length) this.evict(candidates.shift())
+      }
       if(stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) continue
       const page=createPage(node,this.material)
       node.object=page.object; node.bytes=page.bytes; node.last=this.frame

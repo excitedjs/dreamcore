@@ -1,6 +1,8 @@
 const WIDTH = 2048
 const MAX_HEIGHT = 2048
-export const MAX_PRIMITIVES = 790_000
+// Guaranteed safe ceiling for 2048x2048 RGBA32UI: worst-case 2-record leaves
+// take 2 node texels + 4 record texels per primitive (680k * 6 = 4.08M < 4.19M).
+export const MAX_PRIMITIVES = 680_000
 const MAX_DEPTH = 27
 const LEAF_SIZE = 4
 const LEAF_FLAG = 0x80000000

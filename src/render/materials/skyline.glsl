@@ -3,7 +3,7 @@ void skylineFacade(vec2 uv, float family, inout vec3 albedo, inout float emissio
   bool factory=family>1.5;
   vec2 pitch=factory?vec2(3.8,3.7):vec2(3.1,3.05);
   vec2 cell=floor(uv/pitch), f=fract(uv/pitch);
-  float id=fract(sin(dot(cell,vec2(127.1,311.7))+family*37.7)*43758.5453);
+  float id=hash(cell+vec2(family*37.7,family*19.3));
   vec3 wall=factory?vec3(.64,.59,.51):mix(vec3(.71,.69,.63),vec3(.75,.72,.65),family);
   // Larger horizontal factory glazing; residential windows sit within plaster.
   vec2 lo=factory?vec2(.10,.23):vec2(.20,.23);

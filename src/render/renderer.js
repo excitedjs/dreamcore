@@ -56,8 +56,8 @@ function target(depth=false,shadow=false,size=8,count=1){
 // A skipped pass (such as near shadows at quality 0) may
 // still have its depth sampler bound. Give the new framebuffer its own
 // storage even if the old depth texture was uploaded without its colour target.
-function resizeWithDepth(rt,w,h,uniform){
-  if(rt.width===w&&rt.height===h)return
+function resizeWithDepth(rt,w,h,uniform,force=false){
+  if(!force&&rt.width===w&&rt.height===h)return
   const old=rt.depthTexture
   rt.setSize(w,h)
   old.dispose()
@@ -122,15 +122,17 @@ export class View{
     this.rayField.texture.magFilter=this.rayField.texture.minFilter=T.NearestFilter
     this.rayWorld=new RayWorld(data)
     this.aerial=target();this.ambient=target();this.bloom=target();this.small=target();this.mix=target()
+    this.ambient.texture.minFilter=this.ambient.texture.magFilter=T.NearestFilter
     this.wideBloom=Array.from({length:4},()=>target())
     this.softBloom=Array.from({length:3},()=>target())
     this.history=target();this.film=target();this.stableVP=M4();this.previousEye=V3();this.previousRot=new T.Quaternion()
     this.temporal=true;this.samples=0;this.lastHour=-1
     this.roof=target(true,false,1024)
-    this.shadow=target(true,true,Math.min(r.capabilities.maxTextureSize,[2048,3072,4096,6144][quality]))
-    this.detailShadow=target(true,true,[8,1536,2048,3072][quality])
+    const maxTex=r.capabilities.maxTextureSize
+    this.shadow=target(true,true,Math.min(maxTex,[2048,3072,4096,6144][quality]))
+    this.detailShadow=target(true,true,Math.min(maxTex,[8,1536,2048,3072][quality]))
     this.quality=quality;this.scale=1
-    this.floatTargets=r.extensions.has('EXT_color_buffer_float')
+    this.floatTargets=r.extensions.has('EXT_color_buffer_float')||r.extensions.has('EXT_color_buffer_half_float')
     const {visibility,...maps}=tex
     this.contacts=(data.contacts??[]).map(row=>({row,distance:0}))
     this.closeContacts=[]
@@ -191,7 +193,8 @@ export class View{
     if(data.blocks)this.placeBlocks(data)
     // Dispose while the lost context still owns its VAOs. Running dispose
     // after restoration would try to delete stale handles in the new context.
-    r.domElement.addEventListener('webglcontextlost',()=>this.pages.reset())
+    this._onContextLost=()=>this.pages.reset()
+    r.domElement.addEventListener('webglcontextlost',this._onContextLost)
     this.lamps=new Practicals(this,data)
     this.motion=new Motion(this.scene,data.clocks,u)
     this.pass=(target,mat)=>{
@@ -240,23 +243,61 @@ export class View{
     this.baseBlocks=next
     this.pages.moveBlocks(offsets)
   }
-  replaceTown(data,maps){
+  replaceTown(data,maps,shift=null){
     this.placeBlocks(data)
     for(const key of ['uIrr','uSunBounce','uContact']){
-      this.u[key].value.dispose()
+      this.u[key].value?.dispose()
       this.u[key].value=maps[key]
     }
     this.contacts=data.contacts.map(row=>({row,distance:0}))
     this.closeContacts.length=0
-    this.lamps.dispose()
-    this.lamps=new Practicals(this,data)
-    this.rayWorld.texture?.dispose()
+    this.lamps.replaceLights(data,shift)
+    this.motion.setClocks(data.clocks??[])
+    this.rayWorld.dispose()
     this.rayWorld=new RayWorld(data)
     this.rayAttempted=false
     this.u.uRayTree.value=null
     this.lastLight.set(0,0,0)
-    this.lastHour=-1
+    if(shift){
+      const [dx,dz]=shift
+      this.previousEye.x-=dx;this.previousEye.z-=dz
+      this.nearCenter.x-=dx;this.nearCenter.z-=dz
+      this.stableVP.multiply(M4().makeTranslation(dx,0,dz))
+    }else{
+      this.resetHistory()
+    }
     this.roofDirty=true
+  }
+  setRays(rays){
+    this.rayWorld.dispose()
+    this.rayWorld=new RayWorld({rays})
+    this.rayAttempted=false
+    this.u.uRayTree.value=null
+    this.prepareRays()
+  }
+  resetHistory(){
+    this.lastHour=-1
+    this.samples=0
+  }
+  dispose(){
+    this.r.domElement.removeEventListener('webglcontextlost',this._onContextLost)
+    this.pages.dispose()
+    this.lamps.dispose()
+    this.motion.dispose()
+    this.dome.dispose()
+    this.rayWorld.dispose()
+    for(const obj of this.static){this.scene.remove(obj);obj.geometry.dispose()}
+    this.static=[]
+    for(const rt of [this.main,this.localGI,this.rayField,this.aerial,this.ambient,this.bloom,this.small,this.mix,
+      this.history,this.film,this.roof,this.shadow,this.detailShadow,...this.wideBloom,...this.softBloom]){
+      rt.depthTexture?.dispose()
+      rt.dispose()
+    }
+    for(const mat of [this.atmosphere,this.surface,this.screenShader,this.worldShader,this.preDepth,this.occluder,
+      this.sky,this.ao,this.diffusePass,this.motionResolve,this.halo,this.gauss,this.filter,this.grade,this.fastGrade,this.finish]){
+      mat.dispose()
+    }
+    this.screenQuad.geometry.dispose()
   }
   // Keep the few centimetre-scale contacts near the eye. The broader
   // occlusion field still serves all surfaces beyond the first six metres.
@@ -319,15 +360,18 @@ export class View{
   setQuality(q){
     this.quality=q;this.scale=1
     this.u.uQuality.value=q
-    const size=Math.min(this.r.capabilities.maxTextureSize,[2048,3072,4096,6144][q])
-    const near=[8,1536,2048,3072][q]
+    const maxTex=this.r.capabilities.maxTextureSize
+    const size=Math.min(maxTex,[2048,3072,4096,6144][q])
+    const near=Math.min(maxTex,[8,1536,2048,3072][q])
     if(near!==this.detailShadow.width){
       resizeWithDepth(this.detailShadow,near,near,this.u.uNearShadow)
       this.u.uNearRes.value=near
       this.lastLight.set(0,0,0)
     }
     if(size!==this.shadow.width){
+      const aliased=this.u.uPracticalAtlas?.value===this.u.uShadow.value
       resizeWithDepth(this.shadow,size,size,this.u.uShadow)
+      if(aliased)this.u.uPracticalAtlas.value=this.u.uShadow.value
       this.lastLight.set(0,0,0)
       this.u.uShadowRes.value=size
     }
@@ -341,10 +385,12 @@ export class View{
     const quality=this.quality
     const hdr=quality===3&&this.floatTargets
     const type=hdr?T.HalfFloatType:T.UnsignedByteType
+    let mainReset=false
     for(const rt of [this.main,this.mix,this.history,this.film,this.bloom,this.small,this.aerial,...this.softBloom,...this.wideBloom]){
       if(rt.texture.type!==type){
         rt.dispose()
         rt.texture.type=type
+        if(rt===this.main)mainReset=true
       }
     }
     const pixelCap=[1080000,2350000,4200000,8294400][quality]
@@ -352,7 +398,7 @@ export class View{
     const limit=Math.min(this.r.capabilities.maxTextureSize,this.r.getContext().getParameter(this.r.getContext().MAX_RENDERBUFFER_SIZE))
     const pr=Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
-    resizeWithDepth(this.main,w,h,this.u.uDepth);this.mix.setSize(w,h)
+    resizeWithDepth(this.main,w,h,this.u.uDepth,mainReset);this.mix.setSize(w,h)
     this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
     const aoRatio=[.42,.57,.7375,.65][quality]
     // Bound both the number of outgoing rays and worst-case traversal work.
@@ -410,11 +456,15 @@ export class View{
     multiplyVP(mat,camera)
     this.r.setRenderTarget(target)
     this.r.clear(true,true,true)
-    for(const obj of this.scene.children)if(obj.material!==this.surface)obj.visible=false
+    const hidden=[]
+    for(const obj of this.scene.children)if(obj.material!==this.surface){
+      hidden.push([obj,obj.visible])
+      obj.visible=false
+    }
     this.scene.overrideMaterial=this.occluder
     this.r.render(this.scene,camera)
     this.scene.overrideMaterial=null
-    for(const obj of this.scene.children)if(obj.material!==this.surface)obj.visible=true
+    for(const [obj,visible] of hidden)obj.visible=visible
   }
   cameraPass(cam,target){
     const r=this.r,u=this.u

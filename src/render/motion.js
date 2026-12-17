@@ -35,10 +35,11 @@ function drops(u){
       vec2 glow=textureLod(uIrr,(p+vec3(82.,.085,82.))/vec3(164.,25.5,164.),0.).zw;
       vLight=(vec3(1.,.72,.39)*glow.x*glow.x+vec3(.68,.94,.83)*glow.y*glow.y)*uLamps;
       vec3 c=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
-      float roof=texture(uRoof,c.xy).r;
+      bool inRoof=max(abs(c.x-.5),abs(c.y-.5))<=.499&&c.z>=0.&&c.z<=1.;
+      float roof=inRoof?texture(uRoof,c.xy).r:1.;
       float dist=length(p-uEye);
       float w=smoothstep(.347,1.546,dist)*(1.-smoothstep(11.,16.,dist));
-      vAlpha=w*(.128+.193*v)*uRain*step(c.z-.001,roof)*(1.-.27*position.y);
+      vAlpha=w*(.128+.193*v)*uRain*(inRoof?step(c.z-.001,roof):1.)*(1.-.27*position.y);
       gl_Position=uVP*vec4(p,1.);
     }`,`
     in float vAlpha;
@@ -71,8 +72,9 @@ function splashes(u){
       vec2 seed=vec2(hash(key),hash(key.yx+.873));
       vec2 point=mod(seed*22.-uEye.xz,22.)+uEye.xz-11.;
       vec3 top=(uRoofVP*vec4(point.x,.0,point.y,1.)).xyz*.5+.5;
-      float depth=textureLod(uRoof,top.xy,0.).r;
-      float y=(top.z-depth)/(-.5*uRoofVP[1][2]);
+      bool inRoof=max(abs(top.x-.5),abs(top.y-.5))<=.499;
+      float depth=inRoof?textureLod(uRoof,top.xy,0.).r:top.z;
+      float y=inRoof?(top.z-depth)/(-.5*uRoofVP[1][2]):0.;
       float h=hash(vec2(i,j+6.41));
       float t=fract(cycle)*.369;
       float angle=h*PI*2.;
@@ -109,7 +111,12 @@ function pollen(u){
       vec3 p=vec3(hash(vec2(i,4.)),hash(vec2(i,6.)),hash(vec2(i,7.)));
       float t=uTime*.321;
       vec3 a=vec3(143.,5.71,148.);
-      p=p*a-vec3(71.5,-.37,74.);
+      if(uDistrict.z>0.){
+        vec3 range=vec3(38.,5.71,38.);
+        p=mod(p*range-vec3(uEye.x,0.,uEye.z),range)+vec3(uEye.x-19.,.37,uEye.z-19.);
+      }else{
+        p=p*a-vec3(71.5,-.37,74.);
+      }
       p+=vec3(sin(t+i)*.631,.439*sin(1.2*t+i),cos(t+i*.371)*.84);
       float d=length(p-uEye);
       float v=hash(vec2(i,9.));
@@ -144,7 +151,8 @@ function swifts(u){
       float i=position.x;
       float phase=.135*uTime-.58+i*.052;
       float r=17.+12.*hash(vec2(i,2.));
-      vec3 p=vec3(r*sin(phase),14.+6.*hash(vec2(i,14.))+sin(phase*2.+i),-27.+r*cos(phase));
+      vec2 center=uDistrict.z>0.?uEye.xz+vec2(0.,-18.):vec2(0.,-27.);
+      vec3 p=vec3(center.x+r*sin(phase),14.+6.*hash(vec2(i,14.))+sin(phase*2.+i),center.y+r*cos(phase));
       float f=sin(uTime*10.6+3.7*i);
       float flap=.17+f*smoothstep(-.5,.56,sin(.74*uTime+i))*.953;
       float bank=.262+.22*sin(.717*uTime+i);
@@ -160,24 +168,40 @@ function swifts(u){
 }
 export class Motion{
   constructor(scene,clocks,u){
+    this.scene=scene;this.u=u
     this.rain=new T.Group();this.rain.add(drops(u),splashes(u));this.dust=pollen(u);this.birds=swifts(u)
     scene.add(this.rain,this.dust,this.birds)
+    this.handMaterial=shader(u,'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+      'void main(){frag=vec4(.129,.127,.117,0.);}')
+    this.hands=[]
+    this.setClocks(clocks)
+  }
+  setClocks(clocks=[]){
+    for(const [hand] of this.hands){
+      this.scene.remove(hand)
+      hand.geometry.dispose()
+    }
     this.hands=[]
     for(const [x,y,z,a,r] of clocks){
       for(let i=0;i<2;i++){
         const h=r*(i?.75:.536),w=r*(i?.046:.071)
         const g=new T.BoxGeometry(w,h,.012)
         g.translate(0,h*.37,.03+.013*i)
-        // The static surface material expects world coordinates. Use a tiny local shader for hands instead.
-        const m=shader(u,'void main(){gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-          'void main(){frag=vec4(.129,.127,.117,0.);}')
-        const hand=new T.Mesh(g,m)
+        const hand=new T.Mesh(g,this.handMaterial)
         hand.position.set(x,y,z)
         hand.rotation.order='YXZ';hand.rotation.y=a
-        scene.add(hand)
+        this.scene.add(hand)
         this.hands.push([hand,i])
       }
     }
+  }
+  dispose(){
+    this.setClocks([])
+    this.handMaterial.dispose()
+    for(const child of this.rain.children){child.geometry.dispose();child.material.dispose()}
+    this.dust.geometry.dispose();this.dust.material.dispose()
+    this.birds.geometry.dispose();this.birds.material.dispose()
+    this.scene.remove(this.rain,this.dust,this.birds)
   }
   update(s){
     this.rain.visible=s.rain>.006

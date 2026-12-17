@@ -10,7 +10,8 @@ import {buildRayTree,MAX_PRIMITIVES as LIMIT} from './raytree.js'
 //   UVb, UVc, smooth normal (foliage), UV density in cycles per metre
 const half=T.DataUtils.toHalfFloat
 const pack=(x,y)=>half(x)|(half(y)<<16)
-const atlasUV=(x,y)=>Math.round(x*65535)|(Math.round(y*65535)<<16)
+const clamp01=x=>Math.max(0,Math.min(1,x))
+const atlasUV=(x,y)=>Math.round(clamp01(x)*65535)|(Math.round(clamp01(y)*65535)<<16)
 const byte=x=>Math.max(0,Math.min(255,Math.round(x*255)))
 const rgb=(x,y,z)=>byte(x)|(byte(y)<<8)|(byte(z)<<16)
 const flags=(mat,fx,k)=>(mat+3)|(fx<<8)|(half(k)<<16)
@@ -45,10 +46,16 @@ export function rayPrimitives(world,room=196608){
       let a=ix[j]*stride,b=ix[j+1]*stride,c=ix[j+2]*stride
       if(leaf){
         const wide=p[a+14]===0
-        const right=ix[j+2]-ix[j]===(wide?6:5)
+        const first=ix[j]
+        let end=j+3,max=Math.max(ix[j],ix[j+1],ix[j+2])
+        while(end<ix.length&&ix[end]<=max){
+          max=Math.max(max,ix[end],ix[end+1],ix[end+2]);end+=3
+        }
+        const vCount=max-first+1
+        const right=ix[j+2]-first===(wide?6:vCount===5?4:5)
         b=a+2*stride
-        c=a+(right?(wide?8:6):(wide?5:3))*stride
-        j+=wide?9:6
+        c=a+(right?(vCount-1):(wide?5:vCount===5?3:3))*stride
+        j=end-3
       }
       // One proxy per section for secondary rays. Exclude the narrow brick
       // joints and the water itself so a reflected ray cannot hit its origin.
@@ -99,7 +106,7 @@ export function rayPrimitives(world,room=196608){
       commit(x0-dx,Math.min(y,y+k,y+n,endY),z0-dz,x1+dx,Math.max(y,y+k,y+n,endY),z1+dz)
     }
   }
-  const p=world.rayWood
+  const p=world.rayWood??[]
   for(let a=0;a<p.length;a+=10){
     const x=p[a],y=p[a+1],z=p[a+2],X=p[a+3],Y=p[a+4],Z=p[a+5]
     const r=p[a+6],R=p[a+7],col=p[a+8]
@@ -118,19 +125,26 @@ export function rayPrimitives(world,room=196608){
 
 function rayTree(world){
   const {words,bounds,count}=rayPrimitives(world)
-  return buildRayTree(words,bounds,count)
+  return count?buildRayTree(words,bounds,count):null
 }
 
 export class RayWorld{
   constructor(world){
-    this.source=world.rays??{meshes:world.meshes,rayWood:world.rayWood}
+    this.source=world.rays!==undefined?world.rays:{meshes:world.meshes,rayWood:world.rayWood??[]}
     this.texture=null
+  }
+  dispose(){
+    this.texture?.dispose()
+    this.texture=null
+    this.source=null
   }
   // Build just once, never on a camera move, and never on the low setting.
   prepare(maxSize){
     if(!this.source||maxSize<2048)return this.texture
     try{
-      const {data,width,height}=this.source.data?this.source:rayTree(this.source)
+      const built=this.source.data?this.source:rayTree(this.source)
+      if(!built){this.source=null;return null}
+      const {data,width,height}=built
       const texture=new T.DataTexture(data,width,height,T.RGBAIntegerFormat,T.UnsignedIntType)
       texture.internalFormat='RGBA32UI'
       texture.magFilter=texture.minFilter=T.NearestFilter

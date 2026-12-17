@@ -54,10 +54,10 @@ vec3 shadeHit(RayHit hit,vec3 p,vec3 d){
   }
   indirect+=(vec3(1.,.533,.216)*ir.z+vec3(.824,.968,.849)*ir.w)*(.019+1.102*uLamps);
   float nl=sat(dot(N,uLight));
-  bool leaf=fx==4||fx==21;
+  bool leaf=fx==4||fx==5||fx==15||fx==21;
   float vis=(leaf||nl>0.)?reflectedShadow(p,N,nl):0.;
   if(leaf){
-    nl=.224+.674*nl+.61*max(0.,dot(-N,uLight));
+    nl=fx==21?.174+.736*nl+.61*max(0.,dot(-N,uLight)):fx==4?.279+.674*nl:.593;
     vis=.109+.891*vis;
   }
   vec3 direct=uKey*(vis*cloud);

@@ -80,6 +80,7 @@ float occlusion(vec3 pos,vec3 n,float diffuse,float dist){
 }
 float exposed(vec3 p){
   vec3 c=(uRoofVP*vec4(p,1.)).xyz*.5+.5;
+  if(max(abs(c.x-.5),abs(c.y-.5))>.499||c.z<0.||c.z>1.)return 1.;
   // A roof texel covers 16.6 cm. Filter the shelter decisions, not the
   // raw depths, so runoff under branches never steps in square patches.
   vec2 res=vec2(textureSize(uRoof,0));
@@ -110,19 +111,27 @@ void main(){
   vec2 de=dFdx(vEdge.xy),df=dFdy(vEdge.xy);
   float pixel=max(length(dx),length(dy));
   if(fx==22){
-    vec3 geo=normalize(cross(dx,dy));
-    if(abs(geo.y)<.5)N=face=dot(geo,V)<0.?-geo:geo;
+    vec3 cr=cross(dx,dy);
+    float cr2=dot(cr,cr);
+    if(cr2>1.e-12){
+      vec3 geo=cr*inversesqrt(cr2);
+      if(abs(geo.y)<.5)N=face=dot(geo,V)<0.?-geo:geo;
+    }
   }
   if(fx==16){
-    N=face=normalize(cross(dx,dy));
-    if(dot(N,V)<0.)N=face=-N;
+    vec3 cr=cross(dx,dy);
+    float cr2=dot(cr,cr);
+    if(cr2>1.e-12){
+      N=face=cr*inversesqrt(cr2);
+      if(dot(N,V)<0.)N=face=-N;
+    }
     float selvage=smoothstep(.913,.928,vEdge.y)*(1.-smoothstep(.951,.968,vEdge.y));
     float weave=.029*sin(vEdge.x*31.3+emission);
     albedo*=1.+weave-.189*selvage;
   }
   if(fx==19&&emission>.0){
     rough=barkSample(site,dx,dy,face,dist,emission,albedo,N).z;
-  }else if(mat>=0){
+  }else if(mat>=0&&mat<18){
     mat3 frame=basis(face,dx,dy,du,dv);
     vec4 ns=materialSample(mat,vUv,du,dv,site,V*frame,dist,albedo);
     // White glazed housing uses the tile relief with a plain glaze.
@@ -290,7 +299,7 @@ void main(){
       if(puddle>0.){
         lift=clamp(round(h/WATER_STEP),0.,31.);
         vec3 hit=atWaterline(p,V,lift*WATER_STEP);
-        waterN=waterNormal(hit.xz,dist,.69*puddle+.31*deep,false);
+        waterN=waterNormal(hit.xz+(site.xz-p.xz),dist,.69*puddle+.31*deep,false);
         // Bend the thin film around exposed grit and masonry. The centre
         // of the puddle reflects independently of the normal of the bed.
         float lip=(1.-smoothstep(.001,.006,depth))*puddle;
@@ -403,7 +412,7 @@ void main(){
   else if(fx==9)color+=base*(emission+.107)*(.23+.77*uDay);
   else if(fx==12)color+=base*emission*(.126+.671*uLamps);
   else if(fx==7){
-    color=basin(p,V,dist,pixel,shadow,localLight);
+    color=basin(site,V,dist,pixel,shadow,localLight);
     micro=1.;
   }
   if(p.y<.875&&dist<66.&&max(abs(p.x),abs(p.z))<81.8){
@@ -432,7 +441,7 @@ void main(){
   if(uReflect>.5){
     if(fx==7||micro>.002){
       bool pool=fx==7;
-      vec3 surface=path&&puddle>0.?waterN:waterNormal(p.xz,dist,micro,pool);
+      vec3 surface=path&&puddle>0.?waterN:waterNormal(site.xz,dist,micro,pool);
       float edge=pow5(1.-sat(dot(V,surface)));
       float blur=pool?.032:mix(.324,.049,micro)+uRain*.049;
       amount=pool?.169+.798*edge:micro*(.082+.822*edge);

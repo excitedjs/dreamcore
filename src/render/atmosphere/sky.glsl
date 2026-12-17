@@ -46,7 +46,8 @@ vec3 stars(vec3 v){
 }
 vec3 addMoon(vec3 sky,vec3 v){
   float md=dot(v,uMoon),mr=.0098;
-  vec3 right=normalize(cross(uMoon,vec3(0.,1.,0.)));
+  vec3 up=abs(uMoon.y)<.999?vec3(0.,1.,0.):vec3(1.,0.,0.);
+  vec3 right=normalize(cross(uMoon,up));
   vec3 top=cross(right,uMoon);
   vec2 q=vec2(dot(v,right),dot(v,top))/mr;
   float r=length(q);

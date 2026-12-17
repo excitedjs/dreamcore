@@ -79,11 +79,12 @@ void testPrimitive(uint address,vec3 origin,vec3 d,float eyeRange,float cone,ino
   float param=unpackHalf2x16(b.w).y;
   uvec4 info=recordAt(address+3u);
   if(fx==21&&uQuality>1.5){
-    // Intersect the wind-deformed triangle. The BVH already encloses the
-    // swept leaf, so neither the topology nor the texture needs rebuilding.
-    vec2 root=windOffset(start,leafPower(param,unpackHalf2x16(c.w).y),uTime,uRain);
-    vec2 tipB=windOffset(start+e,leafPower(param,unpackHalf2x16(info.x).y),uTime,uRain);
-    vec2 tipC=windOffset(start+f,leafPower(param,unpackHalf2x16(info.y).y),uTime,uRain);
+    // Intersect the wind-deformed triangle. Match scene.vert's world-anchored
+    // wind phase so reflections stay in sync across block seams and rebases.
+    vec3 windShift=vec3(uDistrict.x,0.,uDistrict.y);
+    vec2 root=windOffset(start+windShift,leafPower(param,unpackHalf2x16(c.w).y),uTime,uRain);
+    vec2 tipB=windOffset(start+e+windShift,leafPower(param,unpackHalf2x16(info.x).y),uTime,uRain);
+    vec2 tipC=windOffset(start+f+windShift,leafPower(param,unpackHalf2x16(info.y).y),uTime,uRain);
     rel.xz-=root;
     e.xz+=tipB-root;
     f.xz+=tipC-root;
@@ -150,9 +151,13 @@ bool traceGeometry(vec3 origin,vec3 d,float eyeRange,float cone,out RayHit hit,o
   uvec3 pending[28];
   int depth=0;
   for(int visit=0;visit<192;visit++){
-    // A queued node can still hide a closer occluder. Only publish a
-    // closest hit once all siblings with cheaper entry distances are done.
-    if(visit>=uNodeLimit){complete=false;return false;}
+    // If budget is reached, retain any closest hit already found instead of
+    // punching a bright sky hole through dense foliage; only fall back on miss.
+    if(visit>=uNodeLimit){
+      if(hit.fx>=0)break;
+      complete=false;
+      return false;
+    }
     if((links.y&0x80000000u)!=0u){
       int amount=int(links.y&255u);
       for(int i=0;i<4;i++){
