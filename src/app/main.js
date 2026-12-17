@@ -7,8 +7,9 @@ import {blockSize} from '../world/town.js'
 import {townMaps} from '../resources/town-light.js'
 import {resources} from '../resources/loader.js'
 import {makeWorld} from '../world/create-world.js'
-import {Walker,landmarks} from '../simulation/navigation.js'
-import {neighborhood,edge,townSeed,townRoads} from '../world/neighborhood.js'
+import {Walker,landmarks as authoredLandmarks} from '../simulation/navigation.js'
+import {neighborhood,edge,townSeed} from '../world/neighborhood.js'
+import {mapFootprint} from '../world/footprints.js'
 import {Atmosphere,weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
 import {Soundscape} from '../simulation/sound.js'
 
@@ -24,9 +25,12 @@ const mapExtent=edge+2
 const mapPercent=value=>clamp((value+mapExtent)/(2*mapExtent)*100,0,100)
 let stream,view,walker,renderer,playing=false,opened='',drag=null,locked=false
 let unlocking=false,lockAfterUnlock=false,panelOpener=null
-let autoQuality=true,active=false,pendingPhoto=false,sounding=false
+let autoQuality=true,active=false,pendingPhoto=false,sounding=false,audioSeq=0,mapDirty=true
 let fps=0,count=0,slowFrames=0,fastFrames=0,attemptedHigh=0,lastMeasure=0,lastTime=0
 let contextPending=false,lostTimer=0,readyOnce=false
+const activeLandmarks=()=>stream?stream.landmarks:authoredLandmarks
+const activeRoads=()=>stream?stream.roads:null
+const activeMapItems=()=>stream?stream.mapItems:neighborhood
 const startQ=touch?0:1
 const by=(key,fn)=>document.querySelectorAll('[data-'+key+']').forEach(el=>fn(el,+el.dataset[key]))
 const toggle=(key,n)=>by(key,(el,v)=>{
@@ -125,10 +129,12 @@ function panel(name='',trigger=document.activeElement){
     $(name).scrollTop=0
     $(name).querySelector('.close').focus({preventScroll:true})
     if(name==='mapPanel'){
+      if(mapDirty)mapLabels()
       if(stream)mapMode(false)
       requestAnimationFrame(placeMapLabels)
     }
   }else{
+    $('countyMap')._atlasCleanup?.()
     const target=panelOpener?.isConnected&&!panelOpener.closest('[hidden],[inert]')?panelOpener:canvas
     panelOpener=null
     target.focus({preventScroll:true})
@@ -142,28 +148,39 @@ function dismissPanel(){
   panel()
 }
 function go(i){
-  if(!landmarks[i])return
+  const stops=activeLandmarks()
+  if(!stops[i])return
   const fromMap=opened==='mapPanel'
   setPlaying()
   if(opened)panel()
   if(stream){stream.home=false;stream.destination=null}
-  walker.go(i);updatePanel()
+  walker.go(i);view.resetHistory();updatePanel()
   $('tips').classList.remove('show')
-  notify(landmarks[i][0],'place')
+  notify(stops[i][0],'place')
   if(fromMap)requestMouse()
 }
 function fly(){
-  walker.fly();updatePanel()
+  const landing=walker.flying
+  walker.fly()
+  if(landing)view.resetHistory()
+  updatePanel()
   notify(walker.flying?(touch?'飞行中，点右下角升降':'飞行中　 E 上升　 Q 下降　 F 落地'):'已切换为步行')
 }
-async function audio(on){
-  try{
-    sounding=!!(await sound.setEnabled(on))
-  }catch{sounding=false}
+function syncSoundUI(){
   $('sound').querySelector('use').setAttribute('href',sounding?'#i-sound':'#i-muted')
   $('sound').classList.toggle('on',sounding);$('sound').setAttribute('aria-pressed',String(sounding))
   $('sound').title=(sounding?'关闭':'开启')+'环境声 (B)'
   $('ambient').checked=sounding
+}
+async function audio(on){
+  const seq=++audioSeq
+  let ok=false
+  try{
+    ok=!!(await sound.setEnabled(on))
+  }catch{ok=false}
+  if(seq!==audioSeq)return
+  sounding=ok
+  syncSoundUI()
   if(on&&!sounding)notify('未能开启声音，请在浏览器里允许播放音频。')
   else notify(sounding?'已开启环境声':'已静音')
 }
@@ -188,7 +205,8 @@ function capture(){
   canvas.toBlob(blob=>{
     if(!blob){notify('未能保存，请重试');return}
     const url=URL.createObjectURL(blob),a=document.createElement('a')
-    a.href=url;a.download='夏日回声-'+landmarks[closest()][0]+'-'+clockText(state.hour).replace(':','')+'.png'
+    const place=activeLandmarks()[closest()]?.[0]??'街景'
+    a.href=url;a.download='夏日回声-'+place+'-'+clockText(state.hour).replace(':','')+'.png'
     a.click();setTimeout(()=>URL.revokeObjectURL(url),8000)
     $('flash').animate([{opacity:.53},{opacity:0}],{duration:360})
     notify('已生成无界面照片')
@@ -196,7 +214,7 @@ function capture(){
 }
 function closest(){
   let best=0,min=1e6
-  landmarks.forEach(([,p],i)=>{
+  activeLandmarks().forEach(([,p],i)=>{
     const d=(p[0]-walker.x)**2+(p[2]-walker.z)**2
     if(d<min){min=d;best=i}
   })
@@ -217,7 +235,7 @@ function seedControls(){
     // Replace the fragment so Back cannot silently change the seed of a running scene.
     const url=new URL(location.href)
     url.hash=seed===null?(__WORLD__?'dongfeng':''):'seed='+seed
-    history.replaceState(history.state,'',url)
+    try{history.replaceState(history.state,'',url)}catch{location.hash=url.hash}
     location.reload()
   }
   input.oninput=()=>{
@@ -252,10 +270,11 @@ function drawMap(){
   }
   const road=(d,width,stroke='#fff5dc')=>add('path',{d,fill:'none',stroke,'stroke-width':width,'stroke-linecap':'butt'})
   add('rect',{x:-mapExtent,y:-mapExtent,width:2*mapExtent,height:2*mapExtent,fill:'#d8cead'})
-  if(townRoads){
-    for(const p of neighborhood){
+  const roads=activeRoads(),items=activeMapItems(),stops=activeLandmarks()
+  if(roads){
+    for(const p of items){
       if(p.type==='countryGround'||p.type==='riverBelt'){
-        const transform='translate('+p.x+' '+p.z+') rotate('+(-p.yaw*180/Math.PI)+')'
+        const transform='translate('+p.x+' '+p.z+') rotate('+(-(p.yaw??0)*180/Math.PI)+')'
         add('rect',{x:-18,y:-18,width:36,height:36,fill:p.village?'#c2be91':'#b4bd8c',transform})
         if(p.type==='riverBelt'){
           const points=[]
@@ -267,7 +286,7 @@ function drawMap(){
         }
       }
       if(p.type==='lakeshore'){
-        const transform='translate('+p.x+' '+p.z+') rotate('+(-p.yaw*180/Math.PI)+')'
+        const transform='translate('+p.x+' '+p.z+') rotate('+(-(p.yaw??0)*180/Math.PI)+')'
         add('rect',{x:-18,y:-18,width:36,height:36,fill:'#b4bd8c',transform})
         let water=''
         for(let n=0;n<36;n++){
@@ -283,7 +302,7 @@ function drawMap(){
       if(p.type==='waterTower')add('circle',{cx:p.x,cy:p.z,r:3.8,fill:'#906654'})
     }
     // Draw all kerbs first to keep intersecting roads continuous.
-    for(const pad of [.56,0])for(const {x,z,width,length} of townRoads){
+    for(const pad of [.56,0])for(const {x,z,width,length} of roads){
       add('rect',{x:x-width/2-pad,y:z-length/2-pad,width:width+pad*2,height:length+pad*2,fill:pad?'#ac956f':'#fff5dc'})
     }
   }else{
@@ -301,9 +320,8 @@ function drawMap(){
       road(`M49 ${z}H65`,width)
     }
   }
-  const footprints={estateGate:[14.8,1.12],marketArch:[6,.6],yardScene:[3.6,1.8],shop:[9.6,6.36],bikeShed:[7.6,2.74],brickStores:[8.76,4.24],
-    marketStall:[3.8,2.6],marketTent:[4.1,3.36],busStop:[6.8,2.2],textileMill:[56,20],arcadeCorner:[17,14]}
-  for(const {type,x,z,yaw=0,slots,depth,width:w} of neighborhood){
+  for(const item of items){
+    const {type,x,z,yaw=0}=item
     if(type==='tree'){
       add('circle',{cx:x,cy:z,r:1.18,fill:'#85996e'})
       continue
@@ -313,18 +331,19 @@ function drawMap(){
         transform:`translate(${x} ${z}) rotate(${-yaw*180/Math.PI})`})
       continue
     }
-    const size=type==='house'?[slots*3.6,depth]:type==='highStreet'?[w??10,7]:
-      type==='oldLaneHouse'?[w??8,5.5]:type==='patchedWall'?[w??6,.48]:footprints[type]
+    const size=mapFootprint(item)
     if(!size)continue
     const [width,height]=size
     const fill=type==='house'?'#bd9576':type==='marketStall'||type==='marketTent'?'#b9603c':type==='textileMill'?'#9e7e71':'#ac7957'
     const style={fill,stroke:'#92775d','stroke-width':.35,transform:`translate(${x} ${z}) rotate(${-yaw*180/Math.PI})`}
-    if(type==='arcadeCorner')add('path',{d:'M-8.5 -7H8.5V3A4 4 0 0 1 4.5 7H-8.5Z',...style})
-    else add('rect',{x:-width/2,y:-height/2,width,height,...style})
+    if(type==='arcadeCorner'){
+      const hw=width/2,hh=height/2
+      add('path',{d:`M${-hw} ${-hh}H${hw}V${hh-4}A4 4 0 0 1 ${hw-4} ${hh}H${-hw}Z`,...style})
+    }else add('rect',{x:-width/2,y:-height/2,width,height,...style})
   }
-  const leaders=landmarks.map(([,p])=>add('line',{x1:p[0],y1:p[2],x2:p[0],y2:p[2],
+  const leaders=stops.map(([,p])=>add('line',{x1:p[0],y1:p[2],x2:p[0],y2:p[2],
     stroke:'#3d4c43','stroke-width':1,'vector-effect':'non-scaling-stroke'}))
-  for(const [,point] of landmarks)add('circle',{cx:point[0],cy:point[2],r:.95,fill:'#264b47',stroke:'#fff5dc','stroke-width':.4})
+  for(const [,point] of stops)add('circle',{cx:point[0],cy:point[2],r:.95,fill:'#264b47',stroke:'#fff5dc','stroke-width':.4})
   return leaders
 }
 function placeMapLabels(){
@@ -334,7 +353,7 @@ function placeMapLabels(){
   const pinX=clamp(px(walker.x),15,size-15),pinY=clamp(px(walker.z),15,size-15)
   $('pin').style.cssText=`left:${pinX}px;top:${pinY}px;transform:translate(-50%,-50%) rotate(${-walker.yaw}rad)`
   const occupied=[[pinX-12,pinY-12,pinX+12,pinY+12]]
-  const dots=landmarks.map(([,p])=>[px(p[0]),px(p[2])])
+  const dots=activeLandmarks().map(([,p])=>[px(p[0]),px(p[2])])
   for(const button of map.querySelectorAll('.maplabel')){
     const [x,z]=button.mapPoint, width=button.offsetWidth, height=button.offsetHeight
     const anchorX=px(x),anchorY=px(z)
@@ -374,6 +393,7 @@ function mapMode(far){
       notify('去往'+stop.label+'…','place',5000)
     })
   }else{
+    $('countyMap')._atlasCleanup?.()
     mapCoordinates()
     requestAnimationFrame(placeMapLabels)
   }
@@ -383,11 +403,13 @@ function mapCoordinates(){
   $('mapNote').textContent='当前位置 ('+x+', '+z+') 米　·　地图随你移动　·　Home 回到起点'
 }
 function mapLabels(){
+  mapDirty=false
+  const stops=activeLandmarks()
   $('mapDrawing').replaceChildren()
   for(const label of $('map').querySelectorAll('.maplabel'))label.remove()
-  if(landmarks.length<10)$('mapKeys').textContent='1 – '+landmarks.length
+  if(stops.length<10)$('mapKeys').textContent=stops.length?'1 – '+stops.length:'—'
   const leaders=drawMap()
-  for(const [i,[name,point]] of landmarks.entries()){
+  for(const [i,[name,point]] of stops.entries()){
     const button=document.createElement('button')
     button.className='maplabel';button.mapPoint=[point[0],point[2]];button.leader=leaders[i]
     if(i<10){
@@ -493,6 +515,7 @@ function controls(){
     if(locked&&!opened)walker.turn(e.movementX*.00232,e.movementY*.00232)
   })
   const stick=$('stick')
+  let stickId=null
   const joystick=e=>{
     const rect=stick.getBoundingClientRect()
     let a=e.clientX-rect.x-rect.width/2,b=e.clientY-rect.y-rect.height/2
@@ -500,22 +523,24 @@ function controls(){
     walker.stick=[a/len,b/len]
     stick.firstElementChild.style.transform='translate('+a/len*37+'px,'+b/len*37+'px)'
   }
-  stick.onpointerdown=e=>{stick.setPointerCapture(e.pointerId);joystick(e)}
-  stick.onpointermove=e=>{if(stick.hasPointerCapture(e.pointerId))joystick(e)}
-  stick.onlostpointercapture=()=>{walker.stick=[0,0];stick.firstElementChild.style.transform=''}
+  stick.onpointerdown=e=>{if(stickId!==null)return;stickId=e.pointerId;stick.setPointerCapture(e.pointerId);joystick(e)}
+  stick.onpointermove=e=>{if(e.pointerId===stickId)joystick(e)}
+  stick.onlostpointercapture=e=>{if(e.pointerId!==stickId)return;stickId=null;walker.stick=[0,0];stick.firstElementChild.style.transform=''}
   for(const button of $('flyKeys').children){
-    button.onpointerdown=e=>{button.setPointerCapture(e.pointerId);walker.keys.add(button.dataset.key)}
-    button.onlostpointercapture=()=>walker.keys.delete(button.dataset.key)
+    let activeId=null
+    button.onpointerdown=e=>{if(activeId!==null)return;activeId=e.pointerId;button.setPointerCapture(e.pointerId);walker.keys.add(button.dataset.key)}
+    button.onlostpointercapture=e=>{if(e.pointerId!==activeId)return;activeId=null;walker.keys.delete(button.dataset.key)}
   }
   const travel=['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space','ControlLeft','PageUp','PageDown']
   window.addEventListener('keydown',e=>{
-    if(e.metaKey||e.altKey||e.ctrlKey&&e.code!=='ControlLeft')return
     const c=e.code
+    const flyDescend=walker.flying&&walker.keys.has('ControlLeft')&&travel.includes(c)
+    if(e.metaKey||e.altKey||e.ctrlKey&&c!=='ControlLeft'&&!flyDescend)return
     if(opened&&c==='Tab'){
       e.preventDefault()
       const items=Array.from($(opened).querySelectorAll('button,input,summary')).filter(el=>!el.disabled&&el.getClientRects().length)
       const current=items.indexOf(document.activeElement),step=e.shiftKey?-1:1
-      const next=current<0?(e.shiftKey?items.at(-1):items[0]):items[(current+step+items.length)%items.length]
+      const next=current<0?(e.shiftKey?items[items.length-1]:items[0]):items[(current+step+items.length)%items.length]
       next?.focus()
       return
     }
@@ -558,11 +583,19 @@ function controls(){
   document.addEventListener('visibilitychange',()=>{
     lastTime=lastMeasure=0;count=0
     if(document.hidden){walker.stop();if(sounding)sound.setEnabled(false)}
-    else if(sounding)sound.setEnabled(true)
+    else if(sounding){
+      const seq=++audioSeq
+      sound.setEnabled(true).then(ok=>{
+        if(seq!==audioSeq)return
+        sounding=!!ok
+        syncSoundUI()
+      }).catch(()=>{if(seq===audioSeq){sounding=false;syncSoundUI()}})
+    }
   })
 }
-function fail(e){
+function fail(e,recoverable=false){
   active=false
+  if(!recoverable)stream?.dispose()
   console.error(e)
   loading.classList.remove('ready');loading.classList.add('error')
   status.textContent=e?.message?.includes('WebGL 2')?e.message:'画面未能载入。请下载完整的 HTML，用已开启硬件加速的新版 Chrome 或 Edge 打开。'
@@ -603,14 +636,20 @@ function loop(now){
     lastTime=now
     state.update(dt)
     walker.update(dt,view.camera)
-    const destination=stream?.destination
+    const destination=stream?.destination,goingHome=stream?.home
     if(stream&&stream.update(walker,view)){
-      mapLabels()
-      if(opened==='mapPanel')mapMode(false)
+      mapDirty=true
+      if(opened==='mapPanel'){
+        mapLabels()
+        mapMode(false)
+      }
     }
     if(destination&&!stream.destination){
       updatePanel()
       notify(destination.label,'place')
+    }else if(goingHome&&!stream.home){
+      updatePanel()
+      notify('已回到起点','place')
     }
     // A saved photograph gets the full resolution of the chosen preset,
     // even when adaptive scaling has reduced the interactive framebuffer.
@@ -620,26 +659,38 @@ function loop(now){
       view.settleGeometry()
     }
     view.render(state)
-    if(sounding)sound.update({time:state.time,hour:state.hour,rain:state.rain,cloud:state.cloud,mist:state.mist,
-      speed:walker.speed,flying:walker.flying,indoor:walker.indoor,x:walker.x,z:walker.z})
+    if(sounding){
+      const groves=stream?.trees?.length?nearestGroves(stream.trees,walker.x,walker.z):null
+      sound.update({time:state.time,hour:state.hour,rain:state.rain,cloud:state.cloud,mist:state.mist,
+        speed:walker.speed,flying:walker.flying,indoor:walker.indoor,x:walker.x,z:walker.z,yaw:walker.yaw,groves,seeded:!!stream})
+    }
     if(pendingPhoto){
       capture()
       if(scale<1){view.scale=scale;view.size(innerWidth,innerHeight)}
     }
     if(!readyOnce){
-      readyOnce=true;loading.classList.add('ready')
+      readyOnce=true;loading.classList.remove('error');retry.hidden=true;loading.classList.add('ready')
     }
     if(!locked||opened)updateClock()
     adaptive(now)
   }catch(e){if(!contextPending){fail(e);return}}
   requestAnimationFrame(loop)
 }
+function nearestGroves(trees,x,z){
+  const out=[]
+  for(const t of trees){
+    const d=(t[0]-x)**2+(t[1]-z)**2
+    if(out.length<3){out.push([d,t]);out.sort((a,b)=>a[0]-b[0])}
+    else if(d<out[2][0]){out[2]=[d,t];out.sort((a,b)=>a[0]-b[0])}
+  }
+  return out.map(p=>p[1])
+}
 async function start(){
   status.textContent='正在载入街景和光照…'
   const maps=resources(touch||navigator.deviceMemory<=4,townSeed===null)
   if(townSeed!==null){
     status.textContent='正在生成附近的街巷…'
-    stream=new TownStream(townSeed)
+    stream=new TownStream(townSeed,startQ>0)
   }
   const [data,tex]=await Promise.all([stream?stream.start():makeWorld(),maps])
   walker=new Walker(data)
@@ -652,12 +703,15 @@ async function start(){
     walker.stop();drag=null;release();updateLookHint()
     status.textContent='正在恢复画面…'
     loading.classList.remove('ready')
-    lostTimer=setTimeout(()=>{if(contextPending)fail(Error('Context unavailable'))},12500)
+    lostTimer=setTimeout(()=>{if(contextPending)fail(Error('Context unavailable'),true)},12500)
   })
   canvas.addEventListener('webglcontextrestored',()=>{
-    clearTimeout(lostTimer);contextPending=false;updateLookHint()
+    clearTimeout(lostTimer);contextPending=false
+    loading.classList.remove('error');retry.hidden=true
+    updateLookHint()
     if(view){view.restore();updateReflectionMode()}
     lastTime=0
+    if(view&&!active){active=true;requestAnimationFrame(loop)}
   })
   status.textContent='正在准备夏日的光影…'
   await new Promise(ok=>requestAnimationFrame(ok))

@@ -66,11 +66,17 @@ export function drawAtlas(canvas,container,stream,walker,travel){
     ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI)
     ctx.fillStyle=col;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#fff5d7';ctx.stroke()
   }
+  let base=null
+  canvas._atlasCleanup=()=>{
+    base=null
+    canvas.onclick=null
+    container.replaceChildren()
+  }
   const labels=[]
   function paint(code=''){
-    if(code)ctx.putImageData(base,0,0)
+    if(code&&base)ctx.putImageData(base,0,0)
     const placed=[]
-    for(const {label,u,v,code:id} of stops.toSorted((a,b)=>Number(b.code===code)-Number(a.code===code))){
+    for(const {label,u,v,code:id} of [...stops].sort((a,b)=>Number(b.code===code)-Number(a.code===code))){
       const x=X(u),y=Y(v)
       if(id!==code&&!['center','next','lake','village','bridge'].includes(id))continue
       if(x<15||x>W-15||y<16||y>H-16)continue
@@ -99,7 +105,7 @@ export function drawAtlas(canvas,container,stream,walker,travel){
     ctx.fillRect(25,H-25,scale*200/blockSize,4)
     ctx.fillText('200 米',25,H-45)
   }
-  const base=ctx.getImageData(0,0,W,H)
+  base=ctx.getImageData(0,0,W,H)
   paint()
   container.replaceChildren()
   for(const stop of stops){
@@ -118,7 +124,7 @@ export function drawAtlas(canvas,container,stream,walker,travel){
     const x=event.offsetX*W/canvas.clientWidth,y=event.offsetY*H/canvas.clientHeight
     const marker=labels.find(p=>Math.abs(x-p.tx)<=p.width/2&&Math.abs(y-p.ty)<=p.h/2)
     if(marker)return travel(stops.find(s=>s.code===marker.id))
-    const i=Math.round(left+x/scale),j=Math.round(top+y/scale)
+    const i=Math.floor(left+x/scale),j=Math.floor(top+y/scale)
     const [a,b]=toWorld(i,j),site=survey(seed,i,j)
     if(site.kind==='lake'){
       const lake=journeys(seed,...toWorld(site.lake.i-8,site.lake.j-3)).stops.find(p=>p.code==='lake')

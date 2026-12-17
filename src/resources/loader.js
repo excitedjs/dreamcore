@@ -4,13 +4,16 @@ import assets from 'virtual:assets'
 import {transformVolume,volumeLayout} from './volume-codec.js'
 import scales from '../../assets/materials.json' with {type:'json'}
 function image(key){
+  const name=key+'.webp'
+  const data=assets[name]
+  delete assets[name]
   const img=new Image()
-  img.src='data:image/webp;base64,'+assets[key+'.webp']
+  img.src='data:image/webp;base64,'+data
   return img.decode().then(()=>img)
 }
-async function texture(key,tile=false,ani=2,town=false){
+async function texture(key,tile=false,ani=2,town=false,compact=false){
   const img=await image(key)
-  const map=new T.Texture(town?paintPlates(img):img)
+  const map=new T.Texture(town?paintPlates(img,compact):img)
   map.flipY=false;map.anisotropy=ani
   if(tile)map.wrapS=T.RepeatWrapping
   map.needsUpdate=true
@@ -47,7 +50,9 @@ async function arrayTexture(name,size,count=scales.length){
   return atlas
 }
 async function inflate(name){
-  const v=atob(assets[name+'.gz'])
+  const file=name+'.gz'
+  const v=atob(assets[file])
+  delete assets[file]
   const payload=new Uint8Array(v.length)
   for(let i=0;i<v.length;i++)payload[i]=v.charCodeAt(i)
   const compressed=new Blob([payload]).stream()
@@ -120,7 +125,7 @@ function noise(){
   // Periodic, five-octave value noise. All water and weather use the same field.
   const size=512,n=new Uint8Array(size*size)
   let seed=1719
-  const random=()=> (seed=(Math.imul(seed,48271)>>>0))/4294967296
+  const random=()=>(seed=(Math.imul(seed,1664525)+1013904223)>>>0)/4294967296
   const data=new Float32Array(n.length)
   const smooth=a=>a*a*(3-2*a)
   for(const [freq,amp] of [[8,.47],[16,.242],[32,.16],[64,.073],[128,.037],[256,.018]]){
@@ -141,9 +146,12 @@ function noise(){
 // Runtime towns supply their own probe and ground fields. Leave the static
 // maps compressed in that case, including on a context restore.
 export async function resources(compact=false,useBake=true){
+  if(!useBake){
+    for(const unused of ['contact.webp','corners.gz','irradiance.gz','sunbounce.gz'])delete assets[unused]
+  }
   const [uMaps,uNorm,uIrr,uAtlas,uCloudVolume,uMoonTex,uContact,visibility,uSunBounce]=await Promise.all([
     arrayTexture('m',compact?640:1792),arrayTexture('n',compact?512:1344),useBake?irradiance():null,
-    texture('atlas',false,4,!useBake),cloudVolume(),texture('luna',true),
+    texture('atlas',false,4,!useBake,compact),cloudVolume(),texture('luna',true),
     useBake?texture('contact'):null,useBake?inflate('corners'):null,useBake?sunBounce():null
   ])
   return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uSunBounce,uAtlas,uCloudVolume,uMoonTex,uContact,uDither:dither(),uNoise:noise()}

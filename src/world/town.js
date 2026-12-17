@@ -80,18 +80,12 @@ export function compass(seed){
   }
 }
 
-// Entries are addressed from each lot's north-west corner. Inside an
-// estate its service passage remains walkable without an asphalt road.
-export function generateTown(seed,a=0,b=0){
-  const n=orientation(seed),c=cos[n],s=sin[n]
-  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw RangeError('Invalid town coordinates')
-  const plan=[],roads=[],lots=[],stops=[]
-  for(const {i,j,x,z,key} of addresses(a,b)){
-    const block=townBlock(seed,i,j)
-    for(const p of block.plan)plan.push({...p,x:p.x+x,z:p.z+z,cell:key})
-    for(const r of block.roads)roads.push({...r,x:r.x+x,z:r.z+z})
-    const lot=block.lots[0]
-    lots.push({...lot,x,z,angle:n*Math.PI/2})
+// Build sorted nearby landmarks from a set of {lot, name, x, z} block entries.
+// Shared by generateTown() and the streaming WindowBuilder so the main thread
+// never duplicates block planning on rebase.
+export function buildLandmarks(entries,seed,a=0,b=0){
+  const n=orientation(seed),c=cos[n],s=sin[n],stops=[]
+  for(const {lot,name:blockName,x,z} of entries){
     const {west,north,kind}=lot
     const rural=kind==='fields'||kind==='village'
     if((kind==='lake'||lot.parcel!==undefined)&&!lot.stop)continue
@@ -101,16 +95,53 @@ export function generateTown(seed,a=0,b=0){
     if(Math.max(Math.abs(X),Math.abs(Z))>(kind==='lake'?69:51))continue
     const dx=Math.round(X/blockSize),dz=Math.round(Z/blockSize)
     const origin=!(a+dx||b+dz)&&Math.hypot(X+a*36,Z+b*36)<5.4
-    const name=origin?'十字街':block.name
+    const name=origin?'十字街':blockName
     const [lookX,lookZ]=north?[18,3.6]:west?[3.6,18]:[12,9]
     stops.push({name,d:origin?-1:dx*dx+dz*dz,eye:[X,1.58,Z],
       target:[X+lookX*c+lookZ*s,2.32,Z+lookZ*c-lookX*s]})
   }
   const labels=new Map()
-  const landmarks=stops.sort((a,b)=>a.d-b.d).slice(0,9).map(({name,eye,target})=>{
+  return stops.sort((p,q)=>p.d-q.d).slice(0,9).map(({name,eye,target})=>{
     const number=(labels.get(name)??0)+1
     labels.set(name,number)
     return [number>1?name+'·'+number:name,eye,target]
   })
+}
+
+const mapTypes=new Set(['countryGround','riverBelt','lakeshore','waterTower','tree','estateGate',
+  'marketArch','yardScene','shop','bikeShed','brickStores','marketStall','marketTent','busStop',
+  'textileMill','arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
+
+export function mapDescriptor(p){
+  if(!mapTypes.has(p.type))return null
+  const out={type:p.type,x:p.x,z:p.z}
+  if(p.yaw)out.yaw=p.yaw
+  if(p.slots!==undefined)out.slots=p.slots
+  if(p.depth!==undefined)out.depth=p.depth
+  if(p.width!==undefined)out.width=p.width
+  if(p.type==='countryGround'||p.type==='riverBelt'||p.type==='lakeshore'){
+    out.seed=p.seed
+    if(p.row!==undefined)out.row=p.row
+    if(p.col!==undefined)out.col=p.col
+    if(p.village!==undefined)out.village=p.village
+  }
+  return out
+}
+
+// Entries are addressed from each lot's north-west corner. Inside an
+// estate its service passage remains walkable without an asphalt road.
+export function generateTown(seed,a=0,b=0){
+  const n=orientation(seed)
+  if(!Number.isSafeInteger(a)||!Number.isSafeInteger(b))throw RangeError('Invalid town coordinates')
+  const plan=[],roads=[],lots=[],entries=[]
+  for(const {i,j,x,z,key} of addresses(a,b)){
+    const block=townBlock(seed,i,j)
+    for(const p of block.plan)plan.push({...p,x:p.x+x,z:p.z+z,cell:key})
+    for(const r of block.roads)roads.push({...r,x:r.x+x,z:r.z+z})
+    const lot=block.lots[0]
+    lots.push({...lot,x,z,angle:n*Math.PI/2})
+    entries.push({lot,name:block.name,x,z})
+  }
+  const landmarks=buildLandmarks(entries,seed,a,b)
   return {version:townVersion,seed,plan,roads,lots,landmarks}
 }

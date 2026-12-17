@@ -1,4 +1,4 @@
-import {addresses,blockSize,farRing,nearRing,townBlock} from './town.js'
+import {addresses,blockSize,buildLandmarks,farRing,mapDescriptor,nearRing,townBlock} from './town.js'
 import {makeWorld} from './create-world.js'
 import {blockProxy} from './block-proxy.js'
 import {prepareBlockMesh} from '../render/geometry-pages.js'
@@ -22,14 +22,20 @@ function terrain(surfaces){
 }
 
 function meshBlock(seed,{i,j,full}){
-  const {plan}=townBlock(seed,i,j)
+  const {plan,roads,lots,name}=townBlock(seed,i,j)
   if(!full)return {tile:{meshes:blockProxy(plan).meshes}}
-  const world=makeWorld(plan)
+  const world=makeWorld(plan,plan,{diagnostics:false})
   const {meshes,collision,levels,lights,contacts,clocks}=world
   const tile={meshes,heights:terrain(world.surfaces)}
   const {words,bounds,count}=rayPrimitives(world,16384)
   const rays={words:words.slice(0,count*16),bounds:bounds.slice(0,count*6),count}
-  return {tile,collision,levels,lights,contacts,clocks,rays}
+  const mapItems=[],trees=[]
+  for(const p of plan){
+    const item=mapDescriptor(p)
+    if(item)mapItems.push(item)
+    if(p.type==='tree')trees.push([p.x,p.z])
+  }
+  return {tile,collision,levels,lights,contacts,clocks,rays,roads,lot:lots[0],name,mapItems,trees}
 }
 
 // BVH inputs stay in block space in the worker. Translate just the first
@@ -55,14 +61,22 @@ function reflections(parts){
   return buildRayTree(words,bounds,count)
 }
 
+const MAX_CACHE=28
+
 export class WindowBuilder{
   constructor(seed){
     this.seed=seed
     this.cache=new Map()
   }
-  build(a,b,resident){
-    const blocks=[],parts=[],keep=new Map(),known=new Set(resident)
+  touch(key,data){
+    this.cache.delete(key)
+    this.cache.set(key,data)
+    while(this.cache.size>MAX_CACHE)this.cache.delete(this.cache.keys().next().value)
+  }
+  build(a,b,resident,{needRays=true}={}){
+    const blocks=[],parts=[],known=new Set(resident)
     const metadata={collision:[],levels:[],lights:[],clocks:[],contacts:[]}
+    const roads=[],mapItems=[],trees=[],entries=[]
     const transfers=[]
     for(const address of addresses(a,b,farRing)){
       const {x,z,key,full}=address
@@ -80,18 +94,40 @@ export class WindowBuilder{
       }
       blocks.push({key,x,z,tile})
       if(!full)continue
-      keep.set(key,data)
+      this.touch(key,data)
       for(const field in metadata)for(const [u,y,v,...tail] of data[field]){
         metadata[field].push([x+u,y,z+v,...tail])
       }
+      for(const r of data.roads)roads.push({...r,x:x+r.x,z:z+r.z})
+      for(const item of data.mapItems)mapItems.push({...item,x:x+item.x,z:z+item.z})
+      for(const [tx,tz] of data.trees)trees.push([x+tx,z+tz])
+      entries.push({lot:data.lot,name:data.name,x,z})
       parts.push({rays:data.rays,x,z})
     }
-    this.cache=keep
+    const landmarks=buildLandmarks(entries,this.seed,a,b)
     const fields=townFields(metadata)
     for(const values of Object.values(fields))transfers.push(values.buffer)
-    const rays=reflections(parts.sort((a,b)=>a.x*a.x+a.z*a.z-b.x*b.x-b.z*b.z))
+    const rays=needRays?reflections(parts.sort((p,q)=>p.x*p.x+p.z*p.z-q.x*q.x-q.z*q.z)):null
     if(rays)transfers.push(rays.data.buffer)
-    const message={seed:this.seed,a,b,blocks,fields,rays,...metadata,travelLimit:nearRing*blockSize-2}
+    const message={seed:this.seed,a,b,blocks,fields,rays,raysPending:!needRays,
+      landmarks,roads,mapItems,trees,...metadata,travelLimit:nearRing*blockSize-2}
     return {message,transfers}
+  }
+  buildRays(a,b){
+    const parts=[]
+    for(const address of addresses(a,b,nearRing)){
+      const {x,z,key}=address
+      let data=this.cache.get(key)
+      if(!data){
+        const generated=meshBlock(this.seed,address)
+        delete generated.tile
+        data=generated
+        this.touch(key,data)
+      }
+      parts.push({rays:data.rays,x,z})
+    }
+    const rays=reflections(parts.sort((p,q)=>p.x*p.x+p.z*p.z-q.x*q.x-q.z*q.z))
+    const transfers=rays?[rays.data.buffer]:[]
+    return {message:{kind:'rays',seed:this.seed,a,b,rays},transfers}
   }
 }

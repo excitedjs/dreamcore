@@ -4,14 +4,14 @@ import {landmarks,edge} from '../world/neighborhood.js'
 export {landmarks}
 
 const EYE=1.58,RADIUS=.26
-const grid=(x,z)=>Math.floor(x/6)*100+Math.floor(z/6)
+const grid=(x,z)=>Math.floor(x/6)*4096+Math.floor(z/6)
 function spatialIndex(list,level){
   const index=new Map()
   for(const item of list){
     const [x,,z,w]=item
     const radius=Math.hypot(w,item[level?4:5])+.54
     for(let a=Math.floor((x-radius)/6);a<=Math.floor((x+radius)/6);a++)for(let b=Math.floor((z-radius)/6);b<=Math.floor((z+radius)/6);b++){
-      const key=a*100+b
+      const key=a*4096+b
       if(!index.has(key))index.set(key,[])
       index.get(key).push(item)
     }
@@ -21,24 +21,29 @@ function spatialIndex(list,level){
 export class Walker{
   constructor(world){
     this.speed=0;this.phase=0;this.keys=new Set();this.stick=[0,0]
+    this.landmarks=landmarks
     this.setWorld(world)
     this.go(0)
   }
-  setWorld({collision,levels,surfaces=[],travelLimit=edge}){
+  setWorld({collision,levels,surfaces=[],travelLimit=edge,landmarks:stops}){
     this.limit=travelLimit
     this.surfaces=surfaces
+    if(stops)this.landmarks=stops
     // A platform above stepping height also has an underside. Without this,
     // it would be possible to enter the concrete slab from the side.
     const slabs=levels.filter(p=>p[1]>.345&&!p[7]).map(([x,y,z,w,d,c,s])=>[x,y-.251,z,w,.091,d,c,s])
     this.walls=spatialIndex([...collision,...slabs],false);this.floors=spatialIndex(levels,true)
   }
   floor(x,z,cap){
-    let floor=-Infinity
+    let floor=-Infinity,covered=false
     for(const sample of this.surfaces){
       const y=sample(x,z)
-      if(y!=null&&y<=cap)floor=Math.max(floor,y)
+      if(y!=null){
+        covered=true
+        if(y<=cap)floor=Math.max(floor,y)
+      }
     }
-    if(floor===-Infinity)floor=0
+    if(!covered&&floor===-Infinity)floor=0
     for(const [a,y,b,w,d,c,s,rise] of this.floors.get(grid(x,z))||[]){
       const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
       if(Math.abs(xx)>w+.001||Math.abs(zz)>d+.001)continue
@@ -49,10 +54,11 @@ export class Walker{
   }
   resolve(x,z,feet){
     let y=this.floor(x,z,feet+.345)
-    for(let k=0;k<3;k++){
+    const refY=y===-Infinity?feet:y
+    for(let k=0;k<4;k++){
       let moved=false
       for(const [a,h,b,w,half,d,c,s] of this.walls.get(grid(x,z))||[]){
-        if(h-half>y+1.723||h+half<y+.186)continue
+        if(h-half>refY+1.723||h+half<refY+.186)continue
         const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
         if(Math.abs(xx)>=w+RADIUS||Math.abs(zz)>=d+RADIUS)continue
         let dx=xx-clamp(xx,-w,w),dz=zz-clamp(zz,-d,d)
@@ -76,11 +82,21 @@ export class Walker{
     this.keys.clear();this.stick=[0,0]
     this.vx=0;this.vz=0;this.vy=0;this.speed=0
   }
+  rebase(dx,dz,camera){
+    this.x-=dx;this.z-=dz
+    const bob=this.flying?0:.018*Math.min(1,this.speed/2.75)*Math.sin(2*this.phase)
+    camera.position.set(this.x,this.y+bob,this.z)
+    camera.rotation.set(this.pitch,this.yaw,0,'YXZ')
+  }
   go(i){
-    const [,p,t]=landmarks[i]
+    const stop=this.landmarks[i]
     this.stop();this.flying=false
+    if(!stop){this.x=0;this.z=0;this.floorY=0;this.y=EYE;this.yaw=0;this.pitch=0;return}
+    const [,p,t]=stop
     this.x=p[0];this.z=p[2]
-    this.floorY=this.floor(this.x,this.z,p[1]-EYE+.24)
+    let y=this.floor(this.x,this.z,p[1]-EYE+.24)
+    if(y===-Infinity)y=this.floor(this.x,this.z,Infinity)
+    this.floorY=y===-Infinity?0:y
     this.y=this.floorY+EYE
     const dx=t[0]-p[0],dz=t[2]-p[2]
     this.yaw=Math.atan2(-dx,-dz)
@@ -94,14 +110,16 @@ export class Walker{
     this.stop()
     if(this.flying){
       // Keep the nearest free spot when coming down from above a railing or a building.
+      const cap=Math.max(this.y-EYE+.5,.5)
       for(let j=0;j<48;j++){
         const r=j*.32,steps=Math.max(1,Math.ceil(2*Math.PI*j))
         for(let i=0;i<steps;i++){
           const theta=2*Math.PI*i/steps
           const x=this.x+r*Math.cos(theta),z=this.z+r*Math.sin(theta)
-          const y=this.floor(x,z,this.y-EYE+.5)
+          const y=this.floor(x,z,cap)
+          if(y===-Infinity)continue
           const [a,b,c]=this.resolve(x,z,y)
-          if(Math.hypot(a-x,c-z)>.065)continue
+          if(b===-Infinity||Math.hypot(a-x,c-z)>.065)continue
           this.x=a;this.z=c;this.floorY=b;this.y=b+EYE
           this.flying=false
           return
@@ -116,7 +134,7 @@ export class Walker{
     const {x,y,z}=this, feet=y-EYE
     for(const [a,h,b,w,half,d,c,s] of this.walls.get(grid(x,z))||[]){
       const underside=h-half
-      if(underside<feet+2||underside>feet+4||w<.7||d<.7)continue
+      if(underside<feet+1.8||underside>feet+5.2||w<.7||d<.7)continue
       const xx=c*(x-a)-s*(z-b),zz=s*(x-a)+c*(z-b)
       if(Math.abs(xx)<=w&&Math.abs(zz)<=d)return .95
     }

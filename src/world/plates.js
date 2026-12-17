@@ -10,11 +10,13 @@ for(let i=0;i<64;i++)plates.push({id:'unit'+i,text:String(i+1)+'号',x:i%32*128,
   w:128,h:64,ink:'#f0e8bf',base:'#36596a'})
 export const plateUV=Object.fromEntries(plates.map(({id,x,y,w,h})=>[id,
   [x+4,y+4,x+w-4,y+h-4].map(p=>p/4096)]))
-export function paintPlates(image){
+export function paintPlates(image,compact=false){
   const canvas=document.createElement('canvas')
-  canvas.width=canvas.height=4096
+  const scale=compact?.5:1
+  canvas.width=canvas.height=4096*scale
   const ctx=canvas.getContext('2d')
-  ctx.drawImage(image,0,0)
+  if(scale!==1)ctx.scale(scale,scale)
+  ctx.drawImage(image,0,0,4096,4096)
   ctx.textAlign='center';ctx.textBaseline='middle'
   for(const {text,x,y,w,h,ink,base} of plates){
     ctx.fillStyle=base;ctx.fillRect(x,y,w,h)

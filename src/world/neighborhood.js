@@ -1,12 +1,10 @@
 // Metres, +Y up. Each asset has its own random stream: adding a bicycle
 // does not re-roll a neighbouring flat's windows, washing or tree canopy.
-import {generateTown,parseTownSeed,townEdge} from './town.js'
+import {parseTownSeed,townEdge} from './town.js'
 import {streetPlan,streetLandmarks} from './streets.js'
 const Q=Math.PI/2
 export const estateEdge=37.8, edge=townEdge
 export const townSeed=typeof location==='undefined'?null:parseTownSeed(location.hash)
-const town=townSeed===null?null:generateTown(townSeed)
-export const townRoads=town?.roads??null
 export const buildings=[
   // x, z, orientation, storeys, bays, depth
   [-9.97,18,Q,4,9,9.4], [10.68,28.25,-Q,5,5,9.6],
@@ -16,7 +14,7 @@ export const buildings=[
   [28,19,-Q,3,9,9.6],
 ].map(([x,z,yaw,levels,slots,depth],i)=>({type:'house',x,z,yaw,levels,slots,depth,num:i,seed:38172+i}))
 
-export const landmarks=town?.landmarks??[
+export const landmarks=[
   ['梧桐里',[-.68,1.58,27.88],[1.8,5.38,8.5]],
   ['红星商店',[.32,1.58,17.61],[4.72,1.99,13.1]],
   ['冰棍车',[.71,1.58,23.69],[3.12,1.48,21.61]],
@@ -67,18 +65,10 @@ const yards=[
   ['lamp',20.88,29.89,-Q], ['lamp',3.67,-21.9,-Q],
 ].map(([type,x,z,yaw])=>({type,x,z,yaw}))
 
-export const neighborhood=town?.plan??[
+export const neighborhood=[
   {type:'lane',x:0,z:0,pathSeed:199807,utility:{x:-2.57,stations:[33.16,16.71,1.37,-11.56,-24.65],height:13.19}}, ...buildings,
   {type:'shop',x:6.91,z:12.9,yaw:-Q,seed:199807},
   {type:'iceCart',x:3.24,z:21.75,yaw:Q+.08},
   ...yards,...trees,...streetPlan,
   {type:'surroundings',x:0,z:0}
 ]
-
-// Controls and navigation share these arrays, including across a rebase.
-export function refreshTown(a,b){
-  const next=generateTown(townSeed,a,b)
-  for(const [current,replacement] of [[landmarks,next.landmarks],[neighborhood,next.plan],[townRoads,next.roads]]){
-    current.splice(0,current.length,...replacement)
-  }
-}

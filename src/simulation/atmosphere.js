@@ -9,7 +9,7 @@ const TAU=2*Math.PI
 const moonFill=new T.Vector3(.023,.038,.064)
 const nightAir=new T.Vector3(.018,.035,.069)
 export function clockText(h){
-  const n=Math.floor(h*60)%1440
+  const n=((Math.floor(h*60)%1440)+1440)%1440
   return String(Math.floor(n/60)).padStart(2,'0')+':'+String(n%60).padStart(2,'0')
 }
 // The authored courtyard has its own fixed cycle. Each seeded weather front
@@ -43,7 +43,7 @@ export class Atmosphere{
     if(immediate)[this.cloud,this.rain,this.mist,this.wet]=targets[this.weather]
     this.update(0)
   }
-  setHour(v){this.hour=(v+24)%24;this.update(0)}
+  setHour(v){this.hour=((v%24)+24)%24;this.update(0)}
   update(dt){
     this.time+=dt
     if(this.cycle)this.hour=(this.hour+dt*24/this.period)%24
