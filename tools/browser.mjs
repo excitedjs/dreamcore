@@ -3,12 +3,34 @@ import {pathToFileURL} from 'node:url'
 import path from 'node:path'
 import fs from 'node:fs'
 
-export async function browserTest(fn,{channel='chrome',width=1440,height=810,touch=false,headless=true,prod=false,args=[]}={}){
+async function launchBrowser({channel,headless,args}){
+  const executablePath=channel==='msedge'&&process.env.EDGE_PATH?process.env.EDGE_PATH:
+    channel==='chrome'&&process.env.CHROME_PATH?process.env.CHROME_PATH:undefined
+  if(executablePath)return chromium.launch({executablePath,headless,args})
+  try{
+    return await chromium.launch({...(channel?{channel}:{}),headless,args})
+  }catch(error){
+    if(channel==='chrome'&&/not found|Executable doesn't exist|Failed to launch|Cannot find/i.test(error.message)){
+      console.warn('System Chrome unavailable, falling back to bundled Chromium')
+      return chromium.launch({headless,args})
+    }
+    throw error
+  }
+}
+
+export async function browserTest(fn,{channel='chrome',width=1440,height=810,touch=false,headless=true,prod=false,file=null,optional=false,args=[]}={}){
  const launchArgs=process.platform==='darwin'
   ? [...args.filter(arg=>!arg.startsWith('--use-angle=')),'--use-angle=metal']
+  : process.platform==='linux'
+  ? args.filter(arg=>!arg.startsWith('--use-angle=d3d11'))
   : args
- const executablePath=channel==='msedge'&&process.env.EDGE_PATH?process.env.EDGE_PATH:undefined
- const browser=await chromium.launch({...(executablePath?{executablePath}:{channel}),headless,args:launchArgs})
+ let browser
+ try{
+  browser=await launchBrowser({channel,headless,args:launchArgs})
+ }catch(error){
+  if(optional){console.warn(`Skipping optional ${channel} check:`,error.message.split('\n')[0]);return}
+  throw error
+ }
  const p=await browser.newPage({viewport:{width,height},hasTouch:touch,isMobile:touch,acceptDownloads:true})
  try{
   const net=[],errors=[],logs=[]
@@ -21,7 +43,8 @@ export async function browserTest(fn,{channel='chrome',width=1440,height=810,tou
   p.on('request',r=>{if(!/^(data:|blob:|file:)/.test(r.url()))net.push(r.url().slice(0,176))})
   await p.context().setOffline(true)
   const start=Date.now()
-  await p.goto(pathToFileURL(path.resolve(prod?'dist/夏日回声.html':'work/test.html')).href)
+  const target=file??(prod?'dist/夏日回声.html':'work/test.html')
+  await p.goto(pathToFileURL(path.resolve(target)).href)
   await p.waitForFunction(()=>document.getElementById('loading').matches('.ready,.error'),null,{timeout:45000})
   await p.waitForTimeout(590)
   const status=await p.evaluate(()=>{

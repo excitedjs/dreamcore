@@ -72,7 +72,7 @@ await browserTest(async p=>{
   assert(!await p.evaluate(()=>__tour.stream.active.has('near/0/0')))
   const map=generateTown(seed,end.a,end.b)
   await p.keyboard.press('KeyM')
-  assert.deepEqual(await p.locator('.maplabel').allTextContents(),map.landmarks.map(([name],i)=>(i+1)+name))
+  assert.deepEqual(await p.locator('.maplabel').allTextContents(),map.landmarks.map(([name],i)=>i<10?(i+1)%10+name:name))
   await p.keyboard.press('Escape')
   await p.keyboard.press('Home')
   await p.waitForFunction(()=>!__tour.stream.home&&__tour.stream.a===0,null,{timeout:30000})

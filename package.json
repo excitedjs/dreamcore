@@ -13,7 +13,7 @@
     "test:footpath": "node tests/footpath.mjs && node tests/shoulder.mjs",
     "test:street": "node tests/yard.mjs && node tests/gate.mjs && node tests/fascia.mjs && node tests/bridge.mjs",
     "test:litter": "node tests/litter.mjs",
-    "test:town": "node tests/commerce.mjs && node tests/estate-life.mjs && node tests/estate-plan.mjs && node tests/world-seed.mjs && node tests/density.mjs && node tests/block-ground.mjs && node tests/block-proxy.mjs && node tests/town.mjs && node tests/regions.mjs && node tests/intercity.mjs && node tests/families.mjs && node tests/tower.mjs && node tests/countryside.mjs && node tests/river-belt.mjs && node tests/lakeshore.mjs",
+    "test:town": "node tests/commerce.mjs && node tests/estate-life.mjs && node tests/estate-plan.mjs && node tests/world-seed.mjs && node tests/density.mjs && node tests/block-ground.mjs && node tests/block-proxy.mjs && node tests/town.mjs && node tests/regions.mjs && node tests/intercity.mjs && node tests/families.mjs && node tests/tower.mjs && node tests/countryside.mjs && node tests/river-belt.mjs && node tests/lakeshore.mjs && node tests/regressions.mjs",
     "test:town-browser": "npm run build:test && node tests/town-browser.mjs && node tests/travel.mjs && node tests/journey-browser.mjs",
     "test:walk": "node tests/walk.mjs",
     "test:intersections": "node tests/intersections.mjs",

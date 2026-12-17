@@ -1,4 +1,5 @@
 import {browserTest} from '../tools/browser.mjs'
+import {gpuArgs} from '../tools/preview/gpu.mjs'
 import {spawnSync} from 'node:child_process'
 import {Atmosphere} from '../src/simulation/atmosphere.js'
 import {landmarks} from '../src/world/neighborhood.js'
@@ -13,7 +14,8 @@ const checks=[
   ['tests/commerce.mjs'],['tests/estate-life.mjs'],['tests/estate-plan.mjs'],['tests/sound.mjs'],['tests/world-seed.mjs'],['tests/families.mjs'],['tests/tower.mjs'],['tests/countryside.mjs'],['tests/river-belt.mjs'],
   ['tests/lakeshore.mjs'],['tests/regions.mjs'],['tests/intercity.mjs'],
   ['tests/density.mjs'],['tests/block-ground.mjs'],['tests/block-proxy.mjs'],['tests/town.mjs'],
-  ['tools/build.mjs','--test'],['tools/build.mjs']
+  ['tests/regressions.mjs'],
+  ['tools/build.mjs','--test'],['tools/build.mjs'],['tools/build.mjs','--world']
 ]
 for(const args of checks){
   const res=spawnSync(process.execPath,args,{stdio:'inherit'})
@@ -33,8 +35,8 @@ console.log('Automatic weather sequence and full solar cycle passed.')
 const file=fs.readFileSync('dist/夏日回声.html','utf8')
 assert(!file.includes('__tour'))
 assert(!file.match(/<(?:script|link|img)[^>]+(?:src|href)\s*=\s*["'](?:https?:|[./])/i))
-assert(!file.includes('D:\\Development'))
-const gpu=['--enable-gpu','--enable-webgl',process.platform==='darwin'?'--use-angle=metal':'--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']
+assert(!file.includes(process.cwd()))
+const gpu=gpuArgs()
 const pause=(p,ms=240)=>p.waitForTimeout(ms)
 const capture=async(p,name)=>{
   const png=await p.screenshot({path:'work/test-'+name+'.jpg',quality:94})
@@ -195,7 +197,7 @@ await browserTest(async p=>{
   await p.click('#settings .close')
   await pause(p,2350)
   await capture(p,'edge-shower')
-},{channel:'msedge',width:1440,height:810,prod:true})
+},{channel:'msedge',width:1440,height:810,prod:true,optional:true})
 await browserTest(async p=>{
   await capture(p,'phone')
   await p.tap('#enter')

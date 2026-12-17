@@ -5,13 +5,20 @@ import {build} from 'esbuild'
 import {transformVolume, volumeLayout} from '../src/resources/volume-codec.js'
 import {ensureLighting} from './bake/ensure.mjs'
 
+const allowed = new Set(['--preview', '--test', '--world', '--skip-lighting-bake'])
+for (const arg of process.argv.slice(2)) {
+  if (!allowed.has(arg)) throw Error('Unknown build flag: ' + arg)
+}
 const preview = process.argv.includes('--preview')
 const test = process.argv.includes('--test')
 const world = process.argv.includes('--world')
 const skipLighting = process.argv.includes('--skip-lighting-bake')
+if ([preview, test, world].filter(Boolean).length > 1) {
+  throw Error('--preview, --test and --world are mutually exclusive')
+}
 if (skipLighting && !preview) throw Error('--skip-lighting-bake is only allowed with --preview')
 if (skipLighting) console.warn('WARNING: preview may contain stale lighting (--skip-lighting-bake)')
-else ensureLighting()
+else await ensureLighting()
 const entry = preview ? 'tools/preview' : 'src/app'
 const output = preview ? 'work/preview.html' : test ? 'work/test.html' : world ? 'dist/夏日回声·种子世界.html' : 'dist/夏日回声.html'
 const readText = file => fs.readFileSync(file, 'utf8')
@@ -38,6 +45,8 @@ function embed(name) {
 
   const bytes = gunzipSync(source)
   const packed = gzipSync(transformVolume(key, bytes, true), {level: 9})
+  // Normalize the gzip OS header byte so offline bundles are identical across OSes.
+  packed[9] = 3
   if (!bytes.equals(transformVolume(key, gunzipSync(packed)))) {
     throw Error('Volume round trip failed for ' + key)
   }
@@ -47,7 +56,7 @@ function embed(name) {
 const assets = Object.fromEntries(textures.map(name => [name, embed(name)]))
 // The town builder runs off the render thread even for a double-clicked
 // single HTML file. No network fetch or origin-specific cache is required.
-const worker = (await build({
+const worker = preview ? '' : (await build({
   entryPoints: ['src/world/town-worker.js'], bundle: true, write: false,
   platform: 'browser', format: 'iife', target: 'es2020', minify: true,
   charset: 'utf8', legalComments: 'none'
@@ -104,9 +113,11 @@ if (!preview) insert('/*styles*/', readText('src/app/styles.css').trimEnd())
 insert('</html>', '<!--\n' + credits + '\n-->\n</html>')
 // The standalone seed edition starts in the world, including from file://.
 // The normal release keeps the original authored district as its entry.
-const start = world ? "if(!location.hash)history.replaceState(null,'','#seed=731');\n" : ''
+const start = world ? "if(!location.hash){try{history.replaceState(null,'','#seed=731')}catch{location.hash='#seed=731'}}\n" : ''
 insert('/*app*/', start + code)
 
 fs.mkdirSync(path.dirname(output), {recursive: true})
-fs.writeFileSync(output, html)
+const tmp = output + '.' + process.pid + '.tmp'
+fs.writeFileSync(tmp, html)
+fs.renameSync(tmp, output)
 console.log(output, (Buffer.byteLength(html) / 1048576).toFixed(2) + ' MiB', textures.length, 'embedded textures and volume')

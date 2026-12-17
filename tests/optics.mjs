@@ -1,5 +1,6 @@
 // Regressions for moving viewpoint, reflected glass and progressive cloud updates.
 import {browserTest} from '../tools/browser.mjs'
+import {gpuArgs} from '../tools/preview/gpu.mjs'
 import assert from 'node:assert/strict'
 await browserTest(async p=>{
   const metrics=await p.evaluate(()=>{
@@ -92,4 +93,4 @@ await browserTest(async p=>{
   assert.equal(metrics.reprojected,9)
   assert(metrics.cut<=10,'History leaked across a map jump')
   assert(metrics.sky.every(x=>x.changed===0&&x.cloud>16&&x.cloud<195),'Progressive cloud atlas mismatch')
-},{width:992,height:558,args:['--enable-gpu','--enable-webgl',process.platform==='darwin'?'--use-angle=metal':'--use-angle=d3d11','--force_high_performance_gpu','--ignore-gpu-blocklist']})
+},{width:992,height:558,args:gpuArgs()})

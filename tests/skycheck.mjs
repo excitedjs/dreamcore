@@ -2,9 +2,7 @@
 // The optional archived baseline is a positive control, not a dependency.
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
-import path from 'node:path'
-import {pathToFileURL} from 'node:url'
-import {chromium} from 'playwright-core'
+import {browserTest} from '../tools/browser.mjs'
 
 const args=process.argv.slice(2)
 if(args.some(arg=>arg!=='--baseline'))throw Error('Usage: node tests/skycheck.mjs [--baseline]')
@@ -13,18 +11,9 @@ const source=baseline?'work/v2test.html':'work/test.html'
 fs.mkdirSync('work/seamtest',{recursive:true})
 const copy=`work/seamtest/page-${process.pid}.html`
 fs.copyFileSync(source,copy)
-let browser
 try{
- browser=await chromium.launch({channel:'chrome',headless:true})
- const page=await browser.newPage({viewport:{width:1000,height:600},deviceScaleFactor:1})
- const errors=[]
- page.on('pageerror',e=>errors.push(e.message))
- page.on('console',m=>{if(m.type()==='error')errors.push(m.text())})
- page.on('request',r=>{if(!/^(file:|data:|blob:)/.test(r.url()))errors.push(`External request: ${r.url()}`)})
- await page.context().setOffline(true)
- await page.goto(pathToFileURL(path.resolve(copy)).href)
- await page.waitForFunction(()=>document.querySelector('#loading').matches('.ready,.error'),null,{timeout:45000})
- const result=await page.evaluate(()=>{
+ await browserTest(async page=>{
+  const result=await page.evaluate(()=>{
   if(!window.__tour?.ready())throw Error('Instrumented page did not load')
   const {view:v,state:s}=window.__tour
   v.temporal=false;v.sao=false;v.reflect=false;s.cycle=false;s.time=2.12
@@ -59,19 +48,18 @@ try{
   }
   return {cases,gl:v.r.getContext().getError(),size:[v.mix.width,v.mix.height]}
  })
- assert.deepEqual(result.size,[1000,600],'Unexpected render resolution')
- assert.equal(result.gl,0,'WebGL error')
- assert.deepEqual(errors,[],'Browser errors or external requests')
- const detected=result.cases.filter(c=>c.mean>4&&c.rows>.25)
- for(const c of result.cases)console.log(`hour=${c.hour} weather=${c.weather} pitch=${c.pitch} offset=${c.offset} x=${c.x} mean=${c.mean.toFixed(2)} rows>6=${(100*c.rows).toFixed(1)}%`)
- if(baseline){
-  assert(detected.some(c=>c.hour===18.505),'Baseline did not reproduce the dusk seam')
-  console.log(`Baseline: detected ${detected.length} of ${result.cases.length} views`)
- }else{
-  assert.equal(detected.length,0,`Sky seam detected: ${JSON.stringify(detected)}`)
-  console.log('Sky seam regression passed')
- }
+  assert.deepEqual(result.size,[1000,600],'Unexpected render resolution')
+  assert.equal(result.gl,0,'WebGL error')
+  const detected=result.cases.filter(c=>c.mean>4&&c.rows>.25)
+  for(const c of result.cases)console.log(`hour=${c.hour} weather=${c.weather} pitch=${c.pitch} offset=${c.offset} x=${c.x} mean=${c.mean.toFixed(2)} rows>6=${(100*c.rows).toFixed(1)}%`)
+  if(baseline){
+   assert(detected.some(c=>c.hour===18.505),'Baseline did not reproduce the dusk seam')
+   console.log(`Baseline: detected ${detected.length} of ${result.cases.length} views`)
+  }else{
+   assert.equal(detected.length,0,`Sky seam detected: ${JSON.stringify(detected)}`)
+   console.log('Sky seam regression passed')
+  }
+ },{width:1000,height:600,file:copy})
 }finally{
- if(browser)await browser.close()
  fs.rmSync(copy,{force:true})
 }
