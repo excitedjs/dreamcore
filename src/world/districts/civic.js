@@ -60,7 +60,7 @@ export function hospital(item,proxy=false){
   }
   if(!proxy){
     for(const s of [-1,1])local(s*w*.5,0,0,s*Q,()=>{
-      for(let k=1;k<floors;k++)for(const oz of [-2.4,2.4])
+      for(let k=0;k<floors;k++)for(const oz of [-2.4,2.4])
         casement(oz,k*fh+1.75,0,1.35,1.28,0,false,'curtain3')
     })
   }
@@ -334,13 +334,26 @@ export function civicShop(item,proxy=false){
   box(0,bodyH+.06,0,w+.24,.14,d+.24,stone,M.stone)
   box(0,bodyH+para*.5,0,w,para,d,wallCol,wallMat,FX.wall)
   flat(0,bodyH+.14,0,w-.35,d-.35,0x76746b,M.stone)
-  // Exposed brick side walls on Supply Co-op for authentic county construction.
+  const bays=5, pitch=w/bays
+  // Exposed brick side walls + real side & rear casement windows (no blank box elevations!).
   if(kind===1&&!proxy){
     for(const s of [-1,1])box(s*(w*.5+.02),bodyH*.5,0,.04,bodyH-.4,d-.2,redBrick,M.redbrick,FX.wall)
   }
+  for(const s of [-1,1])local(s*(w*.5+(kind===1&&!proxy?.04:0)),0,0,s*Q,()=>{
+    for(const oz of [-2.3,2.3]){
+      casement(oz,1.95,0,1.55,1.36,0,proxy,'curtain2')
+      casement(oz,h0+1.55,0,1.55,1.32,0,proxy,'curtain4')
+    }
+  })
+  if(!proxy)local(0,0,-frontZ,PI,()=>{
+    for(let i=0;i<bays;i++){
+      const x=(i+.5-bays*.5)*pitch
+      casement(x,h0+1.55,0,1.5,1.26,0,false,'curtain5')
+      if(i!==2)casement(x,1.95,0,1.5,1.32,0,false,'curtain1')
+    }
+  })
 
   // Five-bay rhythm: upper casements + ground service windows / counters.
-  const bays=5, pitch=w/bays
   for(let i=0;i<bays;i++){
     const x=(i+.5-bays*.5)*pitch
     casement(x,h0+1.55,frontZ,1.72,1.36,i===2?.58:0,proxy,'curtain'+((i+kind)%7))

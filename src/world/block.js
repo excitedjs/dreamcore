@@ -370,28 +370,43 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
   }else if(kind==='hospital'){
     // 1990s Township Health Clinic (1×1) or County People's Hospital (2×1).
     const large=!!site.large&&w>=50&&d>=24
-    const hv=large?Math.min(d-8.2,14.8):Math.min(d-7.2,14.2)
+    const hv=large?Math.min(d-8.2,14.8):Math.min(d-14.5,9.0)
     place('hospital','hospital',w*.5,hv,P,{large},large?[23.4,8.2]:[10.9,6.8])
-    place('hospital/bikes','bikeShed',Math.max(4.6,w*.18),Math.min(d-3.2,hv+9.4),0)
-    place('hospital/notice','notice',Math.min(w-3.2,w*.5+(large?11:6.8)),2.8,P)
-    place('hospital/bench','bench',Math.max(3.2,w*.5-(large?10:6.8)),3.6,0)
-    place('hospital/lamp','lamp',w*.5+(large?6.5:4.5),1.8,Q)
-    for(const [k,tx,tz] of [[0,3.8,4.6],[1,w-3.8,4.8],[2,4.4,d-4.2]]){
+    if(!large){
+      // Enclosed clinic rear courtyard: staff/inpatient bungalows, pharmacy store, brick perimeter walls & shade trees.
+      row('hospital/rear',1.2,w-1.2,d-5.2,0,true)
+      place('hospital/store','brickStores',Math.max(5.2,w*.26),Math.min(d-11.2,hv+9.8),0)
+      place('hospital/bikes','bikeShed',Math.min(w-5.2,w*.74),Math.min(d-11.2,hv+9.4),0)
+      for(const s of [-1,1]){
+        const wx=s<0?.85:w-.85
+        if(d>24)place('hospital/wall/'+s,'patchedWall',wx,(hv+d-5.2)*.5,Q,{width:Math.min(10,d-hv-11),style:1},[Math.min(10,d-hv-11)*.5,.28])
+      }
+    }else{
+      place('hospital/bikes','bikeShed',Math.max(4.6,w*.18),Math.min(d-3.2,hv+9.4),0)
+      place('hospital/store','brickStores',Math.min(w-6.0,w*.80),Math.min(d-3.4,hv+9.6),0)
+    }
+    place('hospital/notice','notice',Math.min(w-3.2,w*.5+(large?11:6.8)),2.4,P)
+    place('hospital/bench','bench',Math.max(3.2,w*.5-(large?10:6.8)),2.8,0)
+    place('hospital/lamp','lamp',w*.5+(large?6.5:4.5),1.6,Q)
+    for(const [k,tx,tz] of [[0,3.2,3.6],[1,w-3.2,3.8],[2,3.4,hv+7.2],[3,w-3.4,hv+7.4],[4,w*.5,Math.min(d-9.8,hv+10.5)]]){
       place('hospital/tree/'+k,'tree',tx,tz,0,
-        {species:r.pick(['camphor','plane','pagoda']),height:r(6.4,8.6),width:r(.62,.78)},[2.4,2.4])
+        {species:r.pick(['camphor','plane','pagoda']),height:r(6.6,8.8),width:r(.64,.80)},[2.2,2.2])
     }
   }else if(kind==='cinema'){
     // 1990s County Cinema (人民电影院) or Workers' Cultural Palace (工人文化宫).
     const palace=!!site.palace
     const cv=Math.min(d-10.5,14.8)
     place('cinema','cinema',w*.5,cv,P,{palace},[11.2,10.2,11.0])
+    place('cinema/ice','iceCart',Math.max(3.0,w*.5-11.8),5.8,Q)
+    place('cinema/bikes','bikeShed',Math.min(w-4.5,w-5.2),d-3.2,0)
+    place('cinema/store','brickStores',Math.max(5.0,5.2),d-3.6,0)
     place('cinema/bike/0','bicycle',Math.max(2.6,w*.5-9.2),3.2,Q+r(-.2,.2))
     place('cinema/bike/1','bicycle',Math.max(2.6,w*.5-7.4),3.0,Q+r(-.2,.2))
     place('cinema/bench','bench',Math.min(w-2.6,w*.5+9.2),3.6,-Q+r(-.1,.1))
     place('cinema/lamp','lamp',w*.5+6.2,1.6,Q)
-    for(const [k,tx,tz] of [[0,3.4,4.2],[1,w-3.4,4.4]]){
+    for(const [k,tx,tz] of [[0,2.8,3.6],[1,w-2.8,3.8],[2,2.8,d*.52],[3,w-2.8,d*.54]]){
       place('cinema/tree/'+k,'tree',tx,tz,0,
-        {species:r.pick(['plane','camphor']),height:r(6.8,8.8),width:r(.64,.8)},[2.4,2.4])
+        {species:r.pick(['plane','camphor','pagoda']),height:r(6.8,9.0),width:r(.66,.82)},[2.2,2.2])
     }
   }else if(kind==='school'){
     // 1990s Open-Gallery Elementary School (外廊式小学教学楼 + 升旗台 + 篮球场 + 校门).
@@ -409,17 +424,29 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
     }
   }else if(kind==='civicShop'){
     // 1990s County Post Office (中国邮电), Supply Co-op (供销合作社), or Xinhua Bookstore (新华书店).
+    // Front main building + enclosed rear staff/warehouse courtyard + street-side shade trees (no barren plaza!).
     const variant=site.civicVariant??0
     const postal=!!site.postal
-    place('civicShop','civicShop',w*.5,10.6,P,{variant,postal},[11.1,5.2,6.8])
-    // Rear service yard with storeroom, delivery trike, and shade tree.
-    place('civicShop/store','brickStores',Math.max(6.2,w*.5-4.8),d-4.8,0)
-    place('civicShop/trike','deliveryTrike',Math.min(w-3.4,w*.5+6.8),d-5.2,r(-.3,.3),trike(r))
-    place('civicShop/bench','bench',Math.max(2.6,w*.5-7.8),1.8,0)
-    place('civicShop/bike','bicycle',Math.min(w-2.4,w*.5+7.8),1.9,r(-.25,.25))
-    place('civicShop/lamp','lamp',w*.5+8.6,1.4,Q)
-    place('civicShop/tree','tree',w-4.2,d-4.5,0,
-      {species:r.pick(['camphor','plane','pagoda']),height:r(6.4,8.4),width:r(.62,.76)},[2.4,2.4])
+    const shopV=8.0
+    place('civicShop','civicShop',w*.5,shopV,P,{variant,postal},[11.1,5.2,6.8])
+    // Rear courtyard row of 1-2 storey staff quarters / warehouses along the back edge.
+    row('civicShop/rear',1.2,w-1.2,d-5.2,0,true)
+    // Mid-courtyard storeroom, cycle shed, delivery trike & yard scene.
+    place('civicShop/store','brickStores',Math.max(5.4,w*.28),Math.min(d-11.2,shopV+9.6),0)
+    place('civicShop/bikes','bikeShed',Math.min(w-5.0,w*.74),Math.min(d-11.2,shopV+9.2),0)
+    place('civicShop/trike','deliveryTrike',w*.5,Math.min(d-10.5,shopV+8.4),r(-.3,.3),trike(r))
+    // Brick courtyard enclosure walls along left & right side edges behind the main building.
+    for(const s of [-1,1]){
+      const wx=s<0?.85:w-.85
+      if(d>24)place('civicShop/wall/'+s,'patchedWall',wx,(shopV+d-5.2)*.5,Q,{width:Math.min(10,d-shopV-10.5),style:1},[Math.min(10,d-shopV-10.5)*.5,.28])
+    }
+    place('civicShop/bench','bench',Math.max(2.6,w*.5-7.8),1.6,0)
+    place('civicShop/bike','bicycle',Math.min(w-2.4,w*.5+7.8),1.7,r(-.25,.25))
+    place('civicShop/lamp','lamp',w*.5+8.6,1.3,Q)
+    for(const [k,tx,tz] of [[0,2.8,3.4],[1,w-2.8,3.6],[2,3.2,shopV+8.6],[3,w-3.2,shopV+8.8],[4,w*.5,d-11.8]]){
+      place('civicShop/tree/'+k,'tree',tx,tz,0,
+        {species:r.pick(['camphor','plane','pagoda']),height:r(6.6,8.8),width:r(.64,.80)},[2.2,2.2])
+    }
   }else if(kind==='park'){
     // Three distinct 1995 county pocket-park variants matching town-ground.js & block-proxy.js!
     const pv=site.parkVariant??0

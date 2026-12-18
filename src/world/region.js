@@ -152,8 +152,12 @@ export function county(seed,x,z){
     if(!(a.north>0||a.west>0||a.south||a.east))continue
     singles.push([ti,tj])
   }
-  const claim1x1=()=>{
-    const avail=singles.filter(([ti,tj])=>!reserved.has(`${ti},${tj}`))
+  const claim1x1=(avoid=[])=>{
+    let avail=singles.filter(([ti,tj])=>!reserved.has(`${ti},${tj}`))
+    if(avoid.length){
+      const separated=avail.filter(([ti,tj])=>avoid.every(([ai,aj])=>Math.abs(ti-ai)+Math.abs(tj-aj)>1))
+      if(separated.length)avail=separated
+    }
     if(!avail.length)return null
     const chosen=avail[Math.floor(cr2(0,avail.length))]
     reserved.add(`${chosen[0]},${chosen[1]}`)
@@ -164,9 +168,15 @@ export function county(seed,x,z){
   const cinemaSite=usedUnique.has('cinema')?null:claim1x1()
   const schoolSite=usedUnique.has('school')||schoolLarge?null:claim1x1()
   const parkSite=usedUnique.has('park')?null:claim1x1()
-  // Guarantee every county has at least one Post Office (0) or Supply Co-op (1).
-  const postSite=claim1x1()
-  const coopSite=claim1x1()
+  // Keep civicShop lots separated so two 1x1 institutional compounds never stack back-to-back.
+  const shopAvoid=[]
+  if(corners.nw==='civicShop')shopAvoid.push([i-1,j-1])
+  if(corners.ne==='civicShop')shopAvoid.push([i,j-1])
+  if(corners.sw==='civicShop')shopAvoid.push([i-1,j])
+  if(corners.se==='civicShop')shopAvoid.push([i,j])
+  const postSite=claim1x1(shopAvoid)
+  if(postSite)shopAvoid.push(postSite)
+  const coopSite=claim1x1(shopAvoid)
 
   const out={x,z,i,j,id,name,river,channel,market,estateI,estateJ,tower,archetype,corners,
     millSite,millI:millSite?.i??i+1,millJ:millSite?.j??j-2,
