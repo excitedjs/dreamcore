@@ -20,9 +20,9 @@ export const SECTORS=Object.freeze([
   'wilderness', // 山野
 ])
 
-// Nine semantic L08 Compound types from RFC §5.2.
+// Ten semantic L08 Compound types from RFC §5.2.
 export const COMPOUNDS=Object.freeze([
-  'estate','commerce','school','hospital','park','cinema','factory','market','hamlet'
+  'estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet'
 ])
 
 // Determine L06 Sector and L07 District for a survey point (U, V) strictly from terrain + nearest county seat.
@@ -75,13 +75,37 @@ export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
     const su=iu*36+18, sv=iv*36+18
     const sec=sectorAt(root,su,sv)
     if(sec.sector==='wilderness'||!sec.county)continue
-    // Require clear of road corridors (at least 11 m from road centerline so buildings sit behind sidewalk!).
+    // Derive L07 District strictly under L06 Sector node (RFC §5.1 hierarchy: County -> Sector -> District -> Compound!).
+    const dNode=child(sec.node,'district',floorDiv(iu,2),floorDiv(iv,2))
+    const cNode=child(dNode,'compound',iu,iv)
+
+    // Assign coherent L08 compound kind from sector + deterministic slot seed BEFORE envelope check
+    // so the EXACT actual terrace footprint (including school 25.6x25.0 m!) is validated against all roads!
+    let kind='estate'
+    if(sec.sector==='oldStreet'){
+      kind=pick(cNode,['commerce','commerce','civicShop','market','cinema','park'],'kind',0)
+    }else if(sec.sector==='civicEdu'){
+      kind=pick(cNode,['school','hospital','civicShop','park','estate'],'kind',0)
+    }else if(sec.sector==='industry'){
+      kind=pick(cNode,['factory','factory','estate'],'kind',0)
+    }else if(sec.sector==='village'){
+      if(unit(cNode,'hamletChance',0)>0.38)continue // Keep countryside open & natural!
+      kind='hamlet'
+    }else{
+      kind=pick(cNode,['estate','estate','commerce','civicShop','park','hospital'],'kind',0)
+    }
+
+    const w=kind==='hamlet'?14.8:kind==='school'?25.6:kind==='factory'?23.6:kind==='cinema'?24.0:kind==='hospital'?23.4:kind==='civicShop'||kind==='commerce'||kind==='market'?23.2:22.4
+    const d=kind==='hamlet'?12.8:kind==='school'?25.0:kind==='cinema'?22.4:kind==='factory'?18.8:kind==='hospital'?17.2:kind==='civicShop'?14.8:20.4
+    const hw=w*0.5+0.8, hd=d*0.5+0.8
+
+    // Require EVERY corner + edge midpoint of the ACTUAL compound terrace (+ 1.8 m sidewalk/apron margin)
+    // to stay strictly clear of ALL road carriageways, floodplains, and steep slopes!
     const rd=roadAt(root,su,sv)
-    if(rd.kind!=='none'&&rd.dist<rd.halfW+9.5)continue
-    // Check 4 footprint corners (18x12 m envelope) for dryness, flood clearance, road clearance & max earthwork!
-    const hw=10, hd=7
+    if(rd.kind!=='none'&&rd.dist<rd.halfW+Math.max(hw,hd)+0.8)continue
     let ok=true, hMin=Infinity, hMax=-Infinity, hSum=0
-    for(const [ou,ov] of [[-hw,-hd],[hw,-hd],[-hw,hd],[hw,hd],[0,0]]){
+    const pts=[[-hw,-hd],[hw,-hd],[-hw,hd],[hw,hd],[0,-hd],[0,hd],[-hw,0],[hw,0],[0,0]]
+    for(const [ou,ov] of pts){
       const b=heightAt(root,su+ou,sv+ov)
       const r2=roadAt(root,su+ou,sv+ov)
       if(b.wet||b.bedY<b.floodY+0.55||(r2.kind!=='none'&&r2.dist<r2.halfW+2.2)){ok=false;break}
@@ -90,38 +114,25 @@ export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
       hSum+=b.bedY
     }
     if(!ok)continue
-    // RFC §3.3 earthwork cap: max pointwise cut/fill <= 0.90 m (total spread <= 1.80 m)!
-    if(hMax-hMin>1.75)continue
+    // Keep terrace spread tight (<= 1.10 m) so front entrance steps stay shallow and natural!
+    if(hMax-hMin>1.10)continue
 
-    const dNode=child(sec.county.node,'district',floorDiv(iu,2),floorDiv(iv,2))
-    const cNode=child(dNode,'compound',iu,iv)
+    // Orient compound front (+Z) squarely toward its nearest street (E-W trunk v=+120 or back street v=+168)!
+    const vFromRiver=sv-sec.ws.axisV
+    const faceV=(vFromRiver<120||(vFromRiver>=144&&vFromRiver<168))?1:-1
+    const faceU=0
 
-    // Assign coherent L08 compound kind from sector + deterministic slot seed!
-    let kind='estate'
-    if(sec.sector==='oldStreet'){
-      kind=pick(cNode,['commerce','commerce','market','cinema','park'],'kind',0)
-    }else if(sec.sector==='civicEdu'){
-      kind=pick(cNode,['school','hospital','park','estate'],'kind',0)
-    }else if(sec.sector==='industry'){
-      kind=pick(cNode,['factory','factory','estate'],'kind',0)
-    }else if(sec.sector==='village'){
-      if(unit(cNode,'hamletChance',0)>0.38)continue // Keep countryside open & natural!
-      kind='hamlet'
-    }else{
-      kind=pick(cNode,['estate','estate','commerce','park','hospital'],'kind',0)
-    }
-
-    // L09..L15 deterministic building/cohort parameters derived from the compound seed!
-    const padY=hSum/5
+    // Set padY just above front-edge ground (with 1.5 m plinth down into slope) so Walker steps cleanly onto terrace!
+    const hFront=heightAt(root,su,sv+faceV*d*0.5).bedY
+    const padY=Math.max(hFront+0.12,hMax+0.02)
     const cohort=Math.floor(unit(cNode,'cohort',0)*6)
     const bNode=child(cNode,'building',0)
     const floors=kind==='hamlet'?1+Math.floor(unit(bNode,'floors',0)*2):
       kind==='park'?0:
-      kind==='factory'||kind==='market'?2:
-      kind==='school'?2+Math.floor(unit(bNode,'floors',0)*2):
+      kind==='factory'||kind==='market'||kind==='civicShop'?2:
+      kind==='school'||kind==='hospital'?2:
       kind==='commerce'?2+Math.floor(unit(bNode,'floors',0)*2):
       3+Math.floor(unit(bNode,'floors',0)*3)
-    const yaw=Math.atan2(rd.tangent[1],rd.tangent[0])+(unit(bNode,'yawJitter',0)-0.5)*(kind==='hamlet'?0.32:0.06)
 
     out.push({
       id:cNode.id,
@@ -131,11 +142,12 @@ export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
       kind,
       countyName:sec.county.name,
       su,sv,padY,
-      w:kind==='hamlet'?11+unit(bNode,'w',0)*4:kind==='park'?22:16+unit(bNode,'w',0)*6,
-      d:kind==='hamlet'?7+unit(bNode,'d',0)*2.5:kind==='park'?20:9.5+unit(bNode,'d',0)*3,
+      w,d,
       floors,
       cohort,
-      yaw,
+      faceU,
+      faceV,
+      yaw:faceV>0?0:Math.PI,
     })
   }
   return out

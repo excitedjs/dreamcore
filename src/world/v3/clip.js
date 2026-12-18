@@ -82,6 +82,50 @@ export function clipConvexPolyToTile(poly,bounds){
   return pts.length>=3?pts:[]
 }
 
+// Exact 3D rational clip of a single segment [a, b] (each [xQ, yQ, zQ]) to tile bounds {x0, x1, z0, z1}.
+// Uses the EXACT same canonicalized BigInt rational edge intersection as clipConvexPolyToTile so
+// vertical curb tops share BIT-IDENTICAL integer ticks (0.000 mm seam mismatch!) with clipped top quads!
+export function clipSegment3DToTile(a,b,bounds){
+  let p={xn:BigInt(a[0]),xd:1n,yn:BigInt(a[1]),yd:1n,zn:BigInt(a[2]),zd:1n}
+  let q={xn:BigInt(b[0]),xd:1n,yn:BigInt(b[1]),yd:1n,zn:BigInt(b[2]),zd:1n}
+  const planes=[
+    ['x',BigInt(bounds.x0),true],
+    ['x',BigInt(bounds.x1),false],
+    ['z',BigInt(bounds.z0),true],
+    ['z',BigInt(bounds.z1),false],
+  ]
+  const cmpRat=(an,ad,bn,bd)=>an*bd-bn*ad
+  for(const [axis,limit,keepGreater] of planes){
+    const inside=v=>{
+      const n=axis==='x'?v.xn:v.zn, d=axis==='x'?v.xd:v.zd
+      return keepGreater?(n>=limit*d):(n<=limit*d)
+    }
+    const pIn=inside(p), qIn=inside(q)
+    if(!pIn&&!qIn)return null
+    if(pIn&&qIn)continue
+    const cx=cmpRat(p.xn,p.xd,q.xn,q.xd)
+    const cz=cx===0n?cmpRat(p.zn,p.zd,q.zn,q.zd):cx
+    const lo=cz<=0n?p:q, hi=cz<=0n?q:p
+    const pn=axis==='x'?lo.xn:lo.zn, pd=axis==='x'?lo.xd:lo.zd
+    const qn=axis==='x'?hi.xn:hi.zn, qd=axis==='x'?hi.xd:hi.zd
+    const on=axis==='x'?lo.zn:lo.xn, od=axis==='x'?lo.zd:lo.xd
+    const rn=axis==='x'?hi.zn:hi.xn, rd=axis==='x'?hi.zd:hi.xd
+    const tNum=(limit*pd-pn)*qd
+    const tDen=qn*pd-pn*qd
+    if(tDen===0n)return null
+    const [othN,othD]=normRat(on*rd*tDen+tNum*(rn*od-on*rd),od*rd*tDen)
+    const [yN,yD]=normRat(lo.yn*hi.yd*tDen+tNum*(hi.yn*lo.yd-lo.yn*hi.yd),lo.yd*hi.yd*tDen)
+    const m=axis==='x'
+      ?{xn:limit,xd:1n,yn:yN,yd:yD,zn:othN,zd:othD}
+      :{xn:othN,xd:othD,yn:yN,yd:yD,zn:limit,zd:1n}
+    if(!pIn)p=m; else q=m
+  }
+  const pQ=[Number(roundDivBig(p.xn,p.xd)),Number(roundDivBig(p.yn,p.yd)),Number(roundDivBig(p.zn,p.zd))]
+  const qQ=[Number(roundDivBig(q.xn,q.xd)),Number(roundDivBig(q.yn,q.yd)),Number(roundDivBig(q.zn,q.zd))]
+  if(pQ[0]===qQ[0]&&pQ[2]===qQ[2])return null
+  return [pQ,qQ]
+}
+
 export function clipTriToTile(tri,bounds){
   const {x0,x1,z0,z1}=bounds
   let poly=tri.map(([x,y,z])=>({xn:BigInt(x),xd:1n,yn:BigInt(y),yd:1n,zn:BigInt(z),zd:1n}))

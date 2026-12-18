@@ -18,6 +18,10 @@ const phases={
     'tests/v3/window.mjs',
     'tests/v3/cost.mjs',
   ],
+  3:[
+    'tests/v3/inheritance.mjs',
+    'tests/v3/programs.mjs',
+  ],
 }
 
 for(let p=1;p<=through;p++){

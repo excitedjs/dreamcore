@@ -14,7 +14,7 @@ import {buildRayTree,MAX_PRIMITIVES} from '../../render/reflections/raytree.js'
 import {Q,TILE_SIZE,TILE_TICKS} from './limits.js'
 import {world} from './seed.js'
 import {toQ,fromQ} from './frame.js'
-import {clipConvexPolyToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
+import {clipConvexPolyToTile,clipSegment3DToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
 import {packSupport,createSupportSampler,transferListOf} from './support.js'
 import {createSurvey} from './county.js'
 import {valleyAxisV} from './watershed.js'
@@ -23,6 +23,11 @@ import {smooth,mix} from './geology.js'
 import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
 import {compoundsInBounds} from './zoning.js'
 import {ecologyInBounds} from './ecology.js'
+import {buildCompoundSpec} from './programs/spec.js'
+import {emitEstateCompound} from './programs/estate.js'
+import {emitCommerceCompound} from './programs/commerce.js'
+import {emitCivicCompound} from './programs/civic.js'
+import {emitUrbanStreetlife} from './streetlife.js'
 
 const GRID_N=12                  // 12 x 12 cells of 3 m each (3072 ticks/cell)
 const STEP_Q=TILE_TICKS/GRID_N   // 3072 ticks = 3.0 m exact
@@ -284,15 +289,17 @@ function emitProxyTree(lx,y,lz,tr){
   })
 }
 
-// Emit ONLY the solid collider of a compound (used both for owned compounds and halo-overlapping compounds on full tiles!).
-function emitCompoundCollider(lx,lz,comp,yawDisplay){
-  const w=comp.w, d=comp.d, y=comp.padY
-  const floorH=comp.kind==='commerce'?3.25:comp.kind==='factory'?4.2:comp.kind==='cinema'?4.0:3.02
-  const h=comp.kind==='park'?0:Math.max(3.2,comp.floors*floorH)
-  local(lx,y,lz,yawDisplay,()=>{
-    if(comp.kind==='park')solid(0,0.4,0,4.5,1.2,4.5)
-    else solid(0,h*0.5,0,w+0.15,h+1.4,d+0.15)
-  })
+// Extract the EXACT structural collision & walkable level descriptors for a PROXY-owned compound overhanging
+// into the active full ring by running its shared full programme emitter (discarding meshes; cached by comp.id!).
+// Guarantees 100% identical Walker collision & landing support across proxy/full transitions (fixes Seed 1 school/park
+// & Seed 28 cinema landing!) while keeping proxy tiles themselves 100% physics-free (0 collision, 0 levels, 0 lights)!
+function extractCompoundPhysics(comp,spec,yawDisplay){
+  begin({diagnostics:false})
+  if(spec.kind==='estate')emitEstateCompound(0,0,comp,spec,yawDisplay,false)
+  else if(spec.kind==='commerce'||spec.kind==='market'||spec.kind==='civicShop')emitCommerceCompound(0,0,comp,spec,yawDisplay,false)
+  else emitCivicCompound(0,0,comp,spec,yawDisplay,false)
+  const built=finish()
+  return {collision:built.collision,levels:built.levels}
 }
 
 // Emit Phase 2 1990s compound shell (full or compact 1-mesh proxy) grounded cleanly on sloped terrain.
@@ -399,6 +406,57 @@ function emitCompoundShell(lx,lz,comp,yawDisplay,proxy){
   })
 }
 
+// Extract exact exposed non-building solid OBBs (in compound-local space, yaw=0) so proxy compounds
+// render EVERY exposed collision-bearing prop/pillar/bench/shelter/wares/gate 1:1 with shared physics!
+// A solid is skipped ONLY if its ENTIRE occupied XZ volume [sx+-ex, sz+-ez] lies strictly inside an already-rendered
+// proxy architectural shell volume — guaranteeing zero invisible obstacles on all 10 compound kinds!
+function extractProxyPropSolids(comp,spec){
+  const {collision}=extractCompoundPhysics(comp,spec,0)
+  const out=[]
+  const k=spec.kind
+  const slabX=k==='estate'?(spec.layout==='staggeredYard'?1.4:spec.layout==='workUnitCourt'?-1.2:0):0
+  const slabHalfW=k==='estate'?spec.building.slots*1.8:0
+  const slabHalfD=k==='estate'?spec.building.depth*0.5:0
+  for(const boxArr of collision){
+    const [sx,sy,sz,hx,hy,hz,c,s]=boxArr
+    const ex=Math.abs(c)*hx+Math.abs(s)*hz
+    const ez=Math.abs(s)*hx+Math.abs(c)*hz
+    if(k==='estate'){
+      const insideSlab=(sx-ex>=slabX-slabHalfW-0.02)&&(sx+ex<=slabX+slabHalfW+0.02)&&(sz-ez>=-3.4-slabHalfD-0.02)&&(sz+ez<=-3.4+slabHalfD+0.02)
+      if(insideSlab)continue
+    }else if(k==='commerce'||k==='market'){
+      if(sz+ez<=-0.16)continue
+    }else if(k==='hospital'){
+      if(sz+ez<=-1.8+5.52&&Math.abs(sx)+ex<=10.52)continue
+    }else if(k==='cinema'){
+      const inAud=(sz+ez<=-3.6+7.52&&Math.abs(sx)+ex<=10.82)
+      const inLob=(sz-ez>=3.88&&sz+ez<=7.92&&Math.abs(sx)+ex<=8.82)
+      if(inAud||inLob)continue
+    }else if(k==='school'){
+      const inBody=(sz+ez<=-1.4&&Math.abs(sx)+ex<=11.12)
+      const inGate=(sz-ez>=11.4&&Math.abs(sx)+ex<=8.4)
+      const inFlag=(Math.abs(sx)+ex<=0.5&&Math.abs(sz+0.4)+ez<=0.5)
+      const inHoop=(Math.abs(Math.abs(sx)-7.5)+ex<=0.5&&Math.abs(sz-6.4)+ez<=0.5)
+      if(inBody||inGate||inFlag||inHoop)continue
+    }else if(k==='civicShop'){
+      if(sz+ez<=-1.2+4.82&&Math.abs(sx)+ex<=10.82)continue
+    }else if(k==='park'){
+      const inWall=(sz-ez>=9.2)
+      const inBed1=(Math.abs(sx+6.2)+ex<=2.3&&Math.abs(sz-4.8)+ez<=1.4)
+      const inBed2=(Math.abs(sx-6.2)+ex<=2.3&&Math.abs(sz+4.6)+ez<=1.4)
+      // Skip only the 4 pavilion corner columns already rendered by parkPavilion({},true); KEEP the 2 side benches!
+      const inPavCol=(ex<=0.25&&ez<=0.25&&Math.abs(sx)<2.2&&sz>-4.0&&sz<0.4)
+      if(inWall||inBed1||inBed2||inPavCol)continue
+    }else if(k==='factory'){
+      if(sz+ez<=-2.0+6.22&&Math.abs(sx)+ex<=10.65)continue
+    }else if(k==='hamlet'){
+      if(sz+ez<=-1.6+2.82&&Math.abs(sx)+ex<=spec.width*0.5+0.05)continue
+    }
+    out.push(boxArr)
+  }
+  return out
+}
+
 // Compile ONE display tile (i, j) completely independently in either full or proxy LOD.
 export function compileV3Tile(survey,i,j,full=true){
   const {root,frame}=survey
@@ -470,19 +528,12 @@ export function compileV3Tile(survey,i,j,full=true){
     return {dxQ,dzQ,lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
   }
 
-  const ownedCompounds=[], haloColliders=[]
+  const ownedCompounds=[]
   for(const c of compoundsAll){
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(c.su),toQ(c.sv))
     const lx=fromQ(dxQ-cx), lz=fromQ(dzQ-cz)
     if(dxQ>=x0&&dxQ<x1&&dzQ>=z0&&dzQ<z1){
       ownedCompounds.push({...c,dxQ,dzQ,lx,lz})
-    }else if(!proxy){
-      // Any halo compound whose rotated bounding sphere overlaps this full tile ALSO gets a solid collider
-      // so proxy-owned buildings overhanging into the full ring NEVER lose collision (fixes Seed 1 far/-3/-1)!
-      const rad=Math.hypot(c.w*0.5,c.d*0.5)+0.8
-      if(Math.abs(lx)<=TILE_SIZE*0.5+rad&&Math.abs(lz)<=TILE_SIZE*0.5+rad){
-        haloColliders.push({...c,dxQ,dzQ,lx,lz})
-      }
     }
   }
 
@@ -505,6 +556,15 @@ export function compileV3Tile(survey,i,j,full=true){
       const o=ownsDisplay(sh.u,sh.v)
       if(o)ownedShrubs.push({...sh,...o})
     }
+  }
+
+  // Precompute compound specs & (for proxy tiles) exact non-building solid OBBs BEFORE begin() so proxy meshes
+  // match shared physics 1:1 with zero nested begin() calls!
+  const compoundSpecs=new Map(), proxyPropMap=new Map()
+  for(const comp of ownedCompounds){
+    const spec=buildCompoundSpec(comp)
+    compoundSpecs.set(comp.id,spec)
+    if(proxy)proxyPropMap.set(comp.id,extractProxyPropSolids(comp,spec))
   }
 
   // 3. Emit geometry via geometry.js + collect exact structural support triangles.
@@ -648,6 +708,35 @@ export function compileV3Tile(survey,i,j,full=true){
     }
     return false
   }
+  // Exact BigInt rational clipped vertical curb/retaining-skirt wall (shares BIT-IDENTICAL integer ticks
+  // with clipConvexPolyToTile on the top edge -> 0.000 mm mismatch; plunges >= 35 cm below finished terrain!).
+  // Never enters supportTris (horizontal top surfaces only) and never leaks outside tile bounds!
+  const emitClippedCurbWall=(ax,az,yTopA,yBotA,bx,bz,yTopB,yBotB,outX,outZ,col)=>{
+    if(proxy)return
+    const topSeg=clipSegment3DToTile([ax,yTopA,az],[bx,yTopB,bz],bounds)
+    if(!topSeg)return
+    const botSeg=clipSegment3DToTile([ax,yBotA,az],[bx,yBotB,bz],bounds)
+    if(!botSeg)return
+    const aT=toLocal(...topSeg[0]), bT=toLocal(...topSeg[1])
+    const aB=toLocal(...botSeg[0]), bB=toLocal(...botSeg[1])
+    const nx=(bT[1]-aT[1])*(bB[2]-aT[2])-(bT[2]-aT[2])*(bB[1]-aT[1])
+    const nz=(bT[0]-aT[0])*(bB[1]-aT[1])-(bT[1]-aT[1])*(bB[0]-aT[0])
+    const flip=(nx*outX+nz*outZ)<0
+    const len=Math.hypot(bT[0]-aT[0],bT[2]-aT[2])
+    const h0=Math.max(0.05,aT[1]-aB[1]), h1=Math.max(0.05,bT[1]-bB[1])
+    if(flip){
+      triangle(aT,bB,bT,col,M.stone,0,0,[0,h0,len,0,len,h1])
+      triangle(aT,aB,bB,col,M.stone,0,0,[0,h0,0,0,len,0])
+    }else{
+      triangle(aT,bT,bB,col,M.stone,0,0,[0,h0,len,h1,len,0])
+      triangle(aT,bB,aB,col,M.stone,0,0,[0,h0,len,0,0,0])
+    }
+  }
+  const hasSidewalk=(rib,segIdx,side)=>{
+    if(segIdx<0||segIdx>=rib.pts.length-1)return false
+    const a=rib.pts[segIdx], b=rib.pts[segIdx+1]
+    return (a.isUrban||b.isUrban)&&!blocksSidewalk(rib,a,b,side)
+  }
   for(const rib of ribbons){
     const colAsph=rib.kind==='trunk'?0x51514d:0x66645e
     for(let s=0;s<rib.pts.length-1;s++){
@@ -666,17 +755,35 @@ export function compileV3Tile(survey,i,j,full=true){
           if(len>0.1)roads.push({x:fromQ(mxQ-cx),z:fromQ(mzQ-cz),width:(pA.halfW+pB.halfW),length:len+0.6,yaw:Math.atan2(tx,tz),kind:rib.kind})
         }
       }
-      // Crisp urban concrete sidewalks trimmed cleanly at EVERY T-junction & cross-street mouth!
+      // Solid grounded concrete sidewalks: top slab + exact shared-tick inner curb riser + outer retaining skirt
+      // plunged >= 0.35 m below BOTH finished terrain and base terrain + junction end-caps!
       if(pA.isUrban||pB.isUrban){
         const swA=pA.halfW+1.25, swB=pB.halfW+1.25
         const wYaQ=toQ(pA.y)+WALK_LIFT_Q, wYbQ=toQ(pB.y)+WALK_LIFT_Q
         for(const side of [-1,1]){
           if(blocksSidewalk(rib,pA,pB,side))continue
-          const [sAx0,sAz0]=snapPt(pA.u+side*pA.nx*pA.halfW,pA.v+side*pA.nv*pA.halfW)
-          const [sAx1,sAz1]=snapPt(pA.u+side*pA.nx*swA,pA.v+side*pA.nv*swA)
-          const [sBx0,sBz0]=snapPt(pB.u+side*pB.nx*pB.halfW,pB.v+side*pB.nv*pB.halfW)
-          const [sBx1,sBz1]=snapPt(pB.u+side*pB.nx*swB,pB.v+side*pB.nv*swB)
-          emitClippedQuad([sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0],0x8c8980,M.stone,FX.wet,true)
+          const uA0=pA.u+side*pA.nx*pA.halfW, vA0=pA.v+side*pA.nv*pA.halfW
+          const uB0=pB.u+side*pB.nx*pB.halfW, vB0=pB.v+side*pB.nv*pB.halfW
+          const uA1=pA.u+side*pA.nx*swA, vA1=pA.v+side*pA.nv*swA
+          const uB1=pB.u+side*pB.nx*swB, vB1=pB.v+side*pB.nv*swB
+          const [sAx0,sAz0]=snapPt(uA0,vA0)
+          const [sAx1,sAz1]=snapPt(uA1,vA1)
+          const [sBx0,sBz0]=snapPt(uB0,vB0)
+          const [sBx1,sBz1]=snapPt(uB1,vB1)
+          const swHit=emitClippedQuad([sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0],0x8c8980,M.stone,FX.wet,true)
+          if(!proxy&&swHit){
+            const groundBot=(refQ,u,v)=>Math.min(refQ-toQ(0.22),toQ(finishedHeightAt(root,u,v)-0.35),toQ(heightAt(root,u,v).bedY-0.35))
+            const inBotA=groundBot(yaQ,uA0,vA0), inBotB=groundBot(ybQ,uB0,vB0)
+            const outBotA=groundBot(wYaQ,uA1,vA1), outBotB=groundBot(wYbQ,uB1,vB1)
+            emitClippedCurbWall(sAx0,sAz0,wYaQ,inBotA,sBx0,sBz0,wYbQ,inBotB,sAx0-sAx1,sAz0-sAz1,0x78756d)
+            emitClippedCurbWall(sAx1,sAz1,wYaQ,outBotA,sBx1,sBz1,wYbQ,outBotB,sAx1-sAx0,sAz1-sAz0,0x6f6c64)
+            if(!hasSidewalk(rib,s-1,side)){
+              emitClippedCurbWall(sAx0,sAz0,wYaQ,inBotA,sAx1,sAz1,wYaQ,outBotA,sAx0-sBx0,sAz0-sBz0,0x747169)
+            }
+            if(!hasSidewalk(rib,s+1,side)){
+              emitClippedCurbWall(sBx0,sBz0,wYbQ,inBotB,sBx1,sBz1,wYbQ,outBotB,sBx0-sAx0,sBz0-sAz0,0x747169)
+            }
+          }
         }
       }
     }
@@ -800,27 +907,45 @@ export function compileV3Tile(survey,i,j,full=true){
     local(pier.lx,cy,pier.lz,0,()=>box(0,0,0,5.6,h,1.2,0x777369,M.stone))
   }
 
-  // 3d. Phase 2 Compound Shells (owned strictly by center tile) + Full-ring Halo Colliders!
-  const frameAngle=frame.turn*Math.PI*0.5
+  // 3d. Phase 3 15-Level Dongfeng-Grade Compound Programmes + Urban Streetlife!
   for(const comp of ownedCompounds){
-    emitCompoundShell(comp.lx,comp.lz,comp,comp.yaw+frameAngle,proxy)
-    if(!proxy)emitCompoundCollider(comp.lx,comp.lz,comp,comp.yaw+frameAngle)
-  }
-  if(!proxy){
-    for(const comp of haloColliders){
-      emitCompoundCollider(comp.lx,comp.lz,comp,comp.yaw+frameAngle)
+    const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
+    const yawDisplay=Math.atan2(fx,fz)
+    const spec=compoundSpecs.get(comp.id)??buildCompoundSpec(comp)
+    if(spec.kind==='estate'){
+      emitEstateCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
+    }else if(spec.kind==='commerce'||spec.kind==='market'||spec.kind==='civicShop'){
+      emitCommerceCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
+    }else{
+      emitCivicCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
+    }
+    if(proxy){
+      // Emit exact 12-tri proxy silhouettes for every non-building collision-bearing prop/shelter/wares/gate!
+      const pSolids=proxyPropMap.get(comp.id)
+      if(pSolids&&pSolids.length){
+        local(comp.lx,0,comp.lz,yawDisplay,()=>{
+          for(const [sx,sy,sz,hx,hy,hz,c,s] of pSolids){
+            const col=hy<0.15?0x5c7c88:hy>1.1&&hx<0.45&&hz<0.45?0x8c503e:0x8a8274
+            local(sx,sy,sz,Math.atan2(s,c),()=>box(0,0,0,hx*2,hy*2,hz*2,col,M.stone))
+          }
+        })
+      }
     }
   }
+  // Emit urban streetscape (full detail + matching proxy utility poles so overhead wires never dangle!).
+  emitUrbanStreetlife(survey,bounds,ribbons,full)
 
-  // 3e. Globally Addressed Ecology (<= 1 hero plant() tree per full tile -> detail bytes strictly < 5 MiB!).
+  // 3e. Globally Addressed Ecology with hard detail-byte reservation (<= 5 MiB including 65*verts+indexBytes!).
+  // Tiles hosting rich Dongfeng compounds reserve their detail budget for buildings & streetlife first.
   const canopies=[], treePoints=[]
-  let heroUsed=0
+  const hasHeavyCompound=ownedCompounds.some(c=>c.kind==='estate'||c.kind==='commerce'||c.kind==='market'||c.kind==='school'||c.kind==='cinema')
+  let heroUsed=0, heroCap=hasHeavyCompound?0:MAX_HERO_TREES
   for(const tr of ownedTrees){
     treePoints.push([tr.lx,tr.lz])
     canopies.push([tr.lx,tr.y+tr.height,tr.lz,tr.width,tr.y])
     if(proxy){
       emitProxyTree(tr.lx,tr.y,tr.lz,tr)
-    }else if(heroUsed<MAX_HERO_TREES&&tr.y<8.0){
+    }else if(heroUsed<heroCap&&tr.y<8.0){
       heroUsed++
       local(tr.lx,tr.y,tr.lz,0,()=>plant(0,0,tr.height,tr.width,tr.seed,tr.species,[]))
     }else{
@@ -845,14 +970,16 @@ export function compileV3Tile(survey,i,j,full=true){
   const support=proxy?null:packSupport(supportTris)
 
   const mapItems=[]
+  const frameAngle=frame.turn*Math.PI*0.5
   for(const comp of ownedCompounds){
+    const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
     const mType=comp.kind==='estate'?'house':
       comp.kind==='park'?'parkPavilion':
       comp.kind==='factory'?'textileMill':
-      comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'?comp.kind:'highStreet'
+      comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'||comp.kind==='civicShop'?comp.kind:'highStreet'
     mapItems.push({
       type:mType,
-      x:comp.lx,z:comp.lz,yaw:comp.yaw+frameAngle,width:comp.w,depth:comp.d,
+      x:comp.lx,z:comp.lz,yaw:Math.atan2(fx,fz),width:comp.w,depth:comp.d,
     })
   }
   for(const tr of ownedTrees)mapItems.push({type:'tree',x:tr.lx,z:tr.lz})
@@ -984,16 +1111,20 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
   addStop(`${home.name}十字街`,-1,home.seatU,seatV,home.seatU+22,seatV+2,2.2)
 
-  // Named compounds inside the active full window, standing cleanly in front of the building!
+  // Named compounds inside the active full window, standing cleanly at the compound's entrance socket facing the gate/sign!
   for(const {x,z,compounds} of fullEntries){
     for(const c of compounds){
       if(c.kind==='hamlet')continue
       const wx=x+c.lx, wz=z+c.lz
       if(Math.max(Math.abs(wx),Math.abs(wz))>56)continue
-      const dirV=c.sv>seatV?-1:1
-      const standU=c.su, standV=c.sv+dirV*(c.d*0.5+6.5)
-      const label=c.kind==='park'||c.kind==='estate'?COMPOUND_LABEL[c.kind]:`${c.countyName}${COMPOUND_LABEL[c.kind]??'街区'}`
-      addStop(label,wx*wx+wz*wz,standU,standV,c.su,c.sv,Math.min(5.5,Math.max(2.2,c.floors*1.1)))
+      const spec=buildCompoundSpec(c)
+      const ent=spec.entry??{standX:0,standZ:c.d*0.5+4.2,lookX:0,lookZ:0,lookY:3.2}
+      // Rotate local entrance socket by compound's survey facing yaw (yaw=0 -> +V, yaw=PI -> -V)!
+      const cosY=Math.cos(c.yaw??0), sinY=Math.sin(c.yaw??0)
+      const toSurvey=(lx0,lz0)=>[c.su+lx0*cosY+lz0*sinY,c.sv-lx0*sinY+lz0*cosY]
+      const [standU,standV]=toSurvey(ent.standX,ent.standZ)
+      const [lookU,lookV]=toSurvey(ent.lookX,ent.lookZ)
+      addStop(spec.displayName,wx*wx+wz*wz,standU,standV,lookU,lookV,ent.lookY)
     }
   }
 
@@ -1034,6 +1165,7 @@ export class V3WindowBuilder{
     this.gen='v3'
     this.survey=createSurvey(this.seed,world(this.seed))
     this.cache=new Map()
+    this.proxyPhysicsCache=new Map()
   }
   touch(key,data){
     this.cache.delete(key)
@@ -1091,6 +1223,44 @@ export class V3WindowBuilder{
       parts.push({key,rays:data.rays,x,z})
     }
 
+    // Window-level PROXY-ONLY structural physics (collision + walkable levels):
+    // ONLY compounds owned by a proxy tile outside the active full ring whose footprint overhangs near the full ring
+    // inject their exact shared-emitter collision & levels — NEVER duplicating full-owned compounds!
+    const fullTiles=new Set()
+    for(const {i,j,full} of addresses(a,b,farRing))if(full)fullTiles.add(`${i},${j}`)
+    const originXQ=a*TILE_TICKS, originZQ=b*TILE_TICKS
+    const corners=[
+      this.survey.frame.pointToSurvey(originXQ-110*Q,originZQ-110*Q),
+      this.survey.frame.pointToSurvey(originXQ+110*Q,originZQ-110*Q),
+      this.survey.frame.pointToSurvey(originXQ-110*Q,originZQ+110*Q),
+      this.survey.frame.pointToSurvey(originXQ+110*Q,originZQ+110*Q),
+    ]
+    let uLo=Infinity, uHi=-Infinity, vLo=Infinity, vHi=-Infinity
+    for(const [uq,vq] of corners){
+      const u=fromQ(uq), v=fromQ(vq)
+      if(u<uLo)uLo=u; if(u>uHi)uHi=u; if(v<vLo)vLo=v; if(v>vHi)vHi=v
+    }
+    for(const comp of compoundsInBounds(this.survey.root,uLo,uHi,vLo,vHi)){
+      const [dxQ,dzQ]=this.survey.frame.pointToDisplay(toQ(comp.su),toQ(comp.sv))
+      const ti=Math.floor(dxQ/TILE_TICKS), tj=Math.floor(dzQ/TILE_TICKS)
+      if(fullTiles.has(`${ti},${tj}`))continue // Owned by an active full tile -> real colliders & levels already emitted!
+      const wx=fromQ(dxQ-originXQ), wz=fromQ(dzQ-originZQ)
+      if(Math.max(Math.abs(wx),Math.abs(wz))>96)continue
+      let phys=this.proxyPhysicsCache.get(comp.id)
+      if(phys){
+        // Refresh LRU recency on hit!
+        this.proxyPhysicsCache.delete(comp.id)
+        this.proxyPhysicsCache.set(comp.id,phys)
+      }else{
+        const [fx,fz]=this.survey.frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
+        phys=extractCompoundPhysics(comp,buildCompoundSpec(comp),Math.atan2(fx,fz))
+        while(this.proxyPhysicsCache.size>=64)this.proxyPhysicsCache.delete(this.proxyPhysicsCache.keys().next().value)
+        this.proxyPhysicsCache.set(comp.id,phys)
+      }
+      for(const [u,y,v,...tail] of phys.collision)metadata.collision.push([wx+u,y,wz+v,...tail])
+      for(const [u,y,v,...tail] of phys.levels)metadata.levels.push([wx+u,y,wz+v,...tail])
+    }
+
     const landmarks=buildV3Landmarks(this.survey,a,b,fullEntries,metadata.collision)
 
     // 164 x 164 exact terrain elevation lookup: copy cached 36x36 slices for inner 144x144 full ring,
@@ -1111,7 +1281,6 @@ export class V3WindowBuilder{
         }
       }
     }
-    const originXQ=a*TILE_TICKS, originZQ=b*TILE_TICKS
     const {root,frame}=this.survey
     for(let gz=0;gz<164;gz++){
       const zQ=originZQ+toQ(gz-81.5)
