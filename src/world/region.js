@@ -2,6 +2,7 @@ import {stems as estates} from './plates.js'
 // Work in integer 36 m survey cells. Roads are property boundaries, not
 // streaming boundaries. All queries are local, including negative addresses.
 import {key,stream} from './world-seed.js'
+import {urbanTileElev} from './terrain.js'
 
 const first='松青江柳平海新东云长宁安清榆沅金瑞兴向高双丰'
 const last='阳城平川州海山安津陵浦湖泉桥昌宁林江'
@@ -120,7 +121,14 @@ export function county(seed,x,z){
     if(a.left!==b.left||a.top!==b.top||a.right!==b.right||a.bottom!==b.bottom)continue
     if(b.west>0||a.north!==b.north)continue
     if(!(a.north>0||a.south))continue
-    // Prefer north-facing road (turn=0), else south-facing road (turn=2).
+    // Prefer north-facing road (turn=0), else south-facing road (turn=2) only if flush with south terrace.
+    if(!a.north){
+      const sInfo=roadAt(ti,tj+1)
+      const eA=urbanTileElev(seed,{city:coreCity,kind:'shops',left:a.left,right:a.right,top:a.top,river:a.river})
+      const eS=urbanTileElev(seed,{city:coreCity,kind:sInfo.onRiver?'river':sInfo.onLake?'lake':sInfo.town?'shops':'fields',
+        left:sInfo.left,right:sInfo.right,top:sInfo.top,river:sInfo.river})
+      if(eS!==eA)continue
+    }
     const turn=a.north>0?0:2
     strips2x1.push({i:ti,j:tj,turn,dist:Math.hypot(di+.5,dj)})
   }
@@ -249,8 +257,19 @@ export function survey(seed,i,j){
     wh&&Math.abs(i-city.i)<=city.rx+.5&&Math.abs((top+bottom)/2-city.j)<city.rz?
       3.14+unit(seed,'lane/'+top+'/'+left)*.62:0
   // Check adjacent south/east streets using the exact same helper as county() (zero recursion).
-  const southRoad=cellRoadWidths(seed,city,lake,i,j+1).north>0
-  const eastRoad=cellRoadWidths(seed,city,lake,i+1,j).west>0
+  const southInfo=cellRoadWidths(seed,city,lake,i,j+1)
+  const eastInfo=cellRoadWidths(seed,city,lake,i+1,j)
+  const southRoad=southInfo.north>0
+  const eastRoad=eastInfo.west>0
+  const curElev=urbanTileElev(seed,{city,kind:onLake?'lake':onRiver?'river':!town?'fields':'shops',left,right,top,river})
+  const southElev=southInfo.town&&!southInfo.onRiver&&!southInfo.onLake?
+    urbanTileElev(seed,{city,kind:'shops',left:southInfo.left,right:southInfo.right,top:southInfo.top,river:southInfo.river}):
+    (southInfo.onRiver||southInfo.onLake?0:curElev)
+  const eastElev=eastInfo.town&&!eastInfo.onRiver&&!eastInfo.onLake?
+    urbanTileElev(seed,{city,kind:'shops',left:eastInfo.left,right:eastInfo.right,top:eastInfo.top,river:eastInfo.river}):
+    (eastInfo.onRiver||eastInfo.onLake?0:curElev)
+  const flushSouth=southRoad&&southElev===curElev
+  const flushEast=eastRoad&&eastElev===curElev
 
   const hub=i===city.i&&j===city.j
   const corner=nh&&wh
@@ -291,16 +310,21 @@ export function survey(seed,i,j){
     civicKind?civicKind:
     corner&&north&&west&&!adjacent&&unit(k,'market')<.24?'market':
     commercial?'shops':adjacent?'flats':core
-  // Orient frontages toward an actual public street on any of the 4 sides (0=N, 1=W, 2=S, 3=E).
+  // Orient frontages toward an actual public street on any of the 4 sides (0=N, 1=W, 2=S, 3=E),
+  // preferring flush streets over hillside/hilltop terrace retaining walls.
   const roadFacing=()=>{
     const opts=[]
     if(north>0)opts.push(0)
     if(west>0)opts.push(1)
-    if(southRoad)opts.push(2)
-    if(eastRoad)opts.push(3)
+    if(flushSouth)opts.push(2)
+    if(flushEast)opts.push(3)
+    if(!opts.length){
+      if(southRoad)opts.push(2)
+      if(eastRoad)opts.push(3)
+    }
     if(!opts.length)return key(id,'facing')%4
     if(north>0&&west>0)return key(id,'corner-face')%2
-    if(southRoad&&eastRoad)return 2+key(id,'corner-face')%2
+    if(flushSouth&&flushEast)return 2+key(id,'corner-face')%2
     return opts[key(id,'road-face')%opts.length]
   }
   const turn=
@@ -309,7 +333,7 @@ export function survey(seed,i,j){
     onSchoolLarge?city.schoolLarge.turn:
     kind==='market'||kind==='corner'?(north?0:west?1:key(k,'alignment')%4):
     kind==='hospital'||kind==='cinema'||kind==='school'||kind==='civicShop'||kind==='park'?roadFacing():
-    kind==='shops'?(north?0:west?1:southRoad?2:eastRoad?3:key(k,'alignment')%4):
+    kind==='shops'?(north?0:west?1:flushSouth?2:flushEast?3:southRoad?2:eastRoad?3:key(k,'alignment')%4):
     key(k,'light')%2
 
   // Single source of truth for civic variants/sizes so map name, 3D model, proxy and signage ALWAYS match!
@@ -333,6 +357,6 @@ export function survey(seed,i,j){
     kind==='market'?stem(k)+'菜场':kind==='flats'?stem(k)+'新村':
     kind==='cottages'?stem(k)+'里':stem(front?key(city.id,'street/'+j):key(city.id,'street-x/'+i))+'街'
   const waterSeed=onRiver?key(seed,'watershed/'+col):city.river
-  return {city,lake,tower,waterSeed,districtSeed:k,top,bottom,left,right,kind,name,family,id,north,west,turn,hub,
+  return {city,lake,tower,river,waterSeed,districtSeed:k,top,bottom,left,right,kind,name,family,id,north,west,turn,hub,
     large,palace,civicVariant,postal,parkVariant}
 }

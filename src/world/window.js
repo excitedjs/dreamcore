@@ -35,7 +35,7 @@ function meshBlock(seed,{i,j,full}){
     if(item)mapItems.push(item)
     if(p.type==='tree'){
       trees.push([p.x,p.z])
-      canopies.push([p.x,p.height??7,p.z,p.width??.7])
+      canopies.push([p.x,(p.y??0)+(p.height??7),p.z,p.width??.7,p.y??0])
     }
   }
   return {tile,collision,levels,lights,contacts,clocks,canopies,rays,roads,lot:lots[0],name,mapItems,trees}
@@ -108,7 +108,16 @@ export class WindowBuilder{
       parts.push({rays:data.rays,x,z})
     }
     const landmarks=buildLandmarks(entries,this.seed,a,b)
-    const fields=townFields(metadata)
+    // Build a fast 1 m terrain elevation lookup for accurate elevated-terrace contact AO.
+    const ground=new Float32Array(164*164)
+    for(const {lot,x,z} of entries){
+      const elev=lot.elev??0
+      if(!elev)continue
+      const x0=Math.max(0,Math.floor(x-18+82)), x1=Math.min(164,Math.ceil(x+18+82))
+      const z0=Math.max(0,Math.floor(z-18+82)), z1=Math.min(164,Math.ceil(z+18+82))
+      for(let gz=z0;gz<z1;gz++)for(let gx=x0;gx<x1;gx++)ground[gx+gz*164]=elev
+    }
+    const fields=townFields({...metadata,ground})
     for(const values of Object.values(fields))transfers.push(values.buffer)
     const rays=needRays?reflections(parts.sort((p,q)=>p.x*p.x+p.z*p.z-q.x*q.x-q.z*q.z)):null
     if(rays)transfers.push(rays.data.buffer)

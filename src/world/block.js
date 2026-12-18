@@ -5,10 +5,12 @@ import {key,stream} from './world-seed.js'
 import {riverProfile} from './districts/river-belt.js'
 import {shoreDistance,shoreStop,landing} from './districts/lakeshore.js'
 import {survey} from './region.js'
+import {urbanTileElev} from './terrain.js'
 import {countryPlan} from './districts/countryside.js'
 import {placementFootprints as props} from './footprints.js'
 
 const P=Math.PI,Q=P/2
+const groundProps=new Set(['planters','bench','pot','bush','grass','bicycle','iceCart'])
 
 export function blockPlan(seed,i,j){
   const site=survey(seed,i,j)
@@ -50,14 +52,17 @@ export function blockPlan(seed,i,j){
   }
   if(kind==='village'||kind==='fields'){
     const isField=s=>s.kind==='fields'
+    const isRural=s=>s.kind==='fields'||s.kind==='village'
     const nSite=survey(seed,i,j-1), sSite=survey(seed,i,j+1)
     const wSite=survey(seed,i-1,j), eSite=survey(seed,i+1,j)
+    const nwSite=survey(seed,i-1,j-1), neSite=survey(seed,i+1,j-1)
+    const swSite=survey(seed,i-1,j+1), seSite=survey(seed,i+1,j+1)
     const openN=kind==='fields'&&!north&&isField(nSite)&&west===nSite.west
     const openS=kind==='fields'&&!sSite.north&&isField(sSite)&&west===sSite.west
     const openW=kind==='fields'&&!west&&isField(wSite)&&north===wSite.north
     const openE=kind==='fields'&&!eSite.west&&isField(eSite)&&north===eSite.north
     const cornerOpen=(dx,dz)=>{
-      const dSite=survey(seed,i+dx,j+dz)
+      const dSite=dx<0?(dz<0?nwSite:swSite):(dz<0?neSite:seSite)
       const hSite=dx<0?wSite:eSite, vSite=dz<0?nSite:sSite
       const seamH=dx<0?(!west&&!vSite.west):(!eSite.west&&!dSite.west)
       const seamV=dz<0?(!north&&!hSite.north):(!sSite.north&&!dSite.north)
@@ -69,10 +74,18 @@ export function blockPlan(seed,i,j){
       openNE:openN&&openE&&cornerOpen(1,-1),
       openSW:openS&&openW&&cornerOpen(-1,1),
       openSE:openS&&openE&&cornerOpen(1,1),
+      terrain:true,southRoad:sSite.north>0,eastRoad:eSite.west>0,
+      ruralN:isRural(nSite),ruralS:isRural(sSite),ruralW:isRural(wSite),ruralE:isRural(eSite),
+      ruralNW:isRural(nwSite),ruralNE:isRural(neSite),ruralSW:isRural(swSite),ruralSE:isRural(seSite),
+      anchorN:urbanTileElev(seed,nSite),anchorS:urbanTileElev(seed,sSite),
+      anchorW:urbanTileElev(seed,wSite),anchorE:urbanTileElev(seed,eSite),
+      anchorNW:urbanTileElev(seed,nwSite),anchorNE:urbanTileElev(seed,neSite),
+      anchorSW:urbanTileElev(seed,swSite),anchorSE:urbanTileElev(seed,seSite),
       i,j,village:kind==='village'})
     if(site.tower){
       const n=plan.findIndex(p=>p.type==='oldLaneHouse')
       const tower={type:'waterTower',x:-6.95,z:-7.5,yaw:0,seed:key(id,'tower')}
+      if(plan[0].villageY)tower.y=plan[0].villageY
       if(n>=0)plan[n]=tower
       else plan.push(tower)
     }
@@ -98,10 +111,13 @@ function urbanBlock(seed,i,j,site,roads){
   }
   const cell=blocks.get(i+','+j)
   const {lot,items,neighbors}=cell
+  const elev=lot.elev??0
   const lots=[{...lot,district:[...lot.district],gate:lot.gate?.slice(),stop:lot.stop?.slice(),look:lot.look?.slice(),lane:lot.lane&&{...lot.lane}}]
+  const lift=p=>!elev||groundProps.has(p.type)?{...p}:{...p,y:(p.y??0)+elev}
   const ground={type:'townGround',x:0,z:0,yaw:0,seed:key(site.id,'ground'),roads,lots,chunk:true,
-    neighbors:neighbors.map(p=>({...p}))}
-  return {plan:[ground,...items.map(p=>({...p}))],roads,lots,name:site.name}
+    neighbors:neighbors.map(lift)}
+  if(elev)ground.y=elev
+  return {plan:[ground,...items.map(lift)],roads,lots,name:site.name}
 }
 
 function districtPlan(seed,{left,top,right,bottom}){
@@ -113,8 +129,11 @@ function districtPlan(seed,{left,top,right,bottom}){
     const {west,north,family,kind,name,city,turn}=site
     const eastSite=survey(seed,i+1,j),southSite=survey(seed,i,j+1)
     const westSite=survey(seed,i-1,j),northSite=survey(seed,i,j-1)
+    const elev=urbanTileElev(seed,site)
+    const eastElev=urban(eastSite)?urbanTileElev(seed,eastSite):(eastSite.kind==='river'||eastSite.kind==='lake'?0:elev)
+    const southElev=urban(southSite)?urbanTileElev(seed,southSite):(southSite.kind==='river'||southSite.kind==='lake'?0:elev)
     const lot={a:-18+west,b:18,back:-18+north,front:18,i,row:j,kind,name,family,city:city.name,
-      north,west,east:eastSite.west,south:southSite.north,
+      north,west,east:eastSite.west,south:southSite.north,elev,eastElev,southElev,
       eastTaper:!urban(eastSite),southTaper:!urban(southSite),
       westTaper:!urban(westSite),northTaper:!urban(northSite),
       district:[left,top,right,bottom],j:turn<2?2:1,turn,parkVariant:site.parkVariant??0}

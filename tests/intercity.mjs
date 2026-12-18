@@ -29,7 +29,7 @@ for(let seed=0;seed<1024;seed++){
 
 for(const seed of [731,1998]){
   const {home,next}=journeys(seed)
-  let last=0
+  let last=null
   const types=new Set()
   for(let col=home.i;col<=next.i;col++){
     const {plan,lots:[site]}=blockPlan(seed,col,home.j)
@@ -50,9 +50,11 @@ for(const seed of [731,1998]){
       }),site.kind+' near detail missing')
     }
     for(let k=0;k<=360;k++){
-      const x=k/10-18,[px,y,pz]=w.resolve(x,z,last)
-      assert(Math.hypot(px-x,pz-z)<.0001&&Math.abs(y+.071)<.001,
-        'Blocked on the road between cities at '+JSON.stringify([seed,col,x,z,y]))
+      const x=k/10-18
+      if(last===null)last=w.floor(x,z,Infinity)
+      const [px,y,pz]=w.resolve(x,z,last)
+      assert(Math.hypot(px-x,pz-z)<.0001&&Number.isFinite(y)&&y>=last-.44&&y<=last+.345&&Math.abs(y-last)<=.15,
+        'Blocked on the road between cities at '+JSON.stringify([seed,col,x,z,y,last]))
       last=y
     }
   }

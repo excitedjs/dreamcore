@@ -108,7 +108,7 @@ export class TownStream{
       walker.stop();walker.flying=false
       walker.x=stop.x;walker.z=stop.z
       walker.yaw=stop.yaw;walker.pitch=stop.pitch
-      walker.floorY=walker.floor(stop.x,stop.z,.35)
+      walker.floorY=walker.floor(stop.x,stop.z,Infinity)
       walker.y=walker.floorY+1.58
     }else if(this.landmarks.length){
       walker.go(0)

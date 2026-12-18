@@ -53,11 +53,11 @@ function traverse(town,world,{lines}){
   const walker=new Walker(world)
   function walk([x,z],[u,v],label){
     const count=Math.ceil(Math.hypot(u-x,v-z)/.09)
-    let feet=walker.floor(x,z,.35)
+    let feet=walker.floor(x,z,Infinity)
     for(let i=0;i<=count;i++){
       const t=i/(count||1),a=x+(u-x)*t,b=z+(v-z)*t
       const [px,y,pz]=walker.resolve(a,b,feet)
-      if(!(Math.hypot(px-a,pz-b)<1e-5&&y>=feet-.44&&y<=feet+.345&&Math.abs(y+.071)<.001))
+      if(!(Math.hypot(px-a,pz-b)<1e-5&&Number.isFinite(y)&&y>=feet-.44&&y<=feet+.345&&Math.abs(y-feet)<=.12))
         assert.fail(`seed ${town.seed} blocked on ${label} near ${a},${b} at ${y}`)
       feet=y
     }
@@ -80,7 +80,7 @@ function traverse(town,world,{lines}){
   const seen=new Uint8Array(side*side),queue=[[0,0]],key=(i,j)=>(j+limit)*side+i+limit
   seen[key(0,0)]=1
   for(let head=0;head<queue.length;head++){
-    const [i,j]=queue[head],x=ox+i*step,z=oz+j*step,feet=walker.floor(x,z,.35)
+    const [i,j]=queue[head],x=ox+i*step,z=oz+j*step,feet=walker.floor(x,z,Infinity)
     for(const [di,dj] of [[1,0],[-1,0],[0,1],[0,-1]]){
       const u=i+di,v=j+dj
       if(Math.abs(u)>limit||Math.abs(v)>limit||seen[key(u,v)])continue
@@ -94,7 +94,7 @@ function traverse(town,world,{lines}){
   }
   for(const [name,[x,y,z],target] of town.landmarks){
     assert([x,y,z,...target].every(Number.isFinite)&&Math.max(Math.abs(x),Math.abs(z))<=world.travelLimit)
-    const feet=walker.floor(x,z,.35),[px,,pz]=walker.resolve(x,z,feet)
+    const feet=walker.floor(x,z,Infinity),[px,,pz]=walker.resolve(x,z,feet)
     assert(Math.hypot(px-x,pz-z)<.001,name+' is obstructed')
     let connected=false
     for(let i=Math.floor((x-ox)/step)-1;i<=Math.ceil((x-ox)/step)+1;i++)for(let j=Math.floor((z-oz)/step)-1;j<=Math.ceil((z-oz)/step)+1;j++){
@@ -154,10 +154,11 @@ function approaches(plan,meshes,seed,ci,cj){
 function snapshot(seed,recenter=false){
   const town=generateTown(seed),lines=network(town)
   assert.deepEqual(town,generateTown(seed))
+  const cellElev=new Map(town.plan.filter(p=>p.type==='townGround').map(p=>[p.cell,p.y??0]))
   for(const p of town.plan){
     assert(p.type&&[p.x,p.z,p.yaw].every(Number.isFinite))
     assert.equal(p.seed>>>0,p.seed,p.type+' needs its own seed')
-    if(p.type==='streetLine'||p.verge)assert.equal(p.y,0,p.type+' elevation')
+    if(p.type==='streetLine'||p.verge)assert.equal(p.y,cellElev.get(p.cell)??0,p.type+' elevation')
   }
   // Exercise the same per-block height raster and translated metadata as the
   // worker. Node cannot import the browser's virtual worker module.

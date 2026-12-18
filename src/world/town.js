@@ -1,11 +1,15 @@
 import {survey} from './region.js'
+import {urbanTileElev} from './terrain.js'
 import {blockPlan} from './block.js'
 
 // The tree pits sit on the near side of the kerb, clear of stall canopies
 // and lamp arms. A pole run belongs to a whole street, including its dips
 // at the boundary where two independently generated spans meet.
-function verges({plan,lots:[{a,back,north,west}]},worldSeed,u,v){
+function verges({plan,lots:[lot]},worldSeed,u,v){
   if(plan[0].type!=='townGround')return
+  const {a,back,north,west}=lot
+  const elev=lot.elev??0
+  const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
   const salt=plan[0].seed
   const pick=(n)=>(Math.imul(salt^n,0x9e3779b1)>>>0)/4294967296
   function tree(tag,x,z){
@@ -14,19 +18,22 @@ function verges({plan,lots:[{a,back,north,west}]},worldSeed,u,v){
         const c=Math.cos(p.yaw),s=Math.sin(p.yaw),u=x-p.x,v=z-p.z
         if(Math.abs(c*u-s*v)<7.8&&Math.abs(s*u+c*v)<5.5)return
       }
-      const radius=({tree:8.35,marketArch:7.4,lamp:5.6,marketStall:4.7,marketTent:5,busStop:5.7,notice:3.65})[p.type]
+      const radius=({tree:8.35,marketArch:7.4,lamp:5.6,trafficLight:5.2,marketStall:4.7,marketTent:5,busStop:5.7,notice:3.65})[p.type]
       if(radius&&Math.hypot(x-p.x,z-p.z)<radius)return
     }
     const seed=Math.imul(tag^salt,0x85ebca6b)>>>0
-    plan.push({type:'tree',x,y:0,z,yaw:0,seed,verge:true,
+    plan.push({type:'tree',x,y:elev,z,yaw:0,seed,verge:true,
       species:['plane','pagoda','camphor'][seed%3],height:6.5+pick(tag+713)*1.36,width:.67+pick(tag+347)*.166})
   }
-  if(north>=3.9&&pick(971)<.75)tree(103,2+pick(125)*3,back-.8)
-  if(west>=3.9&&pick(937)<.8)tree(771,a-.8,-4.48+pick(941)*3.28)
-  if(west>=3.9&&pick(13)<.64)tree(212,a-.8,7.1+pick(23)*4.51)
-  if(north>=4.5){
-    const linked=i=>!['river','lake','fields','village'].includes(survey(worldSeed,i,v).kind)
-    plan.push({type:'streetLine',x:0,z:back-.79,y:0,yaw:Math.PI/2,seed:(salt^0x5b92)>>>0,
+  if(north>=3.9&&!dxElev&&pick(971)<.75)tree(103,2+pick(125)*3,back-.8)
+  if(west>=3.9&&!dyElev&&pick(937)<.8)tree(771,a-.8,-4.48+pick(941)*3.28)
+  if(west>=3.9&&!dyElev&&pick(13)<.64)tree(212,a-.8,7.1+pick(23)*4.51)
+  if(north>=4.5&&!dxElev){
+    const linked=i=>{
+      const s=survey(worldSeed,i,v)
+      return !['river','lake','fields','village'].includes(s.kind)&&urbanTileElev(worldSeed,s)===elev
+    }
+    plan.push({type:'streetLine',x:0,z:back-.79,y:elev,yaw:Math.PI/2,seed:(salt^0x5b92)>>>0,
       before:linked(u-1),after:linked(u+1)})
   }
 }
@@ -96,12 +103,20 @@ export function buildLandmarks(entries,seed,a=0,b=0){
     const cX=x+c*cu+s*cv,cZ=z+c*cv-s*cu
     const cdx=Math.round(cX/blockSize),cdz=Math.round(cZ/blockSize)
     const isCrossing=!(a+cdx||b+cdz)&&Math.hypot(cX+a*36,cZ+b*36)<5.4
+    const elev=lot.elev??0
+    const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
+    const stopElev=(uu,vv)=>{
+      if(north&&dxElev&&vv<-18+north)return elev+dxElev*Math.max(0,Math.min(1,(uu+18)/36))
+      if(west&&dyElev&&uu<-18+west)return elev+dyElev*Math.max(0,Math.min(1,(vv+18)/36))
+      return elev
+    }
     if(isCrossing){
       const dirs=[[18,4.2],[-16,7.5],[6.5,-17],[-14,-13],[16,-9],[-4,18]]
       const pick=((Math.imul(seed^0x517cc1b7,0x9e3779b1)>>>0)%dirs.length)
       const [lookX,lookZ]=dirs[pick]
-      stops.push({name:'十字街',d:-1,eye:[cX,1.58,cZ],
-        target:[cX+lookX*c+lookZ*s,2.32,cZ+lookZ*c-lookX*s]})
+      const cy=stopElev(cu,cv)
+      stops.push({name:'十字街',d:-1,eye:[cX,cy+1.58,cZ],
+        target:[cX+lookX*c+lookZ*s,cy+2.32,cZ+lookZ*c-lookX*s]})
       if(!lot.stop)continue
     }
     const u=lot.stop?.[0]??cu
@@ -109,15 +124,16 @@ export function buildLandmarks(entries,seed,a=0,b=0){
     const X=x+c*u+s*v,Z=z+c*v-s*u
     if(Math.max(Math.abs(X),Math.abs(Z))>(kind==='lake'?69:51))continue
     const dx=Math.round(X/blockSize),dz=Math.round(Z/blockSize)
+    const ey=stopElev(u,v)
     let target
     if(lot.look){
       const [lu,lv]=lot.look
-      target=[x+c*lu+s*lv,lot.lookY??2.6,z+c*lv-s*lu]
+      target=[x+c*lu+s*lv,elev+(lot.lookY??2.6),z+c*lv-s*lu]
     }else{
       const lookX=north?18:west?3.6:12, lookZ=north?3.6:west?18:9
-      target=[X+lookX*c+lookZ*s,2.32,Z+lookZ*c-lookX*s]
+      target=[X+lookX*c+lookZ*s,ey+2.32,Z+lookZ*c-lookX*s]
     }
-    stops.push({name:blockName,d:dx*dx+dz*dz+(isCrossing?.05:0),eye:[X,1.58,Z],target})
+    stops.push({name:blockName,d:dx*dx+dz*dz+(isCrossing?.05:0),eye:[X,ey+1.58,Z],target})
   }
   const labels=new Map()
   return stops.sort((p,q)=>p.d-q.d).slice(0,9).map(({name,eye,target})=>{

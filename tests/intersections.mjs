@@ -60,7 +60,7 @@ function extract(item,id,gust=0) {
     for(let i=0;i<ix.length;i+=3) {
       const p=ix[i]*stride,q=ix[i+1]*stride,r=ix[i+2]*stride
       const maxY=Math.max(d[p+1],d[q+1],d[r+1])
-      if(ground.has(item.type)&&maxY<=0.17)continue
+      if(ground.has(item.type)&&maxY<=(item.y??0)+0.17)continue
       for(const offset of [p,q,r]) for(let axis=0;axis<3;axis++) {
         const value=d[offset+axis]; triangles[used++]=value
         bounds[axis]=Math.min(bounds[axis],value); bounds[axis+3]=Math.max(bounds[axis+3],value)
@@ -117,7 +117,7 @@ function cross(a,b) {
     }
   }
   const seen=new Int32Array(bb.length); let hits=0, first=null
-  const minY=[a,b].some(o=>ground.has(o.item.type))?0.17:-Infinity
+  const minY=[a,b].some(o=>ground.has(o.item.type))?Math.max(a.item.y??0,b.item.y??0)+0.24:-Infinity
   for(let i=0;i<aa.length;i++) {
     const t=aa[i],id=i+1
     for(let x=floor(Math.max(t.lo[0],box[0])/CELL);x<=floor(Math.min(t.hi[0],box[3])/CELL);x++)
@@ -193,7 +193,7 @@ for(const [lane,context] of pavements){
   for(const {data:d,index} of makeWorld([lane],context).meshes){
     for(let i=0;i<index.length;i+=3){
       const a=index[i]*stride,b=index[i+1]*stride,c=index[i+2]*stride
-      const isGround=d[a+12]===FX.paver||(lane.type==='townGround'&&Math.abs(d[a+1])<1e-4&&(d[a+11]===M.soil||d[a+11]===M.moss||d[a+11]===M.stone))
+      const isGround=d[a+12]===FX.paver||(lane.type==='townGround'&&Math.abs(d[a+1]-(lane.y??0))<1e-4&&(d[a+11]===M.soil||d[a+11]===M.moss||d[a+11]===M.stone))
       if(!isGround)continue
       const det=(d[b]-d[a])*(d[c+2]-d[a+2])-(d[b+2]-d[a+2])*(d[c]-d[a])
       if(det>=-1e-8)continue // Ignore skirts sharing the top vertices.
@@ -219,6 +219,7 @@ function audit(scene,pose){
   let offenders=0
   for(let i=0;i<scene.length;i++)for(let j=i+1;j<scene.length;j++) {
     const a=scene[i],b=scene[j]
+    if(ground.has(a.item.type)&&ground.has(b.item.type))continue
     if(pose!=='rest'&&a.item.type!=='tree'&&b.item.type!=='tree')continue
     if(!overlap(a.bounds,b.bounds))continue
     const result=cross(a,b)

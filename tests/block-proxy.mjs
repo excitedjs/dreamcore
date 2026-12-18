@@ -35,7 +35,10 @@ function checkGround(item){
     total+=area
     if(d[A+11]===M.asphalt){
       asphalt+=area
-      for(const p of [A,B,C])assert(Math.abs(d[p+1]+.071)<1e-5,'road elevation')
+      const lot0=item.lots[0], base=item.y??0
+      const loY=Math.min(base,lot0.eastElev??base,lot0.southElev??base)-.071-1e-4
+      const hiY=Math.max(base,lot0.eastElev??base,lot0.southElev??base)-.071+1e-4
+      for(const p of [A,B,C])assert(d[p+1]>=loY&&d[p+1]<=hiY,'road elevation')
     }
   }
   assert(Math.abs(total-36**2)<.01,'ground must cover the tile exactly once: '+total)

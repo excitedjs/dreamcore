@@ -1,6 +1,6 @@
 import {estateIdentity} from '../architecture.js'
 import {key,stream} from '../world-seed.js'
-import {M,FX,PI,Q,at,flat,local,seeded,rand,vary,quad,triangle,pavingBlock} from '../geometry.js'
+import {M,FX,PI,Q,at,flat,box,solid,local,seeded,rand,vary,quad,triangle,pavingBlock} from '../geometry.js'
 import {footingMask,footpath} from '../footpath.js'
 import {scatterLitter} from '../details/litter.js'
 import {grassFan} from '../vegetation/understory.js'
@@ -100,6 +100,7 @@ function wideWalk(from,to,curb,horizontal,seed,mask,startRoad=true,endRoad=true)
   const straightStart=start+(startRoad?width:0),straightEnd=end-(endRoad?width:0)
   const mid=(straightStart+straightEnd)/2,half=(straightEnd-straightStart)/2,sign=horizontal?1:-1
   const reach=t=>Math.max(0,Math.min(width,startRoad?t-start:width,endRoad?end-t:width))
+  const datum=at(0,0,0)[1]
   let pave
   seeded(seed,()=>local(horizontal?mid:curb,0,horizontal?curb:mid,horizontal?Q:0,()=>{
     const point=(x,z,h=0)=>[x*sign,h,z]
@@ -131,7 +132,8 @@ function wideWalk(from,to,curb,horizontal,seed,mask,startRoad=true,endRoad=true)
     const u=curb-x
     if(u<0||u>reach(t))return roadLevel
     if(u>=width-lip||Math.abs(t-mid)>=half)return 0
-    return pave(sign*(u-(width-lip)/2),t-mid)??0
+    const h=pave(sign*(u-(width-lip)/2),t-mid)
+    return h==null?0:h-datum
   }}
 }
 
@@ -265,8 +267,76 @@ function estateCourt(left,right,back,front,mask,grid,brick=false){
   }
 }
 
+// Sloped urban road ramp + sloped sidewalk + retaining curb for hilltop/hillside terrace transitions.
+function rampRoad(start,end,curb,outer,horizontal,dElev,hasCross){
+  const totalW=Math.abs(curb-outer)
+  const wide=totalW>=3.9, arterial=totalW>=5.4
+  const roadCol=arterial?0x464744:0x838077
+  const swW=wide?1.66:0, inner=curb-swW
+  const roadW=totalW-swW, mid=outer+roadW*.5
+  const ry=t=>dElev*(t+edge)/(2*edge)
+  const n=Math.max(4,Math.ceil((end-start)/2)), uvScale=13/(2*edge)
+  for(let i=0;i<n;i++){
+    const t0=start+(end-start)*i/n, t1=start+(end-start)*(i+1)/n
+    const y0=roadLevel+ry(t0), y1=roadLevel+ry(t1)
+    if(horizontal){
+      quad([t0,y0,inner],[t1,y1,inner],[t1,y1,outer],[t0,y0,outer],roadCol,M.asphalt,FX.wet,roadLevel,
+        [t0*uvScale,outer*uvScale,t1*uvScale,inner*uvScale])
+      if(wide){
+        quad([t0,ry(t0),curb],[t1,ry(t1),curb],[t1,ry(t1),inner],[t0,ry(t0),inner],0x8a8780,M.stone,FX.wet)
+        quad([t0,y0-.01,inner],[t1,y1-.01,inner],[t1,ry(t1),inner],[t0,ry(t0),inner],0x71695e,M.stone)
+      }
+      // Retaining curb walls on BOTH sides of the sloped road (curb & outer tile edge)
+      // so adjacent elevated lots on either side sit on solid blue-stone retaining walls (青石堡坎).
+      const e0=wide?ry(t0):y0, e1=wide?ry(t1):y1
+      if(e0<0||e1<0)quad([t0,Math.min(0,e0)-.08,curb],[t1,Math.min(0,e1)-.08,curb],[t1,0,curb],[t0,0,curb],0x6f6b5f,M.stone)
+      if(e0>0||e1>0)quad([t1,0,curb],[t0,0,curb],[t0,Math.max(0,e0),curb],[t1,Math.max(0,e1),curb],0x6f6b5f,M.stone)
+      if(y0<0||y1<0)quad([t1,Math.min(0,y1)-.08,outer],[t0,Math.min(0,y0)-.08,outer],[t0,0,outer],[t1,0,outer],0x6f6b5f,M.stone)
+      if(y0>0||y1>0)quad([t0,0,outer],[t1,0,outer],[t1,Math.max(0,y1),outer],[t0,Math.max(0,y0),outer],0x6f6b5f,M.stone)
+    }else{
+      quad([outer,y1,t1],[inner,y1,t1],[inner,y0,t0],[outer,y0,t0],roadCol,M.asphalt,FX.wet,roadLevel,
+        [outer*uvScale,t0*uvScale,inner*uvScale,t1*uvScale])
+      if(wide){
+        quad([inner,ry(t1),t1],[curb,ry(t1),t1],[curb,ry(t0),t0],[inner,ry(t0),t0],0x8a8780,M.stone,FX.wet)
+        quad([inner,y1-.01,t1],[inner,y0-.01,t0],[inner,ry(t0),t0],[inner,ry(t1),t1],0x71695e,M.stone)
+      }
+      const e0=wide?ry(t0):y0, e1=wide?ry(t1):y1
+      if(e0<0||e1<0)quad([curb,Math.min(0,e1)-.08,t1],[curb,Math.min(0,e0)-.08,t0],[curb,0,t0],[curb,0,t1],0x6f6b5f,M.stone)
+      if(e0>0||e1>0)quad([curb,0,t0],[curb,0,t1],[curb,Math.max(0,e1),t1],[curb,Math.max(0,e0),t0],0x6f6b5f,M.stone)
+      if(y0<0||y1<0)quad([outer,Math.min(0,y0)-.08,t0],[outer,Math.min(0,y1)-.08,t1],[outer,0,t1],[outer,0,t0],0x6f6b5f,M.stone)
+      if(y0>0||y1>0)quad([outer,0,t1],[outer,0,t0],[outer,Math.max(0,y0),t0],[outer,Math.max(0,y1),t1],0x6f6b5f,M.stone)
+    }
+  }
+  // Sloped road markings (yellow dashed centerline on arterials, expansion joints on side streets).
+  if(arterial){
+    const lo=start+(hasCross?5.0:1.2), hi=end-1.0
+    for(let t=lo;t+2.5<=hi;t+=5.6){
+      const y0=roadLevel+ry(t)+.006, y1=roadLevel+ry(t+2.5)+.006
+      if(horizontal)quad([t,y0,mid+.06],[t+2.5,y1,mid+.06],[t+2.5,y1,mid-.06],[t,y0,mid-.06],0xc7a03d,M.paint)
+      else quad([mid-.06,y1,t+2.5],[mid+.06,y1,t+2.5],[mid+.06,y0,t],[mid-.06,y0,t],0xc7a03d,M.paint)
+    }
+  }else{
+    for(let t=start+2.2;t<end-1.4;t+=4.6){
+      const y=roadLevel+ry(t)+.005, hw=Math.max(.5,roadW-.4)*.5
+      if(horizontal)quad([t-.03,y,mid+hw],[t+.03,y,mid+hw],[t+.03,y,mid-hw],[t-.03,y,mid-hw],0x626059,M.stone)
+      else quad([mid-hw,y,t+.03],[mid+hw,y,t+.03],[mid+hw,y,t-.03],[mid-hw,y,t-.03],0x626059,M.stone)
+    }
+  }
+  // Safety collision barrier along steep retaining curb section (where |ry| > 0.44 m).
+  for(let i=0;i<n;i++){
+    const t0=start+(end-start)*i/n, t1=start+(end-start)*(i+1)/n, tm=(t0+t1)*.5
+    const ym=ry(tm)
+    if(Math.abs(ym)<.44)continue
+    const span=t1-t0, h=Math.abs(ym)+1.2, yc=(ym+0)*.5+.35
+    if(horizontal){solid(tm,yc,curb+.10,span,h,.22);solid(tm,yc,outer-.10,span,h,.22)}
+    else{solid(curb+.10,yc,tm,.22,h,span);solid(outer-.10,yc,tm,.22,h,span)}
+  }
+}
+
 function blockGround(lot,seed,context){
   const {b,front,j,kind,turn=j===1?2:0}=lot
+  const elev=lot.elev??0
+  const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
   const hasNorth=(lot.north??Math.max(0,lot.back+edge))>0
   const hasWest=(lot.west??Math.max(0,lot.a+edge))>0
   const hasEast=(lot.east??0)>0,hasSouth=(lot.south??0)>0
@@ -279,6 +349,7 @@ function blockGround(lot,seed,context){
   const w=(s?innerFront-innerBack:innerRight-innerLeft)/2
   const d=(s?innerRight-innerLeft:innerFront-innerBack)/2
   const depth=kind==='market'?3.82:3.24,walk=-d+depth/2
+  const datum=at(0,0,0)[1]
   const borders=new Map()
   let pave,yard,north,west
   const estateAreas=[]
@@ -289,20 +360,32 @@ function blockGround(lot,seed,context){
       return area?.height(x,z,exact)??0
     }
     if(kind==='park'||kind==='school')return 0
-    return z<-d+depth?pave(walk-z,x,exact):yard(x,z,exact)
+    if(z<-d+depth){
+      const h=pave(walk-z,x,exact)
+      return h==null?null:h-datum
+    }
+    return yard(x,z,exact)
   }
   seeded(seed,()=>{
     const supports=footingMask(context.flatMap(p=>p.type==='streetLine'?[-5,13].map(t=>({
       type:'lamp',x:p.x+Math.sin(p.yaw)*t,z:p.z+Math.cos(p.yaw)*t})):p))
     if(hasNorth){
-      north=wideWalk(a,east,back,true,seed^0xd29a7,supports,hasWest||!!lot.westTaper,hasEast||!!lot.eastTaper)
-      roadStrip(-edge,edge,back,-edge,true,a,east,north)
-      roadMarkings(a,east,back,-edge,true,north,hasWest)
+      if(dxElev){
+        rampRoad(-edge,edge,back,-edge,true,dxElev,hasWest)
+      }else{
+        north=wideWalk(a,east,back,true,seed^0xd29a7,supports,hasWest||!!lot.westTaper,hasEast||!!lot.eastTaper)
+        roadStrip(-edge,edge,back,-edge,true,a,east,north)
+        roadMarkings(a,east,back,-edge,true,north,hasWest)
+      }
     }
     if(hasWest){
-      west=wideWalk(back,south,a,false,seed^0x7b113,mask,hasNorth||!!lot.northTaper,hasSouth||!!lot.southTaper)
-      roadStrip(back,south,a,-edge,false,back,south,west)
-      roadMarkings(back,south,a,-edge,false,west,hasNorth)
+      if(dyElev){
+        rampRoad(back,south,a,-edge,false,dyElev,hasNorth)
+      }else{
+        west=wideWalk(back,south,a,false,seed^0x7b113,mask,hasNorth||!!lot.northTaper,hasSouth||!!lot.southTaper)
+        roadStrip(back,south,a,-edge,false,back,south,west)
+        roadMarkings(back,south,a,-edge,false,west,hasNorth)
+      }
     }
     const face=(x,z,X,Z)=>quad([x,-.082,z],[X,-.082,Z],[X,0,Z],[x,0,z],0x776f60,M.stone)
     function rim(x,z,w,d){
@@ -312,10 +395,42 @@ function blockGround(lot,seed,context){
         flat(x+(w>d?t*w:0),0,z+(d>w?t*d:0),w>d?w/n:w,d>w?d/n:d,vary(0xa09a8a),M.stone)
       }
     }
-    if(hasNorth){face(a,back,east,back);rim((a+east)/2,back+lip/2,east-a,lip)}
-    if(hasSouth){face(east,south,a,south);rim((a+east)/2,south-lip/2,east-a,lip)}
-    if(hasWest){face(a,south,a,back);rim(a+lip/2,(innerBack+innerFront)/2,lip,innerFront-innerBack)}
-    if(hasEast){face(east,back,east,south);rim(east-lip/2,(innerBack+innerFront)/2,lip,innerFront-innerBack)}
+    if(hasNorth){if(!dxElev)face(a,back,east,back);rim((a+east)/2,back+lip/2,east-a,lip)}
+    if(hasSouth){if(!dyElev)face(east,south,a,south);rim((a+east)/2,south-lip/2,east-a,lip)}
+    if(hasWest){if(!dyElev)face(a,south,a,back);rim(a+lip/2,(innerBack+innerFront)/2,lip,innerFront-innerBack)}
+    if(hasEast){if(!dxElev)face(east,back,east,south);rim(east-lip/2,(innerBack+innerFront)/2,lip,innerFront-innerBack)}
+    // Weathered stone terrace retaining walls (青石毛石堡坎) + buttress pilasters + coping curb + safety barrier.
+    if(dyElev){
+      const span=east-a, midX=(a+east)*.5
+      if(dyElev<0){
+        const wallH=-dyElev+.10
+        quad([east,dyElev-.10,south],[a,dyElev-.10,south],[a,0,south],[east,0,south],0x6f6b5f,M.stone)
+        box(midX,.18,south-.12,span,.36,.22,0x999282,M.stone)
+        if(wallH>1.2){
+          // Vertical masonry buttress ribs & dark weathered footing band along tall retaining wall.
+          for(let bx=a+3.2;bx<east-2.2;bx+=5.4)box(bx,dyElev*.5,south-.04,.46,wallH,.16,0x646054,M.stone)
+        }
+        solid(midX,.55,south-.12,span,1.1,.24)
+      }else{
+        quad([a,-.08,south],[east,-.08,south],[east,dyElev,south],[a,dyElev,south],0x6f6b5f,M.stone)
+        solid(midX,dyElev*.5,south-.12,span,dyElev+.6,.24)
+      }
+    }
+    if(dxElev){
+      const span=south-back, midZ=(back+south)*.5
+      if(dxElev<0){
+        const wallH=-dxElev+.10
+        quad([east,dxElev-.10,back],[east,dxElev-.10,south],[east,0,south],[east,0,back],0x6f6b5f,M.stone)
+        box(east-.12,.18,midZ,.22,.36,span,0x999282,M.stone)
+        if(wallH>1.2){
+          for(let bz=back+3.2;bz<south-2.2;bz+=5.4)box(east-.04,dxElev*.5,bz,.16,wallH,.46,0x646054,M.stone)
+        }
+        solid(east-.12,.55,midZ,.24,1.1,span)
+      }else{
+        quad([east,-.08,south],[east,-.08,back],[east,dxElev,back],[east,dxElev,south],0x6f6b5f,M.stone)
+        solid(east-.12,dxElev*.5,midZ,.24,dxElev+.6,span)
+      }
+    }
     local(cx,0,cz,turn*Q,()=>{
       if(lot.estate){
         const grid={x:36*(lot.i??0)+cx,z:36*(lot.row??0)+cz,seed:lot.estateSeed??lot.family??0}
@@ -404,8 +519,20 @@ function blockGround(lot,seed,context){
   })
   return (x,z)=>{
     if(Math.max(Math.abs(x),Math.abs(z))>edge+1e-8)return null
-    if(hasNorth&&z<back)return north?.height(x,z)??roadLevel
-    if(hasWest&&x<a)return west?.height(z,x)??roadLevel
+    if(hasNorth&&z<back){
+      if(dxElev){
+        const ry=dxElev*(x+edge)/(2*edge)
+        return ry+(back+edge>=3.9&&z>=back-1.66?0:roadLevel)
+      }
+      return north?.height(x,z)??roadLevel
+    }
+    if(hasWest&&x<a){
+      if(dyElev){
+        const ry=dyElev*(z+edge)/(2*edge)
+        return ry+(a+edge>=3.9&&x>=a-1.66?0:roadLevel)
+      }
+      return west?.height(z,x)??roadLevel
+    }
     if((!hasWest&&x<=-edge+1e-8)||(!hasNorth&&z<=-edge+1e-8)||
        (!hasEast&&x>=edge-1e-8)||(!hasSouth&&z>=edge-1e-8))return 0
     return sample(c*(x-cx)-s*(z-cz),s*(x-cx)+c*(z-cz))??0

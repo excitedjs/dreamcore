@@ -17,14 +17,20 @@ function texture(data,w,h,d){
 
 // Rasterise oriented collision boxes and tree canopies once. Keep vertical
 // occupancy separate from the roof line so a lamp can shine through a passage.
-function blockers({collision=[],levels=[],canopies=[]}){
+function blockers({collision=[],levels=[],canopies=[],ground=null}){
   const top=new Float32Array(N*N),canopyTop=new Float32Array(N*N),solid=new Uint32Array(F*F)
   const ao=new Uint8Array(contactSize*contactSize).fill(255)
+  const baseAt=(x,z)=>{
+    if(!ground)return 0
+    const gx=Math.max(0,Math.min(W-1,Math.floor(x+W/2)))
+    const gz=Math.max(0,Math.min(W-1,Math.floor(z+W/2)))
+    return ground[gx+gz*W]
+  }
   function stamp(x,y,z,w,h,d,c=1,s=0,occlude=1){
     if(occlude===0)return
-    const lo=y-h,hi=y+h
+    const lo=y-h,hi=y+h,baseY=baseAt(x,z),rLo=lo-baseY,rHi=hi-baseY
     // Water safety volumes extend far below grade. Low paving is the receiver.
-    if(hi<.12||(lo<-.5&&hi<1.3&&w*d>5))return
+    if(rHi<.12||(rLo<-.5&&rHi<1.3&&w*d>5))return
     const dx=Math.abs(c)*w+Math.abs(s)*d,dz=Math.abs(s)*w+Math.abs(c)*d
     function raster(size,metres,margin,write){
       const scale=size/metres
@@ -38,13 +44,13 @@ function blockers({collision=[],levels=[],canopies=[]}){
         if(a*a+b*b<=margin*margin)write(i,j,a*a+b*b)
       }
     }
-    if(lo<.62){
+    if(rLo<.62){
       // Two-band ground contact AO: crisp wall-base crease + broad soft bounce darkening.
-      const range0=Math.min(.92,.28+.38*hi)
-      const strength0=.55*clamp(hi*1.9)*clamp(1-lo*1.49)*clamp((w+d)*1.4)
-      const tall=hi>2.4?clamp((hi-2.0)/4.5):0
-      const range1=tall>0?Math.min(2.55,.72+.16*hi):range0
-      const strength1=tall*.25*clamp(1-lo*1.49)
+      const range0=Math.min(.92,.28+.38*rHi)
+      const strength0=.55*clamp(rHi*1.9)*clamp(1-rLo*1.49)*clamp((w+d)*1.4)
+      const tall=rHi>2.4?clamp((rHi-2.0)/4.5):0
+      const range1=tall>0?Math.min(2.55,.72+.16*rHi):range0
+      const strength1=tall*.25*clamp(1-rLo*1.49)
       const reach=Math.max(range0,range1)
       raster(contactSize,W,reach,(i,j,r2)=>{
         const k=i+j*contactSize,dist=Math.sqrt(r2)
@@ -70,8 +76,9 @@ function blockers({collision=[],levels=[],canopies=[]}){
   for(const [x,y,z,w,d,c,s,rise=0] of levels)if(y>.35)stamp(x,y-.08,z,w,.08+Math.abs(rise)/2,d,c,s)
   // Stamp soft leafy tree canopies into both contact shadow and translucent sky horizon.
   const cScale=contactSize/W
-  for(const [x,h,z,width=.7] of canopies){
-    const R=clampRange(h*.29*Math.max(.55,width),1.65,4.3)
+  for(const [x,h,z,width=.7,base=0] of canopies){
+    const treeH=Math.max(1,h-base)
+    const R=clampRange(treeH*.29*Math.max(.55,width),1.65,4.3)
     const reach=R*1.15
     const left=Math.max(0,Math.floor((x-reach)*cScale+contactSize/2))
     const right=Math.min(contactSize,Math.ceil((x+reach)*cScale+contactSize/2))
@@ -88,7 +95,7 @@ function blockers({collision=[],levels=[],canopies=[]}){
     }
     const gL=Math.max(0,Math.floor(x-R+N/2)), gR=Math.min(N,Math.ceil(x+R+N/2))
     const gB=Math.max(0,Math.floor(z-R+N/2)), gF=Math.min(N,Math.ceil(z+R+N/2))
-    const crownH=h*.88
+    const crownH=base+treeH*.88
     for(let j=gB;j<gF;j++)for(let i=gL;i<gR;i++){
       const u=i+.5-N/2-x, v=j+.5-N/2-z
       if(u*u+v*v<=R*R)canopyTop[i+j*N]=Math.max(canopyTop[i+j*N],crownH)
@@ -149,7 +156,7 @@ function lamps(data,solid,lights){
     const lu=Math.floor((lx+N/2)*3),lv=Math.floor((lz+N/2)*3)
     const layer=Math.round((y-.29)/.75)
     const inSolid=lu>=0&&lu<F&&lv>=0&&lv<F&&layer>=0&&layer<32&&(solid[lu+lv*F]&(1<<layer))
-    const ly=y-(inSolid?.09:0)
+    const ly=inSolid?Math.min(y-.09,.29+(layer-.5)*.75-.02):y
     const r=4+4.7*power
     const left=Math.max(0,Math.ceil(lx-r+81.5)),right=Math.min(W-1,Math.floor(lx+r+81.5))
     const low=Math.max(0,Math.ceil((ly-r-.29)/.75)),high=Math.min(H-1,Math.floor((ly+r-.29)/.75))

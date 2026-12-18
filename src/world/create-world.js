@@ -212,12 +212,12 @@ const models={estateGate,yardScene,marketArch,waterTower:item=>waterTower(item),
   grass:({size})=>tuft(0,0,0,size)}
 function sampledHeight(x,z,context,surfaces){
   const h=surfaceHeight(x,z,context)
-  if(h!==0||!surfaces.length||context.some(p=>p.type==='lane'||p.type==='footpath'))return h
+  if(h!==0||context.some(p=>p.type==='lane'||p.type==='footpath'))return h
   for(const surface of surfaces){
     const y=surface(x,z)
     if(y!=null)return y
   }
-  return 0
+  return context.find(p=>p.type==='townGround')?.y??0
 }
 export function placeAsset(item,context=[],surfaces=[]){
   const {type,x,z,y=groundProps.has(type)?sampledHeight(x,z,context,surfaces):0,yaw=0,seed=treeSeed(x,z)}=item
@@ -230,9 +230,9 @@ export function placeAsset(item,context=[],surfaces=[]){
         context=context.concat(base.neighbors.map(p=>({...p,x:base.x+c*p.x+s*p.z,
           z:base.z+c*p.z-s*p.x,yaw:p.yaw+base.yaw})))
       }
-      return streetTree({...item,seed},context)
+      return y?local(0,y,0,0,()=>streetTree({...item,seed},context)):streetTree({...item,seed},context)
     }
-    if(type==='house')return house(x,z,yaw,item.num??0,item.levels??4,item.slots??7,false,item.depth??9.4,item.family==null?undefined:{family:item.family,seed})
+    if(type==='house')return y?local(0,y,0,0,()=>house(x,z,yaw,item.num??0,item.levels??4,item.slots??7,false,item.depth??9.4,item.family==null?undefined:{family:item.family,seed})):house(x,z,yaw,item.num??0,item.levels??4,item.slots??7,false,item.depth??9.4,item.family==null?undefined:{family:item.family,seed})
     if(Object.hasOwn(groundModels,type)){
       const c=Math.cos(yaw),s=Math.sin(yaw)
       local(x,y,z,yaw,()=>{

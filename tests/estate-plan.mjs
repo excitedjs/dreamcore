@@ -45,7 +45,7 @@ for(const seed of [0,1,5,8]){
   let failure
   const n=Math.ceil(distance/.09)
   for(const [from,to,label] of [[start,end,'inbound'],[end,start,'outbound']]){
-    let feet=walker.floor(...from,.35)
+    let feet=walker.floor(...from,Infinity)
     for(let k=0;k<=n;k++){
       const t=k/n,x=from[0]+(to[0]-from[0])*t,z=from[1]+(to[1]-from[1])*t
       crossed.add(Math.floor((turn?x:z)/36))

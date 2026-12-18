@@ -1,6 +1,7 @@
 import {M,FX,TAU,flat,quad,triangle,box,column,rod,solid,seeded,rand,vary,local,bladeLeaf} from '../geometry.js'
 import {grassFan,shrubSpray} from '../vegetation/understory.js'
 import {key,stream} from '../world-seed.js'
+import {mountainField} from '../terrain.js'
 
 const EDGE=18, SIZE=36, ROAD=-.071, WATER=-.36, BRIDGE_Y=.055
 const CELL=19.5, CANAL_NS=76, CANAL_EW=88
@@ -104,10 +105,44 @@ function boundaryMask(cfg,x,z){
   return smooth((d-1.55)/2.2)
 }
 
+// Globally continuous 3D macro elevation across countryside tiles, smoothly anchored
+// to non-rural borders (hilltop/hillside towns, rivers, lakes) with 0.000 mm seam error.
+function macroState(cfg,x,z){
+  if(!cfg.terrain)return {my:0,mm:0}
+  let mm=1, wSum=0, aSum=0
+  const addBorder=(dist,elev)=>{
+    mm=Math.min(mm,smooth(dist/18))
+    if(dist<26){const wt=1/(dist*dist+1e-6);wSum+=wt;aSum+=wt*elev}
+  }
+  if(!cfg.ruralN)addBorder(z+EDGE,cfg.anchorN)
+  if(!cfg.ruralS)addBorder(EDGE-z,cfg.anchorS)
+  if(!cfg.ruralW)addBorder(x+EDGE,cfg.anchorW)
+  if(!cfg.ruralE)addBorder(EDGE-x,cfg.anchorE)
+  if(!cfg.ruralNW)addBorder(Math.hypot(x+EDGE,z+EDGE),cfg.anchorNW)
+  if(!cfg.ruralNE)addBorder(Math.hypot(EDGE-x,z+EDGE),cfg.anchorNE)
+  if(!cfg.ruralSW)addBorder(Math.hypot(x+EDGE,EDGE-z),cfg.anchorSW)
+  if(!cfg.ruralSE)addBorder(Math.hypot(EDGE-x,EDGE-z),cfg.anchorSE)
+  const anchor=wSum>0?aSum/wSum:0
+  const mf=mountainField(cfg.worldSeed,cfg.ox+x,cfg.oz+z,0)
+  return {my:anchor*(1-mm)+mf*mm,mm}
+}
+function macroElev(cfg,x,z){return macroState(cfg,x,z).my}
+
+// Smooth village yard blend weight: 1 across the hamlet house/lane/garden pad,
+// tapering cleanly to 0 at all four outer borders so seams match neighbours exactly.
+function villageWeight(cfg,x,z){
+  if(!cfg.village||!cfg.terrain)return 0
+  const left=-EDGE+cfg.west, top=-EDGE+cfg.north
+  const wx=Math.min(smooth((x-Math.max(left,-17.8))/2.0),smooth((17.8-x)/1.8))
+  const wz=Math.min(smooth((z-top)/.6),smooth((7.8-z)/5.7))
+  return wx*wz
+}
+
 function makeConfig(item){
   const seed=item.seed>>>0, family=item.family>>>0, worldSeed=(item.worldSeed??0)>>>0
   const north=clampWidth(item.north), west=clampWidth(item.west)
   const village=!!item.village, i=item.i??0, j=item.j??0
+  const terrain=!!item.terrain
   const openN=!village&&!north&&!!item.openN
   const openS=!village&&!!item.openS
   const openW=!village&&!west&&!!item.openW
@@ -120,16 +155,24 @@ function makeConfig(item){
   const ox=i*SIZE+EDGE, oz=j*SIZE+EDGE
   const palette=stream(key(family,'countryside/crops'))
   const phase=Math.floor(palette(0,5))
-  const cfg={seed,family,worldSeed,north,west,village,i,j,ox,oz,ph,phase,
+  const cfg={seed,family,worldSeed,north,west,village,terrain,i,j,ox,oz,ph,phase,
     openN,openS,openW,openE,openNW,openNE,openSW,openSE,
+    ruralN:item.ruralN??true,ruralS:item.ruralS??true,ruralW:item.ruralW??true,ruralE:item.ruralE??true,
+    ruralNW:item.ruralNW??true,ruralNE:item.ruralNE??true,ruralSW:item.ruralSW??true,ruralSE:item.ruralSE??true,
+    anchorN:item.anchorN??0,anchorS:item.anchorS??0,anchorW:item.anchorW??0,anchorE:item.anchorE??0,
+    anchorNW:item.anchorNW??0,anchorNE:item.anchorNE??0,anchorSW:item.anchorSW??0,anchorSE:item.anchorSE??0,
+    southRoad:!!item.southRoad,eastRoad:!!item.eastRoad,villageY:0,
     pond:null,bridge:null,structures:[],trees:[]}
+  if(village&&terrain){
+    cfg.villageY=Math.round(macroElev(cfg,0,-5)*100)/100
+  }
 
-  // Optional organic farm pond in open fields clear of canals and borders.
+  // Optional organic farm pond in flat valley open fields clear of canals and borders.
   if(!village){
     const pr=stream(key(seed,'countryside/pond'))
     if(pr()<.15){
       const px=pr(-5.5,5.5), pz=pr(-3.5,5.5)
-      if(boundaryMask(cfg,px,pz)>.92&&rawCanal(worldSeed,ph,ox+px,oz+pz).dist>6.5){
+      if(boundaryMask(cfg,px,pz)>.92&&macroElev(cfg,px,pz)<.85&&rawCanal(worldSeed,ph,ox+px,oz+pz).dist>6.5){
         cfg.pond={x:px,z:pz,rx:pr(4.2,5.6),rz:pr(3.5,4.8),a:pr(0,TAU),b:pr(0,TAU)}
       }
     }
@@ -137,25 +180,28 @@ function makeConfig(item){
 
   const waterDistRaw=(x,z)=>{
     const m=boundaryMask(cfg,x,z)
-    let wd=rawCanal(worldSeed,ph,ox+x,oz+z).dist+(1-smooth((m-.3)/.52))*5.5
+    const my=macroElev(cfg,x,z)
+    const slopeDry=cfg.terrain?smooth((my-.7)/1.1)*8.0:0
+    let wd=rawCanal(worldSeed,ph,ox+x,oz+z).dist+(1-smooth((m-.3)/.52))*5.5+slopeDry
     if(cfg.pond){
       const dx=x-cfg.pond.x, dz=z-cfg.pond.z
       const ang=Math.atan2(dz/cfg.pond.rz,dx/cfg.pond.rx)
       const edge=1+.085*Math.sin(3*ang+cfg.pond.a)+.05*Math.sin(5*ang+cfg.pond.b)
       const pd=(Math.hypot(dx/cfg.pond.rx,dz/cfg.pond.rz)-edge)*Math.min(cfg.pond.rx,cfg.pond.rz)
-      wd=Math.min(wd,pd)
+      wd=Math.min(wd,pd+slopeDry)
     }
     return wd
   }
   cfg.waterDist=waterDistRaw
 
-  // Optional stone slab footbridge where a meandering canal crosses the interior.
+  // Optional stone slab footbridge where a meandering valley canal crosses the interior.
   // Measure actual terrain height on BOTH banks (including ponds & paddy dips!) so
   // both ends land smoothly on dry ground (step <= 0.14m).
   if(!village){
     let bestC=null, bestScore=1e9
     for(let gz=-9;gz<=9;gz+=3)for(let gx=-9;gx<=9;gx+=3){
       if(boundaryMask(cfg,gx,gz)<.88)continue
+      if(cfg.terrain&&macroElev(cfg,gx,gz)>.65)continue
       const c=rawCanal(worldSeed,ph,ox+gx,oz+gz)
       const sc=Math.abs(c.dist+c.hw)+Math.hypot(gx,gz)*.05
       if(c.dist<-.25&&sc<bestScore){bestScore=sc;bestC={x:gx,z:gz,tx:c.tx,tz:c.tz,hw:c.hw}}
@@ -180,7 +226,7 @@ function makeConfig(item){
           const y=evalTerrain(cfg,bx,bz).y
           const yOut=evalTerrain(cfg,bx+nx*dir*.6,bz+nz*dir*.6).y
           const yFar=evalTerrain(cfg,bx+nx*dir*1.2,bz+nz*dir*1.2).y
-          if(y>=-.14&&yOut>=-.16&&yFar>=-.20)return {d:d+.35,y}
+          if(y>=-.14&&y<=.25&&yOut>=-.16&&yOut<=.28&&yFar>=-.20&&yFar<=.35)return {d:d+.35,y}
         }
         return null
       }
@@ -193,8 +239,10 @@ function makeConfig(item){
           const ramp=.95, endOff=span*.5+ramp
           const yPos=evalTerrain(cfg,bx+bestC.tz*endOff,bz-bestC.tx*endOff).y
           const yNeg=evalTerrain(cfg,bx-bestC.tz*endOff,bz+bestC.tx*endOff).y
-          cfg.bridge={x:bx,z:bz,yaw:Math.atan2(bestC.tx,bestC.tz),span,halfW:1.0,
-            ramp,yPos,yNeg}
+          if(Math.abs(yPos-BRIDGE_Y)<=.28&&Math.abs(yNeg-BRIDGE_Y)<=.28){
+            cfg.bridge={x:bx,z:bz,yaw:Math.atan2(bestC.tx,bestC.tz),span,halfW:1.0,
+              ramp,yPos,yNeg}
+          }
         }
       }
     }
@@ -210,19 +258,22 @@ function makeConfig(item){
   }
 
   // Place rural anchors deterministically from tile seed (never family).
+  // Keep greenhouses & haystacks on valley/gentle terrace slopes (not steep rocky mountain peaks!).
   const sr=stream(key(seed,'countryside/structures'))
-  if(!village&&!cfg.pond&&sr()<.14){
+  const centerMy=macroElev(cfg,0,0)
+  if(!village&&!cfg.pond&&centerMy<5.5&&sr()<.14){
     for(let t=0;t<10;t++){
       const gx=sr(-8.5,8.5), gz=sr(-7.5,8.5)
       if(!validProp(gx,gz,4.5))continue
+      if(cfg.terrain&&macroElev(cfg,gx,gz)>5.0)continue
       const v=voronoiAt(worldSeed,ph,ox+gx,oz+gz)
       const yaw=((v.hash&255)/256)*Math.PI
       cfg.structures.push({type:'greenhouse',x:gx,z:gz,yaw,length:sr(7.6,9.4),width:sr(3.4,4.1),r:5.2})
       break
     }
   }
-  if(sr()<.18){
-    // Irrigation pump houses ONLY belong beside an actual canal or pond bank (no dry-field pumps!).
+  if(centerMy<2.5&&sr()<.18){
+    // Irrigation pump houses ONLY belong beside an actual valley canal or pond bank (no dry-field pumps!).
     for(let t=0;t<18;t++){
       const px=sr(-10.5,11.5), pz=sr(village?5:-9.5,11.5)
       const wd=waterDistRaw(px,pz)
@@ -235,10 +286,11 @@ function makeConfig(item){
       break
     }
   }
-  if(sr()<.24){
+  if(centerMy<6.0&&sr()<.24){
     for(let t=0;t<8;t++){
       const hx=sr(-11,11.5), hz=sr(village?4.5:-10,11.5)
       if(!validProp(hx,hz,2.1))continue
+      if(cfg.terrain&&macroElev(cfg,hx,hz)>6.0)continue
       const first={type:'haystack',x:hx,z:hz,yaw:sr(0,TAU),radius:sr(1.25,1.52),height:sr(2.1,2.65),r:1.8}
       cfg.structures.push(first)
       // Place companion smaller haystack at 3.2m clear of the primary stack.
@@ -252,9 +304,19 @@ function makeConfig(item){
     }
   }
 
-  // Natural field-margin & pond-bank trees (grouped windbreaks instead of lone poles).
+  // Natural field-margin, pond-bank & mountain woodland trees.
   const tr=stream(key(seed,'countryside/trees'))
-  if(cfg.pond){
+  if(cfg.terrain&&!village&&centerMy>3.2){
+    // Lush forested mountain & upper hillside woodland stand (4-7 trees following the 3D slope).
+    const want=centerMy>8.5?Math.floor(tr(5,8)):Math.floor(tr(3,6))
+    for(let k=0;k<want*4&&cfg.trees.length<want;k++){
+      const fx=tr(minX+.6,14.5), fz=tr(minZ+.6,14.5)
+      if(!validProp(fx,fz,2.2))continue
+      if(cfg.trees.some(t=>Math.hypot(fx-t.x,fz-t.z)<5.4))continue
+      cfg.trees.push({x:fx,z:fz,species:tr.pick(['camphor','pagoda','poplar','plane']),
+        height:tr(7.2,11.0),width:tr(.58,.86),seed:key(seed,'mount/tree/'+cfg.trees.length)})
+    }
+  }else if(cfg.pond){
     const ang=tr(0,TAU), dist=Math.max(cfg.pond.rx,cfg.pond.rz)+1.5
     const tx=cfg.pond.x+Math.cos(ang)*dist, tz=cfg.pond.z+Math.sin(ang)*dist
     if(tx>minX&&tx<14.6&&tz>minZ&&tz<14.6&&waterDistRaw(tx,tz)>1.2&&!(cfg.bridge&&onBridge(cfg.bridge,tx,tz,3.6,3.0))){
@@ -290,20 +352,37 @@ function evalTerrain(cfg,x,z){
   const wd=cfg.waterDist(x,z)
   const dikeHalf=.62+.14*Math.sin(X/7.3+Z/8.7+cfg.ph.p1)
   const slopeW=.52
-  // Gently rolling countryside macro-relief, flattened smoothly near boundaries.
+  const ms=macroState(cfg,x,z)
+  let my=ms.my
+  const rawMy=my
+  // Contoured agricultural terraces (梯田) wrapping naturally along mid-elevation hillsides (1.3..9 m),
+  // faded cleanly by ms.mm on non-rural borders so urban/river/lake seams match to 0.000 mm.
+  if(cfg.terrain&&my>1.1&&my<9.8&&ms.mm>0&&m>0){
+    const tBand=smooth((my-1.1)/1.5)*(1-smooth((my-7.8)/2.2))*ms.mm*m
+    const stepH=1.65, uT=my/stepH, fT=uT-Math.floor(uT)
+    const terraced=(Math.floor(uT)+smooth((fT-.12)/.36))*stepH
+    my+=((terraced-my)*.36)*tBand
+  }
+  const flatValley=cfg.terrain?1-smooth((rawMy-.7)/1.1):1
+  // Gently rolling countryside micro-relief, flattened smoothly near boundaries.
   const hill=(.20*Math.sin(X/47+cfg.ph.p2)*Math.cos(Z/53+cfg.ph.p4)+
     .10*Math.sin((X*.7-Z*.7)/29+cfg.ph.p1))*m
   // Subtle per-parcel terracing (invariant to family!).
-  const terrace=(((v.hash>>>8)%5)-2)*.038*m
+  const terrace=(((v.hash>>>8)%5)-2)*.038*m*flatValley
   const raisedBed=(v.hash%5)===3
-  const basinDrop=(raisedBed?-.015:-.14)*smooth((v.edgeDist-dikeHalf)/slopeW)*m
-  let y=hill+terrace+basinDrop
-  // Structure pads sit cleanly level near local hill height.
+  const basinDrop=(raisedBed?-.015:-.14)*smooth((v.edgeDist-dikeHalf)/slopeW)*m*flatValley
+  let y=my+hill+terrace+basinDrop
+  if(cfg.village&&cfg.terrain){
+    const vw=villageWeight(cfg,x,z)
+    if(vw>0)y=y*(1-vw)+cfg.villageY*vw
+  }
+  // Structure pads sit cleanly level near local height.
   for(const s of cfg.structures){
     const d=Math.hypot(x-s.x,z-s.z)
     if(d<s.r+1.5){
       const k=smooth((s.r+1.5-d)/1.5)
-      y=y*(1-k)+(hill+terrace+.02)*k
+      const padY=macroElev(cfg,s.x,s.z)+hill+terrace+.02
+      y=y*(1-k)+padY*k
     }
   }
   // Tree mounds stay gently above water.
@@ -311,29 +390,34 @@ function evalTerrain(cfg,x,z){
     const d=Math.hypot(x-t.x,z-t.z)
     if(d<2.6){
       const k=smooth((2.6-d)/1.6)
-      y=Math.max(y,hill+.04*k)
+      y=Math.max(y,my+hill+.04*k)
     }
   }
-  // Canal / pond embankment rises slightly then drops smoothly into water.
+  // Canal / pond embankment rises slightly then drops smoothly into valley water.
   const bankW=1.22
   if(wd<bankW){
     if(wd<=0){
       y=WATER
     }else{
       const t=smooth(wd/bankW)
-      const levee=hill+.065*m
+      const levee=my+hill+.065*m
       y=WATER+(levee-WATER)*t
     }
   }
   // Crop kind depends strictly on global Voronoi cell hash (never tile family!)
   // so fields straddling district boundaries never switch crops at 36 m tile seams.
   const kind=(v.hash>>>4)%5
-  return {y:y||0,wd,edgeDist:v.edgeDist,dikeHalf,slopeW,hash:v.hash,kind,m,hill}
+  return {y:y||0,wd,edgeDist:v.edgeDist,dikeHalf,slopeW,hash:v.hash,kind,m,hill,my:rawMy}
 }
 
 export function countryPlan({seed=0,family=0,worldSeed=0,north=0,west=0,
   openN=false,openS=false,openE=false,openW=false,
   openNW=false,openNE=false,openSW=false,openSE=false,
+  ruralN=true,ruralS=true,ruralW=true,ruralE=true,
+  ruralNW=true,ruralNE=true,ruralSW=true,ruralSE=true,
+  anchorN=0,anchorS=0,anchorW=0,anchorE=0,
+  anchorNW=0,anchorNE=0,anchorSW=0,anchorSE=0,
+  southRoad=false,eastRoad=false,terrain=false,
   village=false,i=0,j=0}={}){
   seed=seed>>>0; family=family>>>0; worldSeed=worldSeed>>>0
   north=clampWidth(north); west=clampWidth(west)
@@ -341,24 +425,51 @@ export function countryPlan({seed=0,family=0,worldSeed=0,north=0,west=0,
     openN:!!openN,openS:!!openS,openE:!!openE,openW:!!openW,
     openNW:!!openNW,openNE:!!openNE,openSW:!!openSW,openSE:!!openSE,
     village:!!village,i,j}
+  if(terrain){
+    Object.assign(ground,{terrain:true,
+      ruralN:!!ruralN,ruralS:!!ruralS,ruralW:!!ruralW,ruralE:!!ruralE,
+      ruralNW:!!ruralNW,ruralNE:!!ruralNE,ruralSW:!!ruralSW,ruralSE:!!ruralSE,
+      anchorN,anchorS,anchorW,anchorE,anchorNW,anchorNE,anchorSW,anchorSE,
+      southRoad:!!southRoad,eastRoad:!!eastRoad})
+  }
+  const cfg=makeConfig(ground)
+  const vy=terrain?cfg.villageY:0
+  if(terrain&&village)ground.villageY=vy
   const plan=[ground]
   if(village){
     for(const [n,x] of [-7.1,2.1].entries()){
       const r=stream(key(seed,'house/'+n+'/placement'))
-      plan.push({type:'oldLaneHouse',x:x+r(-.28,.28),z:-7.4+r(-.32,.32),yaw:0,
-        width:r(6.7,7.4),style:r.pick([0,0,1,3]),seed:key(seed,'house/'+n)})
+      const h={type:'oldLaneHouse',x:x+r(-.28,.28),z:-7.4+r(-.32,.32),yaw:0,
+        width:r(6.7,7.4),style:r.pick([0,0,1,3]),seed:key(seed,'house/'+n)}
+      if(vy)h.y=vy
+      plan.push(h)
     }
     const r=stream(key(seed,'hamlet/tree/placement'))
-    plan.push({type:'tree',x:12.4+r(-.24,.24),z:-8.1+r(-.25,.25),yaw:0,
-      species:r.pick(['camphor','plane','pagoda']),height:r(6.2,7.5),width:r(.56,.66),seed:key(seed,'hamlet/tree')})
-    if(stream(key(seed,'notice/placement'))()<.7)plan.push({type:'notice',x:8.5,z:.05,yaw:Math.PI,seed:key(seed,'notice')})
+    const ht={type:'tree',x:12.4+r(-.24,.24),z:-8.1+r(-.25,.25),yaw:0,
+      species:r.pick(['camphor','plane','pagoda']),height:r(6.2,7.5),width:r(.56,.66),seed:key(seed,'hamlet/tree')}
+    if(vy)ht.y=vy
+    plan.push(ht)
+    if(stream(key(seed,'notice/placement'))()<.7){
+      const p={type:'notice',x:8.5,z:.05,yaw:Math.PI,seed:key(seed,'notice')}
+      if(vy)p.y=vy
+      plan.push(p)
+    }
     const pot=stream(key(seed,'pot/placement'))
-    if(pot()<.65)plan.push({type:'pot',x:-7.4,z:.05,yaw:0,size:pot(.6,.8),seed:key(seed,'pot')})
-    if(stream(key(seed,'bicycle/placement'))()<.55)plan.push({type:'bicycle',x:2.5,z:.05,yaw:Math.PI/2,seed:key(seed,'bicycle')})
+    if(pot()<.65){
+      const p={type:'pot',x:-7.4,z:.05,yaw:0,size:pot(.6,.8),seed:key(seed,'pot')}
+      if(vy)p.y=vy
+      plan.push(p)
+    }
+    if(stream(key(seed,'bicycle/placement'))()<.55){
+      const p={type:'bicycle',x:2.5,z:.05,yaw:Math.PI/2,seed:key(seed,'bicycle')}
+      if(vy)p.y=vy
+      plan.push(p)
+    }
   }
-  const cfg=makeConfig(ground)
   for(const t of cfg.trees){
-    plan.push({type:'tree',x:t.x,z:t.z,yaw:0,species:t.species,height:t.height,width:t.width,seed:t.seed})
+    const item={type:'tree',x:t.x,z:t.z,yaw:0,species:t.species,height:t.height,width:t.width,seed:t.seed}
+    if(terrain)item.y=Math.round((evalTerrain(cfg,t.x,t.z).y-.14)*100)/100
+    plan.push(item)
   }
   return plan
 }
@@ -422,14 +533,51 @@ export function countryDryPoint(item){
 function rect(a,b,c,d,y,color,mat,fx=0){
   if(b>a&&d>c)flat((a+b)/2,y,(c+d)/2,b-a,d-c,color,mat,fx)
 }
-function asphaltRect(a,b,c,d){
+function asphaltRect(a,b,c,d,cfg=null,xs=null,zs=null){
   if(b<=a||d<=c)return
   const uvScale=13/36
-  quad([a,ROAD,d],[b,ROAD,d],[b,ROAD,c],[a,ROAD,c],0x696865,M.asphalt,FX.wet,ROAD,
-    [a*uvScale,c*uvScale,b*uvScale,d*uvScale])
+  if(!cfg||!cfg.terrain){
+    quad([a,ROAD,d],[b,ROAD,d],[b,ROAD,c],[a,ROAD,c],0x696865,M.asphalt,FX.wet,ROAD,
+      [a*uvScale,c*uvScale,b*uvScale,d*uvScale])
+    return
+  }
+  const alongX=(b-a)>=(d-c)
+  const pts=alongX?(xs??[a,b]):(zs??[c,d])
+  const steps=[]
+  for(const p of pts)if(p>=(alongX?a:c)-1e-5&&p<=(alongX?b:d)+1e-5)steps.push(p)
+  if(!steps.length||steps[0]>(alongX?a:c)+1e-4)steps.unshift(alongX?a:c)
+  if(steps.at(-1)<(alongX?b:d)-1e-4)steps.push(alongX?b:d)
+  for(let k=1;k<steps.length;k++){
+    const s0=steps[k-1], s1=steps[k]
+    const x0=alongX?s0:a, x1=alongX?s1:b, z0=alongX?c:s0, z1=alongX?d:s1
+    const y00=macroElev(cfg,x0,z0)+ROAD, y10=macroElev(cfg,x1,z0)+ROAD
+    const y11=macroElev(cfg,x1,z1)+ROAD, y01=macroElev(cfg,x0,z1)+ROAD
+    quad([x0,y01,z1],[x1,y11,z1],[x1,y10,z0],[x0,y00,z0],0x696865,M.asphalt,FX.wet,ROAD,
+      [x0*uvScale,z0*uvScale,x1*uvScale,z1*uvScale])
+  }
 }
-function roadFace(a,b,c,d){
-  quad([a,ROAD,b],[c,ROAD,d],[c,0,d],[a,0,b],0x85795f,M.soil,FX.earth)
+function roadFace(a,b,c,d,cfg=null,pts=null,yGround=null){
+  if(!cfg||!cfg.terrain){
+    quad([a,ROAD,b],[c,ROAD,d],[c,0,d],[a,0,b],0x85795f,M.soil,FX.earth)
+    return
+  }
+  const horiz=Math.abs(b-d)<1e-5
+  const lo=horiz?Math.min(a,c):Math.min(b,d), hi=horiz?Math.max(a,c):Math.max(b,d)
+  const rev=horiz?a>c:b>d
+  const arr=(pts??[lo,hi]).filter(v=>v>=lo-1e-5&&v<=hi+1e-5)
+  if(!arr.length||arr[0]>lo+1e-4)arr.unshift(lo)
+  if(arr.at(-1)<hi-1e-4)arr.push(hi)
+  if(rev)arr.reverse()
+  for(let k=1;k<arr.length;k++){
+    const p0=arr[k-1], p1=arr[k]
+    const x0=horiz?p0:a, z0=horiz?b:p0, x1=horiz?p1:c, z1=horiz?d:p1
+    const r0=macroElev(cfg,x0,z0)+ROAD, r1=macroElev(cfg,x1,z1)+ROAD
+    const g0=yGround?yGround(x0,z0):macroElev(cfg,x0,z0)
+    const g1=yGround?yGround(x1,z1):macroElev(cfg,x1,z1)
+    const col=Math.abs(g0-r0)>.55||Math.abs(g1-r1)>.55?0x7b7565:0x85795f
+    const mat=Math.abs(g0-r0)>.55||Math.abs(g1-r1)>.55?M.stone:M.soil
+    quad([x0,r0,z0],[x1,r1,z1],[x1,g1,z1],[x0,g0,z0],col,mat,0)
+  }
 }
 
 function clipField(pts,keyName,keepAbove,flatY=null){
@@ -696,6 +844,7 @@ function populateCrops(cfg,heightAt){
       if(!clearOf(x,z))continue
       const info=evalTerrain(cfg,x,z)
       if(info.hash!==cell.hash)continue
+      if(cfg.terrain&&info.my>7.8)continue
       if(info.wd<.82||info.edgeDist<info.dikeHalf+info.slopeW*.55)continue
       if(r()<.07)continue
       const y=heightAt(x,z)
@@ -751,6 +900,18 @@ function populateCrops(cfg,heightAt){
     local(x,y+.003,z,dr(0,TAU),()=>grassFan(dr(.50,.88),dr(.20,.42),vary(0x7a8d4a,dr(.88,1.12))))
   }
 
+  // Lush woodland fern/scrub understory on high forested mountain slopes (my > 7.5 m).
+  if(cfg.terrain&&macroElev(cfg,0,0)>6.5){
+    const mr=stream(key(cfg.seed,'countryside/mountain-scrub'))
+    for(let k=0;k<75;k++){
+      const x=mr(minX,maxX), z=mr(minZ,maxZ)
+      if(!clearOf(x,z))continue
+      const y=heightAt(x,z)
+      if(y===null||y<5.5)continue
+      const col=vary(mr.pick([0x476435,0x53703c,0x5e7841]),mr(.86,1.14))
+      local(x,y+.005,z,mr(0,TAU),()=>grassFan(mr(.75,1.35),mr(.30,.66),col))
+    }
+  }
   // Wild shrubs around tree bases and field margins.
   const tr=stream(key(cfg.seed,'countryside/tree-scrub'))
   for(const t of cfg.trees){
@@ -767,7 +928,7 @@ export function countryGround(item,proxy=false){
   const cfg=makeConfig(item)
   const {north,west,village}=cfg
   const left=-EDGE+west, top=-EDGE+north
-  const fieldStartZ=village?2.1:top
+  const fieldStartZ=village&&!cfg.terrain?2.1:top
   const step=1.5
 
   // Build adaptive X/Z grid covering the non-road area of the tile.
@@ -781,7 +942,7 @@ export function countryGround(item,proxy=false){
     return pts.filter((v,k)=>k===0||v-pts[k-1]>1e-4)
   }
   const xs=axis(left,EDGE,village?[-EDGE+Math.max(west,1.6)]:[])
-  const zs=axis(fieldStartZ,EDGE)
+  const zs=axis(fieldStartZ,EDGE,village&&cfg.terrain?[2.1]:[])
   const nx=xs.length-1, nz=zs.length-1
   const verts=new Array(xs.length*zs.length)
   for(let iz=0;iz<zs.length;iz++)for(let ix=0;ix<xs.length;ix++){
@@ -795,13 +956,14 @@ export function countryGround(item,proxy=false){
 
   const terrainHeight=(x,z)=>{
     if(x<-EDGE||x>EDGE||z<-EDGE||z>EDGE)return null
-    if(north>0&&z<=top||west>0&&x<=left)return ROAD
+    if(north>0&&z<=top||west>0&&x<=left)return macroElev(cfg,x,z)+ROAD
     const bh=bridgeHeight(cfg.bridge,x,z)
     if(bh!==null)return bh
-    if(village&&z<fieldStartZ){
+    if(village&&!cfg.terrain&&z<fieldStartZ){
       if(x>=-EDGE+Math.max(west,1.6)&&z>=-2.7&&z<=-1.6)return .003
       return 0
     }
+    if(village&&cfg.terrain&&x>=-EDGE+Math.max(west,1.6)&&x<=15.8&&z>=-2.7&&z<=-1.6)return cfg.villageY+.003
     let ix=0
     while(ix<nx-1&&xs[ix+1]<x)ix++
     let iz=0
@@ -818,58 +980,80 @@ export function countryGround(item,proxy=false){
   }
 
   seeded(key(cfg.seed,'countryside/geometry'),()=>{
-    // Roads & exposed road steps match adjacent tiles exactly.
-    asphaltRect(-EDGE,EDGE,-EDGE,top)
-    asphaltRect(-EDGE,left,top,EDGE)
-    if(north>0)roadFace(left,top,EDGE,top)
-    if(west>0)roadFace(left,EDGE,left,top)
+    // Roads & exposed road steps match adjacent tiles & terrain vertices exactly.
+    const roadXs=cfg.terrain?(proxy?axis(-EDGE,EDGE):[-EDGE,...xs.filter(v=>v>-EDGE+1e-4)]):null
+    const roadZs=cfg.terrain?(proxy?axis(top,EDGE):zs):null
+    const groundEdgeY=(x,z)=>evalTerrain(cfg,x,z).y
+    asphaltRect(-EDGE,EDGE,-EDGE,top,cfg,roadXs,null)
+    asphaltRect(-EDGE,left,top,EDGE,cfg,null,roadZs)
+    if(north>0)roadFace(left,top,EDGE,top,cfg,xs,groundEdgeY)
+    if(west>0)roadFace(left,EDGE,left,top,cfg,zs,groundEdgeY)
     if(!proxy){
-      // Faded 1995 dashed centre lines on wide intercity country roads.
-      const my=ROAD+.004
+      // Faded 1995 dashed centre lines on wide intercity country roads (following 3D slope).
       if(north>=5.2){
         const mid=-EDGE+north*.5
-        for(let t=-EDGE+Math.max(west,1.4);t+2.2<=EDGE-1.2;t+=5.6)flat(t+1.1,my,mid,2.2,.11,0x9e9888,M.paint)
+        for(let t=-EDGE+Math.max(west,1.4);t+2.2<=EDGE-1.2;t+=5.6){
+          if(!cfg.terrain){
+            flat(t+1.1,ROAD+.004,mid,2.2,.11,0x9e9888,M.paint)
+          }else{
+            const y0=macroElev(cfg,t,mid)+ROAD+.006, y1=macroElev(cfg,t+2.2,mid)+ROAD+.006
+            quad([t,y0,mid+.055],[t+2.2,y1,mid+.055],[t+2.2,y1,mid-.055],[t,y0,mid-.055],0x9e9888,M.paint)
+          }
+        }
       }
       if(west>=5.0){
         const mid=-EDGE+west*.5
-        for(let t=-EDGE+Math.max(north,1.4);t+2.2<=EDGE-1.2;t+=5.6)flat(mid,my,t+1.1,.11,2.2,0x9e9888,M.paint)
+        for(let t=-EDGE+Math.max(north,1.4);t+2.2<=EDGE-1.2;t+=5.6){
+          if(!cfg.terrain){
+            flat(mid,ROAD+.004,t+1.1,.11,2.2,0x9e9888,M.paint)
+          }else{
+            const y0=macroElev(cfg,mid,t)+ROAD+.006, y1=macroElev(cfg,mid,t+2.2)+ROAD+.006
+            quad([mid-.055,y1,t+2.2],[mid+.055,y1,t+2.2],[mid+.055,y0,t],[mid-.055,y0,t],0x9e9888,M.paint)
+          }
+        }
       }
     }
 
     if(village){
+      const vy=cfg.terrain?cfg.villageY:0
       const margin=-EDGE+Math.max(west,1.6)
-      rect(left,margin,top,fieldStartZ,0,0x827657,M.soil,FX.earth)
-      rect(margin,EDGE,top,fieldStartZ,0,0x8b8065,M.soil,FX.earth)
+      const laneR=cfg.terrain?15.8:EDGE
+      if(!cfg.terrain){
+        rect(left,margin,top,fieldStartZ,0,0x827657,M.soil,FX.earth)
+        rect(margin,EDGE,top,fieldStartZ,0,0x8b8065,M.soil,FX.earth)
+      }
       // Packed earthen hamlet lane (z in [-2.7, -1.6]).
-      rect(margin,EDGE,-2.7,-1.6,.003,0xaaa080,M.soil,FX.earth)
+      rect(margin,laneR,-2.7,-1.6,vy+.003,0xaaa080,M.soil,cfg.terrain?0:FX.earth)
       // Sun-drying grain mat (晒谷席) on the hamlet courtyard.
       if(stream(key(cfg.seed,'countryside/threshing'))()<.55){
-        flat(-1.4,.007,-.3,4.2,2.1,0xc6a95e,M.soil,FX.earth)
+        flat(-1.4,vy+.007,-.3,4.2,2.1,0xc6a95e,M.soil,cfg.terrain?0:FX.earth)
       }
       if(stream(key(cfg.seed,'countryside/hamlet-shed'))()<.12){
-        drawPump({x:13.5,z:.2,yaw:0},0,proxy)
+        drawPump({x:13.5,z:.2,yaw:0},vy,proxy)
       }
       if(!proxy){
-        for(const [n,[a,b]] of [[-12,-9.3],[-4.8,-2],[5.1,7.2]].entries()){
-          if(a>margin+.2)garden(a,b,key(cfg.seed,'countryside/garden/'+n))
-        }
-        // Low bamboo garden fence along one edge of the lane.
-        const fenceX=Math.max(margin+.6,-12.5)
-        for(let fx=fenceX;fx<fenceX+4.8;fx+=.65)rod([fx,0,1.72],[fx,.76,1.72],.022,0x8b7e53,M.wood,4,.018,0,0,false)
-        rod([fenceX,.55,1.72],[fenceX+4.5,.55,1.72],.02,0x8b7e53,M.wood,4,.02,0,0,false)
+        local(0,vy,0,0,()=>{
+          for(const [n,[a,b]] of [[-12,-9.3],[-4.8,-2],[5.1,7.2]].entries()){
+            if(a>margin+.2)garden(a,b,key(cfg.seed,'countryside/garden/'+n))
+          }
+          // Low bamboo garden fence along one edge of the lane.
+          const fenceX=Math.max(margin+.6,-12.5)
+          for(let fx=fenceX;fx<fenceX+4.8;fx+=.65)rod([fx,0,1.72],[fx,.76,1.72],.022,0x8b7e53,M.wood,4,.018,0,0,false)
+          rod([fenceX,.55,1.72],[fenceX+4.5,.55,1.72],.02,0x8b7e53,M.wood,4,.02,0,0,false)
+        })
       }
       if(stream(key(cfg.seed,'countryside/hamlet-pole'))()<.8){
         const x=15.4, z=-3.55
-        column(x,0,z,.13,6.9,0x96978b,M.stone,8,.085)
-        box(x,6.55,z,1.15,.09,.1,0x504d42,M.wood)
+        column(x,vy,z,.13,6.9,0x96978b,M.stone,8,.085)
+        box(x,vy+6.55,z,1.15,.09,.1,0x504d42,M.wood)
         if(!proxy){
-          for(const dx of [-.46,.46])column(x+dx,6.6,z,.06,.14,0xb0b0a0,M.plain,6)
-          solid(x,1,z,.24,2,.24)
+          for(const dx of [-.46,.46])column(x+dx,vy+6.6,z,.06,.14,0xb0b0a0,M.plain,6)
+          solid(x,vy+1,z,.24,2,.24)
         }
       }
     }
 
-    // Continuous organic terrain mesh with exact shoreline & curved dike clipping.
+    // Continuous organic terrain mesh with exact shoreline, curved dike & 3D mountain biome shading.
     // Note: keep fx=0 on undulating terrain/banks so FX.earth's y=0 puddle plane
     // never floods sloped dikes or low valleys with false mirror reflections.
     for(let iz=0;iz<nz;iz++){
@@ -883,13 +1067,33 @@ export function countryGround(item,proxy=false){
         const info=evalTerrain(cfg,mx,mz)
         // Subtle world-space macro colour tone so adjacent tiles blend smoothly.
         const tone=.94+.07*Math.sin((cfg.ox+mx)/11+cfg.ph.p3)*Math.cos((cfg.oz+mz)/13+cfg.ph.p1)
+        const cellSlope=cfg.terrain?Math.hypot((b.y-a.y)/Math.max(.1,b.x-a.x),(a.y-d.y)/Math.max(.1,a.z-d.z)):0
+        const inHamletYard=village&&cfg.terrain&&mz<2.1
+        const mixCol=(c0,c1,t)=>{
+          const r0=(c0>>16)&255,g0=(c0>>8)&255,b0=c0&255
+          const r1=(c1>>16)&255,g1=(c1>>8)&255,b1=c1&255
+          return (Math.round(r0+(r1-r0)*t)<<16)|(Math.round(g0+(g1-g0)*t)<<8)|Math.round(b0+(b1-b0)*t)
+        }
+        const forestT=cfg.terrain&&!inHamletYard?smooth((info.my-4.5)/5.5):0
+        const rockT=cfg.terrain&&!inHamletYard?smooth((cellSlope-.38)/.26)*smooth((info.my-2.0)/2.6):0
+        const riserT=cfg.terrain&&!inHamletYard?smooth((cellSlope-.22)/.18)*smooth((info.my-1.1)/1.2)*(1-forestT):0
+        const isMountainSurface=cfg.terrain&&!inHamletYard&&(forestT>.55||rockT>.55)
         const dikeCol=vary(0x827954,tone)
         const bankCol=vary(0x787451,tone)
-        const cropCol=vary(cropBase[info.kind],tone)
-        const cropMat=info.kind===3?M.soil:M.moss
+        const hamletCol=vary(mx<-EDGE+Math.max(west,1.6)?0x827657:0x8b8065,tone)
+        const lushCol=mixCol(cropBase[info.kind],info.my>14?0x3e5831:0x4b6639,forestT)
+        const terracedCol=mixCol(lushCol,0x74734f,riserT*.68)
+        const blendedCol=mixCol(terracedCol,0x6e6d5d,rockT*.85)
+        const cropCol=inHamletYard?hamletCol:vary(blendedCol,tone)
+        const cropMat=inHamletYard?M.soil:rockT>.65?M.stone:
+          forestT>.4?M.moss:(info.kind===3&&riserT<.3?M.soil:M.moss)
 
         const emitLand=poly=>{
           if(poly.length<3)return
+          if(inHamletYard||isMountainSurface){
+            emitPoly(poly,cropCol,cropMat,0)
+            return
+          }
           if(proxy){
             const isDike=info.wd<.78||info.edgeDist<info.dikeHalf+.1
             emitPoly(poly,isDike?dikeCol:cropCol,isDike?M.soil:cropMat,0)

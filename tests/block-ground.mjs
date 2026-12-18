@@ -113,10 +113,11 @@ for(const seed of [0,1,3,4])for(let i=-1;i<=0;i++)for(let row=-1;row<=0;row++){
   const {plan,lots:[lot]}=blockPlan(seed,i,row)
   if(plan[0].type!=='townGround')continue
   const {surfaces:[height]}=makeWorld([plan[0]],plan)
+  const elev=lot.elev??0
   for(const p of plan.slice(1))if(p.type!=='tree')
-    assert(Math.abs(height(p.x,p.z)-(p.y??0))<.03,p.type+' footing')
-  if(!lot.north)assert.equal(height(0,-18),0,'legacy missing north road')
-  if(!lot.west)assert.equal(height(-18,0),0,'legacy missing west road')
+    assert(Math.abs(height(p.x,p.z)-(p.y??elev))<.03,p.type+' footing')
+  if(!lot.north)assert.equal(height(0,-18),elev,'legacy missing north road')
+  if(!lot.west)assert.equal(height(-18,0),elev,'legacy missing west road')
   checked++
 }
 assert(checked>0)
