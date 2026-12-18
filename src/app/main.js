@@ -336,7 +336,9 @@ function drawMap(){
     const [width,height]=size
     const fill=type==='house'?'#bd9576':type==='marketStall'||type==='marketTent'?'#b9603c':
       type==='textileMill'?'#9e7e71':type==='parkPavilion'?'#9f4b3c':
-      type==='flowerBed'?'#7d9b5e':type==='pingPongTable'?'#8a9690':'#ac7957'
+      type==='flowerBed'?'#7d9b5e':type==='pingPongTable'?'#8a9690':
+      type==='hospital'?'#d8d8cc':type==='cinema'?'#a84b3e':
+      type==='school'?'#c7b88d':type==='civicShop'?'#5c7c66':'#ac7957'
     const style={fill,stroke:'#92775d','stroke-width':.35,transform:`translate(${x} ${z}) rotate(${-yaw*180/Math.PI})`}
     if(type==='arcadeCorner'){
       const hw=width/2,hh=height/2

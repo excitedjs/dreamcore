@@ -38,26 +38,26 @@ function roadStrip(start,end,curb,outer,horizontal,from,to,verge){
   }
 }
 
-// Weathered painted dashed lane centreline and crosswalk bars on wide arterials.
+// Faded 1995 county-town painted lane dashes and worn arterial crosswalk bars.
 function roadMarkings(start,end,curb,outer,horizontal,verge,hasCross){
   const roadW=Math.abs(curb-outer)-(verge?1.66:0)
-  if(roadW<3.6)return
+  if(roadW<3.75)return
   const dir=Math.sign(outer-curb)
   const mid=outer-dir*(roadW*.5), y=roadLevel+.004
-  const dash=2.4, gap=2.8, pitch=dash+gap
-  const lo=start+(hasCross?5.6:1.2), hi=end-1.4
+  const dash=2.2, gap=3.4, pitch=dash+gap
+  const lo=start+(hasCross?5.4:1.4), hi=end-1.4
   for(let t=lo;t+dash<=hi;t+=pitch){
-    if(horizontal)flat(t+dash*.5,y,mid,dash,.13,0xd2cab5,M.paint)
-    else flat(mid,y,t+dash*.5,.13,dash,0xd2cab5,M.paint)
+    if(horizontal)flat(t+dash*.5,y,mid,dash,.11,0x9e9888,M.paint)
+    else flat(mid,y,t+dash*.5,.11,dash,0x9e9888,M.paint)
   }
-  if(hasCross){
-    const barW=.34, barLen=2.2, stripes=Math.max(3,Math.floor((roadW-.7)/.76))
-    const span=(stripes-1)*.76
-    const crossAt=start+2.6
+  if(hasCross&&roadW>=3.9){
+    const barW=.30, barLen=2.0, stripes=Math.max(3,Math.floor((roadW-.75)/.78))
+    const span=(stripes-1)*.78
+    const crossAt=start+2.5
     for(let k=0;k<stripes;k++){
-      const off=-span*.5+k*.76
-      if(horizontal)flat(crossAt,y,mid+off,barLen,barW,0xd5cdb9,M.paint)
-      else flat(mid+off,y,crossAt,barW,barLen,0xd5cdb9,M.paint)
+      const off=-span*.5+k*.78
+      if(horizontal)flat(crossAt,y,mid+off,barLen,barW,0xa39d8d,M.paint)
+      else flat(mid+off,y,crossAt,barW,barLen,0xa39d8d,M.paint)
     }
   }
 }
@@ -257,6 +257,7 @@ function blockGround(lot,seed,context){
       const area=estateAreas.find(p=>x>=p.left-1e-8&&x<=p.right+1e-8&&z>=p.back-1e-8&&z<=p.front+1e-8)
       return area?.height(x,z,exact)??0
     }
+    if(kind==='park'||kind==='school')return 0
     return z<-d+depth?pave(walk-z,x,exact):yard(x,z,exact)
   }
   seeded(seed,()=>{
@@ -301,6 +302,54 @@ function blockGround(lot,seed,context){
             else {add(-w,w,-d,lo);add(-w,w,lo,hi,true);add(-w,w,hi,d)}
           }else add(-w,w,-d,d)
         }else add(-w,w,-d,d)
+      }else if(kind==='park'){
+        // Three distinct 1995 county pocket-park ground layouts (matching block-proxy.js
+        // in the exact same turn*Q frame — zero 90° flip on LOD switch!).
+        const pv=lot.parkVariant??0
+        const rectG=(x0,x1,z0,z1,col,mat,fx=0)=>{
+          if(x1>x0&&z1>z0)flat((x0+x1)*.5,0,(z0+z1)*.5,x1-x0,z1-z0,col,mat,fx)
+        }
+        const grassZones=[]
+        if(pv===0){
+          // Variant 0: Old-Tree Pavilion Court — exact non-overlapping partition (matches block-proxy.js).
+          const zSplit=d*.22, xSplit=-w*.22
+          rectG(-w,-1.35,-d,zSplit,0x9b8e70,M.soil)
+          rectG(-1.35,1.35,-d,zSplit,0x87857c,M.stone,FX.wet)
+          rectG(1.35,w,-d,zSplit,0x677c43,M.moss); grassZones.push([1.35,w,-d,zSplit])
+          rectG(-w,xSplit,zSplit,d,0x677c43,M.moss); grassZones.push([-w,xSplit,zSplit,d])
+          rectG(xSplit,w,zSplit,d,0x9b8e70,M.soil)
+        }else if(pv===1){
+          // Variant 1: Ping-Pong & Chess Yard — exact non-overlapping partition (matches block-proxy.js).
+          const xL=Math.min(-1.5,-w*.26), zE=Math.min(d,-d+5.2)
+          rectG(-w,xL,-d,d,0x687d44,M.moss); grassZones.push([-w,xL,-d,d])
+          rectG(xL,-1.5,-d,d,0xa09174,M.soil)
+          rectG(-1.5,1.5,-d,zE,0x86847b,M.stone,FX.wet)
+          rectG(-1.5,1.5,zE,d,0xa09174,M.soil)
+          rectG(1.5,w,-d,d,0xa09174,M.soil)
+        }else{
+          // Variant 2: Shaded Pocket Garden — exact non-overlapping cross-walk partition (matches block-proxy.js).
+          rectG(-w,-1.3,-d,-1.1,0x667b42,M.moss); grassZones.push([-w,-1.3,-d,-1.1])
+          rectG(1.3,w,-d,-1.1,0x667b42,M.moss); grassZones.push([1.3,w,-d,-1.1])
+          rectG(-w,-1.3,1.1,d,0x667b42,M.moss); grassZones.push([-w,-1.3,1.1,d])
+          rectG(1.3,w,1.1,d,0x667b42,M.moss); grassZones.push([1.3,w,1.1,d])
+          rectG(-1.3,1.3,-d,-1.1,0x88867d,M.stone,FX.wet)
+          rectG(-1.3,1.3,1.1,d,0x88867d,M.stone,FX.wet)
+          rectG(-w,w,-1.1,1.1,0x88867d,M.stone,FX.wet)
+        }
+        const gr=stream(key(seed,'park/grass'))
+        for(let n=0;n<36;n++){
+          const z=grassZones[n%grassZones.length]
+          const gx=gr(z[0]+.6,z[1]-.6), gz=gr(z[2]+.6,z[3]-.6)
+          if(Math.abs(gx)<1.6||Math.abs(gz)<1.4&&pv===2)continue
+          const [wx,,wz]=at(gx,0,gz)
+          if(mask(wx,wz)<1)continue
+          local(gx,.005,gz,gr(0,2*PI),()=>grassFan(gr(.48,.88),gr(.16,.38),vary(0x6c8444)))
+        }
+      }else if(kind==='school'){
+        // 1990s schoolyard: packed cinder/earth playground in front, concrete apron behind.
+        const split=Math.max(-d+4,d-12.5)
+        flat(0,0,(-d+split)*.5,2*w,split+d,0xa19276,M.soil)
+        flat(0,0,(split+d)*.5,2*w,d-split,0x86847b,M.stone,FX.wet)
       }else{
         // Only the internal transition separates the two paving beds.
         face(-w,-d+depth,w,-d+depth)

@@ -157,7 +157,7 @@ function flats(width,levels,wall,mat,frame,family,seed){
         const profile=householdProfile(household),window=componentKey(household,'window'),air=componentKey(household,'ac')
         const w=Math.min(span-.92,property(window,'width')(1.7,2.21))
         const roomFrame=property(window,'frame variant')()<.36?0xadae9e:frame
-        const ac=i===kitchen||property(air,'presence')()<.16
+        const ac=property(air,'presence')()<.20
         component(household,'room geometry',()=>room(x,y,w,roomFrame,(hasBay||k===1)&&i===kitchen,ac,span,profile))
         const rear=householdKey(seed,'rear',k,i),rearProfile=householdProfile(rear),rearWindow=componentKey(rear,'window')
         component(rear,'window geometry',()=>local(x,y,-3.512,PI,()=>{

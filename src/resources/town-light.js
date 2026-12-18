@@ -5,6 +5,7 @@ import {Data3DTexture,DataTexture,LinearFilter,RedFormat,RGBAFormat} from 'three
 const W=164,H=34,S=96,Y=24,contactSize=2048
 const pad=32,N=W+2*pad,F=N*3
 const clamp=x=>Math.max(0,Math.min(1,x))
+const clampRange=(x,a,b)=>Math.max(a,Math.min(b,x))
 
 function texture(data,w,h,d){
   const t=d?new Data3DTexture(data,w,h,d):new DataTexture(data,w,h,RedFormat)
@@ -70,7 +71,7 @@ function blockers({collision=[],levels=[],canopies=[]}){
   // Stamp soft leafy tree canopies into both contact shadow and translucent sky horizon.
   const cScale=contactSize/W
   for(const [x,h,z,width=.7] of canopies){
-    const R=clamp(h*.29*Math.max(.55,width),1.65,4.3)
+    const R=clampRange(h*.29*Math.max(.55,width),1.65,4.3)
     const reach=R*1.15
     const left=Math.max(0,Math.floor((x-reach)*cScale+contactSize/2))
     const right=Math.min(contactSize,Math.ceil((x+reach)*cScale+contactSize/2))
@@ -177,7 +178,7 @@ function lamps(data,solid,lights){
 
 // Estimate a diffuse bounce from the sunlit ground and surrounding walls.
 // Nine independent Y slabs follow the existing 06:00–18:00 sun trajectory.
-function sunlight(irr,top){
+function sunlight(irr,top,canopyTop){
   const data=new Uint8Array(S*Y*9*S*4)
   for(let phase=0;phase<9;phase++){
     const angle=phase*Math.PI/8,dx=.536*Math.cos(angle),dy=1.137*Math.sin(angle),dz=-.884
@@ -185,12 +186,18 @@ function sunlight(irr,top){
     const offsets=ray(dx/length,dz/length)
     for(let z=0;z<S;z++)for(let x=0;x<S;x++){
       const a=Math.floor((x+.5)*W/S),b=Math.floor((z+.5)*W/S),p=a+pad+(b+pad)*N
-      let horizon=top[p]
-      for(let i=0;i<offsets.length;i++)horizon=Math.max(horizon,top[p+offsets[i]]-slope*distances[i])
+      let horizon=top[p], canopyHorizon=canopyTop[p]
+      for(let i=0;i<offsets.length;i++){
+        const idx=p+offsets[i], drop=slope*distances[i]
+        horizon=Math.max(horizon,top[idx]-drop)
+        canopyHorizon=Math.max(canopyHorizon,canopyTop[idx]-drop)
+      }
       for(let j=0;j<Y;j++){
         const y=(j+.5)*25.5/Y,k=4*(x+S*(j+Y*(phase+9*z)))
         const open=irr[4*(a+W*(Math.floor(y/.75)+H*b))]/255
-        const sun=clamp(.5+(y-horizon)*.28)
+        const solidSun=clamp(.5+(y-horizon)*.28)
+        const leafSun=clamp(.5+(y-canopyHorizon)*.28)
+        const sun=solidSun*(.58+.42*leafSun)
         const floor=.093*up*(1-y/32)*(.16+.84*sun)
         const walls=.076*(1-open)*(1-.48*up)*(.48+.52*sun)
         const value=255*Math.sqrt(2*open*(floor+walls))
@@ -208,7 +215,7 @@ export function townFields(world){
   const field=blockers(world),data=new Uint8Array(W*H*W*4)
   sky(data,field)
   lamps(data,field.solid,world.lights??[])
-  return {irr:data,bounce:sunlight(data,field.top),contact:field.ao}
+  return {irr:data,bounce:sunlight(data,field.top,field.canopyTop),contact:field.ao}
 }
 export function townMaps({irr,bounce,contact}){
   return {uIrr:texture(irr,W,H,W),uSunBounce:texture(bounce,S,Y*9,S),

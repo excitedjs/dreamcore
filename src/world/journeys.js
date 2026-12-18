@@ -22,7 +22,12 @@ export function journeys(seed,a=0,b=0,{neighbours=false}={}){
     add(code,city.name+'市',city.i,city.j,p.west/2,p.north/2,18,3,.036)
   }
   center('center',home)
-  const shopI=home.i+(marketI===home.i+1?2:1)
+  // Find an actual commercial 'shops' cell along the main street.
+  let shopI=home.i+(marketI===home.i+1?2:1)
+  for(const di of [1,2,-1,3,-2,4,-3]){
+    const cand=home.i+di
+    if(cand!==marketI&&survey(seed,cand,j).kind==='shops'){shopI=cand;break}
+  }
   const main=blockPlan(seed,shopI,j).lots[0]
   add('street',main.name,shopI,j,14.35,main.north/2-.16,9,7,.067)
   const market=survey(seed,marketI,j)
@@ -54,8 +59,8 @@ export function journeys(seed,a=0,b=0,{neighbours=false}={}){
   add('village',hamlet.name,home.tower+1,j,-3,15.8,-16,-1,.015)
   for(let u=channel+2;u<next.i;u++)if(survey(seed,u,j).kind==='fields'){
     const ground=blockPlan(seed,u,j).plan[0]
-    const [dx,dz]=countryDryPoint(ground)
-    add('fields','水田埂',u,j,dx+18,dz+18,15,7,-.069)
+    const [dx,dz,tx,tz]=countryDryPoint(ground)
+    add('fields','水田埂',u,j,dx+18,dz+18,tx*16,tz*16,-.06)
     break
   }
   if(neighbours&&court.gate){

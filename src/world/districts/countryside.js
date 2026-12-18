@@ -135,33 +135,6 @@ function makeConfig(item){
     }
   }
 
-  // Optional stone slab footbridge where a meandering canal crosses the interior.
-  if(!village){
-    let bestC=null, bestScore=1e9
-    for(let gz=-9;gz<=9;gz+=3)for(let gx=-9;gx<=9;gx+=3){
-      if(boundaryMask(cfg,gx,gz)<.88)continue
-      const c=rawCanal(worldSeed,ph,ox+gx,oz+gz)
-      const sc=Math.abs(c.dist+c.hw)+Math.hypot(gx,gz)*.05
-      if(c.dist<-.25&&sc<bestScore){bestScore=sc;bestC={x:gx,z:gz,tx:c.tx,tz:c.tz,hw:c.hw}}
-    }
-    if(bestC&&stream(key(seed,'countryside/bridge'))()<.62){
-      // Snap bridge center onto the canal centerline along its normal.
-      const nx=-bestC.tz, nz=bestC.tx
-      let cx=bestC.x, cz=bestC.z
-      for(let s=0;s<4;s++){
-        const c0=rawCanal(worldSeed,ph,ox+cx,oz+cz).dist
-        const cP=rawCanal(worldSeed,ph,ox+cx+nx*.2,oz+cz+nz*.2).dist
-        const step=cP<c0?.25:-.25
-        const cn=rawCanal(worldSeed,ph,ox+cx+nx*step,oz+cz+nz*step).dist
-        if(cn<c0){cx+=nx*step;cz+=nz*step}
-      }
-      if(Math.abs(cx)<11.5&&Math.abs(cz)<11.5&&boundaryMask(cfg,cx,cz)>.85){
-        const span=Math.min(5.2,Math.max(3.0,bestC.hw*2+1.65))
-        cfg.bridge={x:cx,z:cz,yaw:Math.atan2(bestC.tx,bestC.tz),span,halfW:.95}
-      }
-    }
-  }
-
   const waterDistRaw=(x,z)=>{
     const m=boundaryMask(cfg,x,z)
     let wd=rawCanal(worldSeed,ph,ox+x,oz+z).dist+(1-smooth((m-.3)/.52))*5.5
@@ -176,11 +149,62 @@ function makeConfig(item){
   }
   cfg.waterDist=waterDistRaw
 
+  // Optional stone slab footbridge where a meandering canal crosses the interior.
+  // Measure actual terrain height on BOTH banks (including ponds & paddy dips!) so
+  // both ends land smoothly on dry ground (step <= 0.14m).
+  if(!village){
+    let bestC=null, bestScore=1e9
+    for(let gz=-9;gz<=9;gz+=3)for(let gx=-9;gx<=9;gx+=3){
+      if(boundaryMask(cfg,gx,gz)<.88)continue
+      const c=rawCanal(worldSeed,ph,ox+gx,oz+gz)
+      const sc=Math.abs(c.dist+c.hw)+Math.hypot(gx,gz)*.05
+      if(c.dist<-.25&&sc<bestScore){bestScore=sc;bestC={x:gx,z:gz,tx:c.tx,tz:c.tz,hw:c.hw}}
+    }
+    if(bestC&&stream(key(seed,'countryside/bridge'))()<.62){
+      const nx=-bestC.tz, nz=bestC.tx
+      let cx=bestC.x, cz=bestC.z
+      for(let s=0;s<4;s++){
+        const c0=rawCanal(worldSeed,ph,ox+cx,oz+cz).dist
+        const cP=rawCanal(worldSeed,ph,ox+cx+nx*.2,oz+cz+nz*.2).dist
+        const step=cP<c0?.25:-.25
+        const cn=rawCanal(worldSeed,ph,ox+cx+nx*step,oz+cz+nz*step).dist
+        if(cn<c0){cx+=nx*step;cz+=nz*step}
+      }
+      const findBank=dir=>{
+        for(let d=.9;d<=5.2;d+=.2){
+          const bx=cx+nx*dir*d, bz=cz+nz*dir*d
+          if(Math.abs(bx)>14.6||Math.abs(bz)>14.6)return null
+          if(waterDistRaw(bx,bz)<1.25)continue
+          if(waterDistRaw(bx+nx*dir*1.0,bz+nz*dir*1.0)<1.1)continue
+          if(waterDistRaw(bx+nx*dir*1.6,bz+nz*dir*1.6)<.85)continue
+          const y=evalTerrain(cfg,bx,bz).y
+          const yOut=evalTerrain(cfg,bx+nx*dir*.6,bz+nz*dir*.6).y
+          const yFar=evalTerrain(cfg,bx+nx*dir*1.2,bz+nz*dir*1.2).y
+          if(y>=-.14&&yOut>=-.16&&yFar>=-.20)return {d:d+.35,y}
+        }
+        return null
+      }
+      const pPos=findBank(1), pNeg=findBank(-1)
+      if(pPos&&pNeg&&boundaryMask(cfg,cx,cz)>.85){
+        const shift=(pPos.d-pNeg.d)*.5
+        const bx=cx+nx*shift, bz=cz+nz*shift
+        const span=pPos.d+pNeg.d
+        if(Math.abs(bx)<11.0&&Math.abs(bz)<11.0&&span<=9.0&&boundaryMask(cfg,bx,bz)>.82){
+          const ramp=.95, endOff=span*.5+ramp
+          const yPos=evalTerrain(cfg,bx+bestC.tz*endOff,bz-bestC.tx*endOff).y
+          const yNeg=evalTerrain(cfg,bx-bestC.tz*endOff,bz+bestC.tx*endOff).y
+          cfg.bridge={x:bx,z:bz,yaw:Math.atan2(bestC.tx,bestC.tz),span,halfW:1.0,
+            ramp,yPos,yNeg}
+        }
+      }
+    }
+  }
+
   const minX=-EDGE+Math.max(west,1.6)+2.2, minZ=-EDGE+Math.max(north,1.6)+2.2
   const validProp=(x,z,pad=2.4)=>{
     if(x<minX||x>15.2-pad||z<(village?4.2:minZ)||z>15.2-pad)return false
     if(waterDistRaw(x,z)<pad+.9)return false
-    if(cfg.bridge&&Math.hypot(x-cfg.bridge.x,z-cfg.bridge.z)<pad+3.2)return false
+    if(cfg.bridge&&onBridge(cfg.bridge,x,z,pad+2.4,pad+2.2))return false
     if(cfg.structures.some(s=>Math.hypot(x-s.x,z-s.z)<pad+s.r))return false
     return true
   }
@@ -197,12 +221,17 @@ function makeConfig(item){
       break
     }
   }
-  if(sr()<.11){
-    for(let t=0;t<8;t++){
-      const px=sr(-10,11), pz=sr(village?5:-9,11)
-      if(!validProp(px,pz,2.2))continue
-      const v=voronoiAt(worldSeed,ph,ox+px,oz+pz)
-      cfg.structures.push({type:'pump',x:px,z:pz,yaw:((v.hash>>>8)&3)*Math.PI/2+sr(-.15,.15),r:2.3})
+  if(sr()<.18){
+    // Irrigation pump houses ONLY belong beside an actual canal or pond bank (no dry-field pumps!).
+    for(let t=0;t<18;t++){
+      const px=sr(-10.5,11.5), pz=sr(village?5:-9.5,11.5)
+      const wd=waterDistRaw(px,pz)
+      if(wd<1.6||wd>4.5)continue
+      if(px<minX||px>13.0||pz<(village?4.2:minZ)||pz>13.0)continue
+      if(cfg.bridge&&Math.hypot(px-cfg.bridge.x,pz-cfg.bridge.z)<5.4)continue
+      if(cfg.structures.some(s=>Math.hypot(px-s.x,pz-s.z)<2.3+s.r))continue
+      const c=rawCanal(worldSeed,ph,ox+px,oz+pz)
+      cfg.structures.push({type:'pump',x:px,z:pz,yaw:Math.atan2(c.tx,c.tz),r:2.3})
       break
     }
   }
@@ -210,9 +239,14 @@ function makeConfig(item){
     for(let t=0;t<8;t++){
       const hx=sr(-11,11.5), hz=sr(village?4.5:-10,11.5)
       if(!validProp(hx,hz,2.1))continue
-      cfg.structures.push({type:'haystack',x:hx,z:hz,yaw:sr(0,TAU),radius:sr(1.25,1.52),height:sr(2.1,2.65),r:2.1})
-      if(sr()<.45&&validProp(hx+2.7,hz+.6,1.6)){
-        cfg.structures.push({type:'haystack',x:hx+2.7,z:hz+.6,yaw:sr(0,TAU),radius:sr(.95,1.15),height:sr(1.65,2.05),r:1.7})
+      const first={type:'haystack',x:hx,z:hz,yaw:sr(0,TAU),radius:sr(1.25,1.52),height:sr(2.1,2.65),r:1.8}
+      cfg.structures.push(first)
+      // Place companion smaller haystack at 3.2m clear of the primary stack.
+      const ang=sr(0,TAU), hx2=hx+Math.cos(ang)*3.2, hz2=hz+Math.sin(ang)*3.2
+      if(sr()<.48&&hx2>minX&&hx2<13.5&&hz2>(village?4.5:minZ)&&hz2<13.5&&waterDistRaw(hx2,hz2)>2.2&&
+        !(cfg.bridge&&onBridge(cfg.bridge,hx2,hz2,3.4,2.8))&&
+        cfg.structures.slice(0,-1).every(s=>Math.hypot(hx2-s.x,hz2-s.z)>1.8+s.r)){
+        cfg.structures.push({type:'haystack',x:hx2,z:hz2,yaw:sr(0,TAU),radius:sr(.95,1.12),height:sr(1.65,2.0),r:1.4})
       }
       break
     }
@@ -223,7 +257,7 @@ function makeConfig(item){
   if(cfg.pond){
     const ang=tr(0,TAU), dist=Math.max(cfg.pond.rx,cfg.pond.rz)+1.5
     const tx=cfg.pond.x+Math.cos(ang)*dist, tz=cfg.pond.z+Math.sin(ang)*dist
-    if(tx>minX&&tx<14.6&&tz>minZ&&tz<14.6&&waterDistRaw(tx,tz)>1.2){
+    if(tx>minX&&tx<14.6&&tz>minZ&&tz<14.6&&waterDistRaw(tx,tz)>1.2&&!(cfg.bridge&&onBridge(cfg.bridge,tx,tz,3.6,3.0))){
       cfg.trees.push({x:tx,z:tz,species:tr.pick(['willow','willow','camphor']),
         height:tr(6.8,9.4),width:tr(.58,.72),seed:key(seed,'pond/tree')})
     }
@@ -291,7 +325,9 @@ function evalTerrain(cfg,x,z){
       y=WATER+(levee-WATER)*t
     }
   }
-  const kind=((v.hash>>>4)+cfg.phase)%5
+  // Crop kind depends strictly on global Voronoi cell hash (never tile family!)
+  // so fields straddling district boundaries never switch crops at 36 m tile seams.
+  const kind=(v.hash>>>4)%5
   return {y:y||0,wd,edgeDist:v.edgeDist,dikeHalf,slopeW,hash:v.hash,kind,m,hill}
 }
 
@@ -327,25 +363,60 @@ export function countryPlan({seed=0,family=0,worldSeed=0,north=0,west=0,
   return plan
 }
 
-// Query a guaranteed dry walking point on a tile (for journeys / landmarks).
+// Query a dry point standing ON a rendered dirt dike triangle (using the exact
+// 1.5 m grid triangle dd interpolation!) plus a tangent vector along the dike.
+export function countryInspect(item){return makeConfig(item)}
+
 export function countryDryPoint(item){
   const cfg=makeConfig(item)
-  const candidates=[
-    [-17.29,-6],
-    [0,-EDGE+Math.max(cfg.north,1.6)+1.6],
-    [-8,-EDGE+Math.max(cfg.north,1.6)+1.8],
-    [8,-EDGE+Math.max(cfg.north,1.6)+1.8],
-    [0,0],[-6,6],[6,-4]
-  ]
-  for(const [x,z] of candidates){
-    if(x<-17.4||x>17.4||z<-17.4||z>17.4)continue
-    if(cfg.north>0&&z<=-EDGE+cfg.north+.5)continue
-    if(cfg.west>0&&x<=-EDGE+cfg.west+.5)continue
-    if(cfg.waterDist(x,z)>1.3&&!cfg.structures.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.8)){
-      return [x,z]
+  const left=-EDGE+cfg.west, top=-EDGE+cfg.north
+  const fieldStartZ=cfg.village?2.1:top
+  const axis=(lo,hi)=>{
+    const pts=[lo], n=Math.max(1,Math.round((hi-lo)/1.5))
+    for(let k=1;k<n;k++)pts.push(lo+(hi-lo)*k/n)
+    pts.push(hi); return pts
+  }
+  const xs=axis(left,EDGE), zs=axis(fieldStartZ,EDGE)
+  const ddGrid=new Float32Array(xs.length*zs.length)
+  for(let iz=0;iz<zs.length;iz++)for(let ix=0;ix<xs.length;ix++){
+    const info=evalTerrain(cfg,xs[ix],zs[iz])
+    ddGrid[ix+iz*xs.length]=info.edgeDist-info.dikeHalf
+  }
+  const interpDD=(x,z)=>{
+    let ix=0; while(ix<xs.length-2&&xs[ix+1]<x)ix++
+    let iz=0; while(iz<zs.length-2&&zs[iz+1]<z)iz++
+    const u=(x-xs[ix])/(xs[ix+1]-xs[ix]), v=(z-zs[iz])/(zs[iz+1]-zs[iz])
+    const d00=ddGrid[ix+iz*xs.length], d10=ddGrid[ix+1+iz*xs.length]
+    const d01=ddGrid[ix+(iz+1)*xs.length], d11=ddGrid[ix+1+(iz+1)*xs.length]
+    // Matches the diagonal split (a=01, b=11, c=10), (a=01, c=10, d=00) of the mesh!
+    return u+v>=1?d01*(1-u)+d10*(1-v)+d11*(u+v-1):d00*(1-u-v)+d10*u+d01*v
+  }
+  const minX=-EDGE+Math.max(cfg.west,1.6)+1.5
+  const minZ=-EDGE+Math.max(cfg.north,1.6)+1.5
+  let best=null, bestScore=1e9
+  for(let z=minZ;z<=14;z+=1.0)for(let x=minX;x<=14;x+=1.0){
+    if(cfg.waterDist(x,z)<1.9)continue
+    if(cfg.bridge&&Math.hypot(x-cfg.bridge.x,z-cfg.bridge.z)<4.5)continue
+    if(cfg.structures.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+1.8))continue
+    if(cfg.trees.some(t=>Math.hypot(x-t.x,z-t.z)<2.4))continue
+    const dd=interpDD(x,z)
+    if(dd<-.12){
+      const score=dd+Math.hypot(x,z)*.025
+      if(score<bestScore){bestScore=score;best=[x,z]}
     }
   }
-  return [-17.29,-6]
+  if(best){
+    const [bx,bz]=best
+    // Compute dike tangent perpendicular to local gradient of edgeDist.
+    const gx=evalTerrain(cfg,bx+.4,bz).edgeDist-evalTerrain(cfg,bx-.4,bz).edgeDist
+    const gz=evalTerrain(cfg,bx,bz+.4).edgeDist-evalTerrain(cfg,bx,bz-.4).edgeDist
+    const len=Math.hypot(gx,gz)||1
+    let tx=-gz/len, tz=gx/len
+    // Prefer looking inward toward tile center rather than off the border.
+    if(tx*(-bx)+tz*(-bz)<0){tx=-tx;tz=-tz}
+    return [bx,bz,tx,tz]
+  }
+  return [0,Math.min(12,minZ+2),.85,.52]
 }
 
 function rect(a,b,c,d,y,color,mat,fx=0){
@@ -398,23 +469,50 @@ function sampleTri(pts,x,z){
   return null
 }
 
-function onBridge(br,x,z){
+function bridgeHeight(br,x,z){
+  if(!br)return null
+  const c=Math.cos(br.yaw), s=Math.sin(br.yaw)
+  const dx=x-br.x, dz=z-br.z
+  const along=dx*s+dz*c, across=dx*c-dz*s
+  const halfSpan=br.span*.5, ramp=br.ramp??.95
+  if(Math.abs(along)>br.halfW)return null
+  if(Math.abs(across)<=halfSpan)return BRIDGE_Y
+  if(Math.abs(across)<=halfSpan+ramp){
+    const t=(Math.abs(across)-halfSpan)/ramp
+    const endY=across>0?(br.yPos??-.08):(br.yNeg??-.08)
+    return BRIDGE_Y+(endY-BRIDGE_Y)*t
+  }
+  return null
+}
+function onBridge(br,x,z,padAcross=0,padAlong=0){
   if(!br)return false
   const c=Math.cos(br.yaw), s=Math.sin(br.yaw)
   const dx=x-br.x, dz=z-br.z
   const along=dx*s+dz*c, across=dx*c-dz*s
-  return Math.abs(across)<=br.span*.5&&Math.abs(along)<=br.halfW
+  return Math.abs(across)<=br.span*.5+padAcross&&Math.abs(along)<=br.halfW+padAlong
 }
 
 function drawBridge(br,proxy){
   local(br.x,0,br.z,br.yaw,()=>{
-    // Stone slab spanning across the canal (local X is across canal, Z is along canal).
-    const span=br.span, w=br.halfW*2
+    // Stone slab spanning across the canal with graded approach ramps & side kerbs.
+    const span=br.span, w=br.halfW*2, ramp=br.ramp??.95
     box(0,BRIDGE_Y-.09,0,span,.18,w,0x939083,M.stone)
     for(const sx of [-span*.44,span*.44])box(sx,-.24,0,.44,.52,w+.16,0x767468,M.stone)
+    // Graded approach ramps on both ends so Walker steps smoothly onto the bridge.
+    for(const [dir,endY] of [[1,br.yPos??-.08],[-1,br.yNeg??-.08]]){
+      const x0=dir*span*.5, x1=dir*(span*.5+ramp), hw=br.halfW
+      const a=[x0,BRIDGE_Y,-hw], b=[x0,BRIDGE_Y,hw], c=[x1,endY,hw], d=[x1,endY,-hw]
+      if(dir>0)quad(b,c,d,a,0x8b8779,M.stone)
+      else quad(a,d,c,b,0x8b8779,M.stone)
+    }
     if(!proxy){
-      for(const sz of [-br.halfW+.09,br.halfW-.09])box(0,BRIDGE_Y+.075,sz,span-.16,.15,.16,0xa29d8e,M.stone)
-      // Three stone planks with narrow joints.
+      for(const sz of [-br.halfW+.09,br.halfW-.09]){
+        box(0,BRIDGE_Y+.11,sz,span-.08,.22,.16,0xa29d8e,M.stone)
+      }
+      for(const sign of [-1,1]){
+        // Solid side-rail barriers cover the full span + both ramps onto dry bank.
+        solid(0,.42,sign*(br.halfW+.06),span+ramp*2.1,1.1,.28)
+      }
       for(const oz of [-.55,0,.55])box(0,BRIDGE_Y-.005,oz,span-.04,.02,.52,vary(0x9a9586,rand(.96,1.04)),M.stone)
     }
   })
@@ -540,19 +638,19 @@ function garden(a,b,seed){
 // Angled crop planting per Voronoi parcel so neighbouring fields show distinct
 // row orientations, colour contrasts, trellises, reeds, and wildflower patches.
 function populateCrops(cfg,heightAt){
-  const minX=-EDGE+Math.max(cfg.west,1.6)+.35
-  const minZ=cfg.village?2.45:-EDGE+Math.max(cfg.north,1.6)+.35
-  const maxX=EDGE-.35, maxZ=EDGE-.35
+  const minX=cfg.openW?-EDGE+.12:-EDGE+Math.max(cfg.west,1.6)+.35
+  const minZ=cfg.village?2.45:(cfg.openN?-EDGE+.12:-EDGE+Math.max(cfg.north,1.6)+.35)
+  const maxX=cfg.openE?EDGE-.12:EDGE-.35, maxZ=cfg.openS?EDGE-.12:EDGE-.35
   if(minX>=maxX||minZ>=maxZ)return
 
-  // Discover all Voronoi cells overlapping this tile.
+  // Discover all Voronoi cells overlapping this tile, anchored to global site coords.
   const cells=new Map()
   for(let z=minZ;z<=maxZ;z+=3)for(let x=minX;x<=maxX;x+=3){
     const v=voronoiAt(cfg.worldSeed,cfg.ph,cfg.ox+x,cfg.oz+z)
     if(!cells.has(v.hash)){
-      const kind=((v.hash>>>4)+cfg.phase)%5
+      const kind=(v.hash>>>4)%5
       const angle=((v.hash&255)/256)*Math.PI
-      cells.set(v.hash,{hash:v.hash,kind,angle,minX:x-4,maxX:x+4,minZ:z-4,maxZ:z+4})
+      cells.set(v.hash,{hash:v.hash,kind,angle,sx:v.sx-cfg.ox,sz:v.sz-cfg.oz,minX:x-4,maxX:x+4,minZ:z-4,maxZ:z+4})
     }else{
       const c=cells.get(v.hash)
       c.minX=Math.min(c.minX,x-4); c.maxX=Math.max(c.maxX,x+4)
@@ -568,25 +666,33 @@ function populateCrops(cfg,heightAt){
     return true
   }
 
-  // Budget check: keep lush dense planting comfortably inside the 50k triangle ceiling.
-  const openArea=(maxX-minX)*(maxZ-minZ)
-  const spacingScale=Math.max(1,Math.sqrt(openArea/1050))
+  // Constant global crop spacing (independent of tile road area!) so adjacent open
+  // field tiles share seamless crop density across every 36 m seam.
   const colors=[0x87a846,0x5f853a,0xc7a84e,0x5a8243,0x798f4c]
 
   for(const cell of cells.values()){
-    const r=stream(key(cfg.seed,'crop/'+cell.hash))
     const cA=Math.cos(cell.angle), sA=Math.sin(cell.angle)
     const bx0=Math.max(minX,cell.minX), bx1=Math.min(maxX,cell.maxX)
     const bz0=Math.max(minZ,cell.minZ), bz1=Math.min(maxZ,cell.maxZ)
-    const cx=(bx0+bx1)*.5, cz=(bz0+bz1)*.5
-    const rad=Math.hypot(bx1-bx0,bz1-bz0)*.52
-    const stepU=(cell.kind===3?.78:cell.kind===4?1.08:.46)*spacingScale
-    const stepV=(cell.kind===3?.86:cell.kind===4?1.08:.54)*spacingScale
+    const stepU=cell.kind===3?.84:cell.kind===4?1.14:.60
+    const stepV=cell.kind===3?.90:cell.kind===4?1.14:.68
+    // Project tile-clipped box into global cell-site frame so crop rows cross seams seamlessly.
+    let uMin=1e9, uMax=-1e9, vMin=1e9, vMax=-1e9
+    for(const cx of [bx0,bx1])for(const cz of [bz0,bz1]){
+      const dx=cx-cell.sx, dz=cz-cell.sz
+      const u=dx*cA+dz*sA, v=-dx*sA+dz*cA
+      if(u<uMin)uMin=u; if(u>uMax)uMax=u
+      if(v<vMin)vMin=v; if(v>vMax)vMax=v
+    }
+    const iu0=Math.floor(uMin/stepU), iu1=Math.ceil(uMax/stepU)
+    const iv0=Math.floor(vMin/stepV), iv1=Math.ceil(vMax/stepV)
     let trellises=0
 
-    for(let u=-rad;u<=rad;u+=stepU)for(let v=-rad;v<=rad;v+=stepV){
-      const x=cx+cA*u-sA*v+r(-.13,.13)
-      const z=cz+sA*u+cA*v+r(-.13,.13)
+    for(let iu=iu0;iu<=iu1;iu++)for(let iv=iv0;iv<=iv1;iv++){
+      const r=stream(hash2(cell.hash,iu,iv))
+      const u=iu*stepU, v=iv*stepV
+      const x=cell.sx+cA*u-sA*v+r(-.12,.12)
+      const z=cell.sz+sA*u+cA*v+r(-.12,.12)
       if(!clearOf(x,z))continue
       const info=evalTerrain(cfg,x,z)
       if(info.hash!==cell.hash)continue
@@ -690,7 +796,8 @@ export function countryGround(item,proxy=false){
   const terrainHeight=(x,z)=>{
     if(x<-EDGE||x>EDGE||z<-EDGE||z>EDGE)return null
     if(north>0&&z<=top||west>0&&x<=left)return ROAD
-    if(cfg.bridge&&onBridge(cfg.bridge,x,z))return BRIDGE_Y
+    const bh=bridgeHeight(cfg.bridge,x,z)
+    if(bh!==null)return bh
     if(village&&z<fieldStartZ){
       if(x>=-EDGE+Math.max(west,1.6)&&z>=-2.7&&z<=-1.6)return .003
       return 0
@@ -717,15 +824,15 @@ export function countryGround(item,proxy=false){
     if(north>0)roadFace(left,top,EDGE,top)
     if(west>0)roadFace(left,EDGE,left,top)
     if(!proxy){
-      // Weathered dashed centre lines on wide intercity country roads.
+      // Faded 1995 dashed centre lines on wide intercity country roads.
       const my=ROAD+.004
       if(north>=5.2){
         const mid=-EDGE+north*.5
-        for(let t=-EDGE+Math.max(west,1.2);t+2.4<=EDGE-1;t+=5.2)flat(t+1.2,my,mid,2.4,.13,0xd2cab5,M.paint)
+        for(let t=-EDGE+Math.max(west,1.4);t+2.2<=EDGE-1.2;t+=5.6)flat(t+1.1,my,mid,2.2,.11,0x9e9888,M.paint)
       }
       if(west>=5.0){
         const mid=-EDGE+west*.5
-        for(let t=-EDGE+Math.max(north,1.2);t+2.4<=EDGE-1;t+=5.2)flat(mid,my,t+1.2,.13,2.4,0xd2cab5,M.paint)
+        for(let t=-EDGE+Math.max(north,1.4);t+2.2<=EDGE-1.2;t+=5.6)flat(mid,my,t+1.1,.11,2.2,0x9e9888,M.paint)
       }
     }
 
@@ -824,8 +931,10 @@ export function countryGround(item,proxy=false){
         }
         samples[ix+iz*nx]=faces
 
-        // Water safety barriers in full detail, skipping the walkable stone bridge.
-        const submerged=Math.max(a.wd,b.wd,c.wd,d.wd)<-.06&&!(cfg.bridge&&onBridge(cfg.bridge,mx,mz))
+        // Water safety barriers in full detail — clear the bridge deck & approach ramps
+        // tightly so bank water colliders meet the full-ramp side rails with zero gap.
+        const inDeck=cfg.bridge&&onBridge(cfg.bridge,mx,mz,(cfg.bridge.ramp??.95)+.15,.65)
+        const submerged=Math.max(a.wd,b.wd,c.wd,d.wd)<-.06&&!inDeck
         if(!proxy){
           if(submerged&&run<0)run=ix
           if(run>=0&&(!submerged||ix===nx-1)){

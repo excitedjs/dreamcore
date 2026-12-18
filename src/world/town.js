@@ -89,16 +89,35 @@ export function buildLandmarks(entries,seed,a=0,b=0){
     const {west,north,kind}=lot
     const rural=kind==='fields'||kind==='village'
     if((kind==='lake'||lot.parcel!==undefined)&&!lot.stop)continue
-    const u=lot.stop?.[0]??-18+(west?west/2:kind==='river'?1.25:rural?.8:0)
-    const v=lot.stop?.[1]??-18+(north?north/2:rural?.8:0)
+    // If this block owns the central crossing (0,0), always emit '十字街' right at
+    // the intersection even when the SE corner parcel itself is a civic/park landmark.
+    const cu=-18+(west?west/2:kind==='river'?1.25:rural?.8:0)
+    const cv=-18+(north?north/2:rural?.8:0)
+    const cX=x+c*cu+s*cv,cZ=z+c*cv-s*cu
+    const cdx=Math.round(cX/blockSize),cdz=Math.round(cZ/blockSize)
+    const isCrossing=!(a+cdx||b+cdz)&&Math.hypot(cX+a*36,cZ+b*36)<5.4
+    if(isCrossing){
+      const dirs=[[18,4.2],[-16,7.5],[6.5,-17],[-14,-13],[16,-9],[-4,18]]
+      const pick=((Math.imul(seed^0x517cc1b7,0x9e3779b1)>>>0)%dirs.length)
+      const [lookX,lookZ]=dirs[pick]
+      stops.push({name:'十字街',d:-1,eye:[cX,1.58,cZ],
+        target:[cX+lookX*c+lookZ*s,2.32,cZ+lookZ*c-lookX*s]})
+      if(!lot.stop)continue
+    }
+    const u=lot.stop?.[0]??cu
+    const v=lot.stop?.[1]??cv
     const X=x+c*u+s*v,Z=z+c*v-s*u
     if(Math.max(Math.abs(X),Math.abs(Z))>(kind==='lake'?69:51))continue
     const dx=Math.round(X/blockSize),dz=Math.round(Z/blockSize)
-    const origin=!(a+dx||b+dz)&&Math.hypot(X+a*36,Z+b*36)<5.4
-    const name=origin?'十字街':blockName
-    const [lookX,lookZ]=north?[18,3.6]:west?[3.6,18]:[12,9]
-    stops.push({name,d:origin?-1:dx*dx+dz*dz,eye:[X,1.58,Z],
-      target:[X+lookX*c+lookZ*s,2.32,Z+lookZ*c-lookX*s]})
+    let target
+    if(lot.look){
+      const [lu,lv]=lot.look
+      target=[x+c*lu+s*lv,lot.lookY??2.6,z+c*lv-s*lu]
+    }else{
+      const lookX=north?18:west?3.6:12, lookZ=north?3.6:west?18:9
+      target=[X+lookX*c+lookZ*s,2.32,Z+lookZ*c-lookX*s]
+    }
+    stops.push({name:blockName,d:dx*dx+dz*dz+(isCrossing?.05:0),eye:[X,1.58,Z],target})
   }
   const labels=new Map()
   return stops.sort((p,q)=>p.d-q.d).slice(0,9).map(({name,eye,target})=>{
@@ -110,7 +129,8 @@ export function buildLandmarks(entries,seed,a=0,b=0){
 
 const mapTypes=new Set(['countryGround','riverBelt','lakeshore','waterTower','tree','estateGate',
   'marketArch','yardScene','shop','bikeShed','brickStores','marketStall','marketTent','busStop',
-  'textileMill','parkPavilion','pingPongTable','flowerBed','arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
+  'textileMill','parkPavilion','pingPongTable','flowerBed','parkWall','hospital','cinema','school','civicShop','schoolGate',
+  'arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
 
 export function mapDescriptor(p){
   if(!mapTypes.has(p.type))return null
@@ -119,6 +139,7 @@ export function mapDescriptor(p){
   if(p.slots!==undefined)out.slots=p.slots
   if(p.depth!==undefined)out.depth=p.depth
   if(p.width!==undefined)out.width=p.width
+  if(p.large!==undefined)out.large=p.large
   if(p.type==='countryGround'||p.type==='riverBelt'||p.type==='lakeshore'){
     out.seed=p.seed
     if(p.row!==undefined)out.row=p.row

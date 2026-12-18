@@ -364,7 +364,7 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
             }else{
               const width=identity.window+property(window,'width')(-.037,.037),bars=l===0||property(guard,'presence')()<.36
               component(household,'window geometry',()=>windowUnit(X,y+1.611,.002,width,1.648,distant,bars,.36,true,profile))
-              if(!distant&&property(ac,'presence')()<.56&&j<slots-1&&!mid)component(household,'ac geometry',()=>aircon(X,y+.52,.46,profile))
+              if(!distant&&property(ac,'presence')()<.20&&j<slots-1&&!mid)component(household,'ac geometry',()=>aircon(X,y+.52,.46,profile))
               const shade=componentKey(household,'awning')
               if(!distant&&property(shade,'presence')()<.19)component(household,'awning geometry',()=>awning(X,y+2.554,.127,2.34,.875,property(shade,'stripe')()<.5))
               const plant=componentKey(household,'pot')

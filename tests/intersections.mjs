@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {makeWorld} from '../src/world/create-world.js'
 import {neighborhood} from '../src/world/neighborhood.js'
 import {generateTown,parseTownSeed,townBlock} from '../src/world/town.js'
-import {FX,stride} from '../src/world/geometry.js'
+import {FX,M,stride} from '../src/world/geometry.js'
 
 // No arguments exercises the authored neighborhood as before.
 const args=process.argv.slice(2)
@@ -193,7 +193,8 @@ for(const [lane,context] of pavements){
   for(const {data:d,index} of makeWorld([lane],context).meshes){
     for(let i=0;i<index.length;i+=3){
       const a=index[i]*stride,b=index[i+1]*stride,c=index[i+2]*stride
-      if(d[a+12]!==FX.paver)continue
+      const isGround=d[a+12]===FX.paver||(lane.type==='townGround'&&Math.abs(d[a+1])<1e-4&&(d[a+11]===M.soil||d[a+11]===M.moss||d[a+11]===M.stone))
+      if(!isGround)continue
       const det=(d[b]-d[a])*(d[c+2]-d[a+2])-(d[b+2]-d[a+2])*(d[c]-d[a])
       if(det>=-1e-8)continue // Ignore skirts sharing the top vertices.
       const x0=bin(Math.min(d[a],d[b],d[c])-joint),x1=bin(Math.max(d[a],d[b],d[c])+joint)

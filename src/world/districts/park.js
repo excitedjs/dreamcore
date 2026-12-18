@@ -1,56 +1,103 @@
-import {M,FX,PI,TAU,box,column,flat,quad,triangle,rod,solid,light,local,rand,vary} from '../geometry.js'
+import {M,FX,PI,TAU,box,column,flat,panel,quad,triangle,rod,solid,ground,light,local,rand,vary} from '../geometry.js'
 import {grassFan,shrubSpray} from '../vegetation/understory.js'
 
 // Traditional 1990s neighbourhood park square pavilion (四角亭).
-// Walkable through open archways between four crimson timber columns.
+// Walkable stepped stone plinth registered via ground() so feet never sink.
 export function parkPavilion(item,proxy=false){
-  const r=2.15, colPos=1.72, eaveY=3.08, peakY=4.68
+  const r=2.15, colPos=1.72, eaveY=3.08, peakY=4.72
   // Stepped stone plinth (walkable low steps around all sides).
   box(0,.10,0,r*2.24,.20,r*2.24,0x8f8c7e,M.stone)
   box(0,.26,0,r*1.98,.14,r*1.98,0x9e9a8b,M.stone)
-  // Four crimson lacquered wooden pillars on stone bases.
+  if(!proxy){
+    ground(0,.20,0,r*2.24,r*2.24)
+    ground(0,.33,0,r*1.98,r*1.98)
+  }
+  // Four weathered oxide-red timber pillars on stone bases.
   for(const sx of [-1,1])for(const sz of [-1,1]){
     const x=sx*colPos, z=sz*colPos
-    box(x,.42,z,.30,.24,.30,0xa29d8f,M.stone)
-    column(x,.52,z,.115,eaveY-.42,0x7c362c,M.wood,proxy?6:10,.105)
+    box(x,.44,z,.30,.22,.30,0xa29d8f,M.stone)
+    column(x,.54,z,.115,eaveY-.44,0x793a2d,M.wood,proxy?6:10,.105)
     if(!proxy)solid(x,1.5,z,.32,2.8,.32)
   }
   // Tie beams and decorative cornice under eaves.
   for(const s of [-1,1]){
-    box(0,eaveY-.12,s*colPos,colPos*2+.28,.22,.16,0x76342b,M.wood)
-    box(s*colPos,eaveY-.12,0,.16,.22,colPos*2+.28,0x76342b,M.wood)
+    box(0,eaveY-.12,s*colPos,colPos*2+.28,.22,.16,0x733529,M.wood)
+    box(s*colPos,eaveY-.12,0,.16,.22,colPos*2+.28,0x733529,M.wood)
   }
   // Built-in wooden benches on two opposite sides (leaving N-S walkway clear).
   if(!proxy){
     for(const sx of [-1,1]){
-      box(sx*colPos,.64,0,.44,.07,2.45,0x8b4a32,M.wood)
-      box(sx*(colPos+.16),1.02,0,.07,.48,2.45,0x783929,M.wood)
-      for(const sz of [-.95,0,.95])box(sx*colPos,.46,sz,.36,.32,.10,0x8d887a,M.stone)
-      solid(sx*colPos,.78,0,.48,1.1,2.5)
+      box(sx*colPos,.68,0,.44,.07,2.45,0x8b4a32,M.wood)
+      box(sx*(colPos+.16),1.06,0,.07,.48,2.45,0x783929,M.wood)
+      for(const sz of [-.95,0,.95])box(sx*colPos,.50,sz,.36,.32,.10,0x8d887a,M.stone)
+      solid(sx*colPos,.82,0,.48,1.1,2.5)
     }
   }
-  // Sweeping pyramidal dark-tile roof with overhanging eaves.
-  const eave=r*1.38, mid=r*.72, midY=3.86
-  const ring=(rad,y)=>[[-rad,y,rad],[rad,y,rad],[rad,y,-rad],[-rad,y,-rad]]
-  const lo=ring(eave,eaveY-.08), mi=ring(mid,midY), apex=[0,peakY,0]
+  // Sweeping pyramidal dark-tile roof with slightly upturned corner eaves.
+  const eave=r*1.42, mid=r*.72, midY=3.86
+  const ring=(rad,y,lift=0)=>[[-rad,y+lift,rad],[rad,y+lift,rad],[rad,y+lift,-rad],[-rad,y+lift,-rad]]
+  const lo=ring(eave,eaveY-.08,.07), mi=ring(mid,midY), apex=[0,peakY,0]
   for(let i=0;i<4;i++){
     const j=(i+1)%4
-    quad(lo[i],lo[j],mi[j],mi[i],0x4f5551,M.roof)
-    triangle(mi[i],mi[j],apex,0x484e4a,M.roof)
+    const edgeMid=[(lo[i][0]+lo[j][0])*.5,eaveY-.10,(lo[i][2]+lo[j][2])*.5]
+    triangle(lo[i],edgeMid,mi[i],0x4f5551,M.roof)
+    triangle(edgeMid,lo[j],mi[j],0x4f5551,M.roof)
+    triangle(edgeMid,mi[j],mi[i],0x4b514d,M.roof)
+    triangle(mi[i],mi[j],apex,0x464c48,M.roof)
     if(!proxy){
-      // Raised corner hip ridges.
-      rod(lo[i],mi[i],.045,0x676b64,M.stone,4,.04)
-      rod(mi[i],apex,.04,0x676b64,M.stone,4,.032)
+      rod(lo[i],mi[i],.05,0x676b64,M.stone,4,.042)
+      rod(mi[i],apex,.042,0x676b64,M.stone,4,.032)
     }
   }
   // Underside ceiling soffit.
-  flat(0,eaveY-.09,0,eave*1.76,eave*1.76,0x68523e,M.wood)
-  // Roof finial & warm hanging park lantern.
+  flat(0,eaveY-.11,0,eave*1.74,eave*1.74,0x65503c,M.wood)
+  // Roof finial & plain frosted hanging bulb (1995 park glow).
   column(0,peakY-.05,0,.16,.38,0x7d7a6e,M.stone,proxy?6:10,.04)
   if(!proxy){
-    rod([0,eaveY-.09,0],[0,eaveY-.52,0],.018,0x3d3b36,M.iron,4)
-    column(0,eaveY-.78,0,.15,.26,0xffe0a6,M.plain,10,.15,FX.lamp,3.2)
-    light(0,eaveY-.86,0,1.45,0)
+    rod([0,eaveY-.11,0],[0,eaveY-.56,0],.018,0x3d3b36,M.iron,4)
+    column(0,eaveY-.78,0,.13,.22,0xffdfa4,M.plain,10,.13,FX.lamp,2.2)
+    light(0,eaveY-.86,0,1.25,0)
+  }
+}
+
+// 1995 slotted masonry park boundary wall (花格围墙) with open pedestrian gate & plaque.
+export function parkWall(item,proxy=false){
+  const w=item.width??16, gap=3.2, side=(w-gap)*.5
+  for(const s of [-1,1]){
+    const cx=s*(gap*.5+side*.5)
+    box(cx,.28,0,side,.56,.26,0x996b54,M.redbrick,FX.wall)
+    box(cx,.98,0,side,.12,.32,0xa29d8f,M.stone)
+    if(!proxy){
+      const posts=Math.max(2,Math.round(side/.8))
+      for(let i=0;i<=posts;i++){
+        const px=cx-side*.5+side*i/posts
+        box(px,.74,0,.12,.38,.20,0x9a9486,M.stone)
+      }
+      solid(cx,.6,0,side,1.2,.30)
+    }else{
+      box(cx,.74,0,side,.36,.18,0x989386,M.stone)
+    }
+    // Pedestrian gate piers flanking the 3.2 m entry.
+    box(s*(gap*.5+.26),1.15,0,.52,2.30,.52,0xc0b7a2,M.plaster,FX.wall)
+    box(s*(gap*.5+.26),2.34,0,.62,.10,.62,0x9a9588,M.stone)
+    if(!proxy)solid(s*(gap*.5+.26),1.15,0,.56,2.30,.56)
+  }
+  // Overhead gate lintel beam holding the 4.14:1 horizontal '街心公园' plaque with zero distortion.
+  box(0,2.62,0,gap+1.04,.60,.42,0xc0b7a2,M.plaster,FX.wall)
+  box(0,2.96,0,gap+1.18,.08,.50,0x9a9588,M.stone)
+  panel(0,2.62,.22,2.24,.54,'parkGate',0xffffff)
+}
+
+// Packed-earth and mossy lawn pad to break up paved stone inside 1995 pocket parks.
+export function parkPatch(item,proxy=false){
+  const w=item.width??8, d=item.depth??8, grassy=!!item.grass
+  flat(0,.008,0,w,d,grassy?0x687b44:0x9c8e6f,grassy?M.moss:M.soil)
+  if(!proxy&&grassy){
+    const n=Math.min(18,Math.round(w*d*.28))
+    for(let i=0;i<n;i++){
+      const x=rand(-w*.44,w*.44), z=rand(-d*.44,d*.44)
+      local(x,.01,z,rand(0,TAU),()=>grassFan(rand(.5,.9),rand(.18,.42),vary(0x698243)))
+    }
   }
 }
 

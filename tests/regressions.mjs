@@ -9,6 +9,7 @@ import {MAX_PRIMITIVES,buildRayTree} from '../src/render/reflections/raytree.js'
 import {RayWorld} from '../src/render/reflections/rayworld.js'
 import {WindowBuilder} from '../src/world/window.js'
 import {generateTown} from '../src/world/town.js'
+import {makeWorld} from '../src/world/create-world.js'
 import {Walker} from '../src/simulation/navigation.js'
 import {Atmosphere,clockText} from '../src/simulation/atmosphere.js'
 import {Soundscape} from '../src/simulation/sound.js'
@@ -128,6 +129,23 @@ import {Soundscape} from '../src/simulation/sound.js'
     const res=spawnSync(process.execPath,['tools/build.mjs',...bad],{encoding:'utf8'})
     assert.notEqual(res.status,0,`build.mjs should reject ${bad.join(' ')}`)
   }
+}
+
+// 9. Canopy radius clampRange responds to tree width (catches unary clamp regression).
+{
+  const narrow=townFields({collision:[],levels:[],lights:[],canopies:[[0,9,0,.55]]})
+  const wide=townFields({collision:[],levels:[],lights:[],canopies:[[0,9,0,1.8]]})
+  const sum=arr=>arr.reduce((s,v)=>s+v,0)
+  const sumSky=arr=>{let s=0;for(let i=0;i<arr.length;i+=4)s+=arr[i];return s}
+  assert(sum(wide.contact)<sum(narrow.contact),'wider tree canopy must darken more contact AO')
+  assert(sumSky(wide.irr)<sumSky(narrow.irr),'wider tree canopy must occlude more sky irradiance')
+}
+
+// 10. Park pavilion plinth is walkable (registers ground() levels).
+{
+  const w=makeWorld([{type:'parkPavilion',x:0,z:0,yaw:0,seed:1}])
+  const walker=new Walker({...w,surfaces:[(x,z)=>0],travelLimit:50})
+  assert(walker.floor(0,0,.35)>=.30,'pavilion center must stand on raised plinth')
 }
 
 console.log('All architecture & bugfix regression checks passed')

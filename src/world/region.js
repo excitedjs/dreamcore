@@ -22,28 +22,157 @@ function closest(seed,n,vertical){
   const [a,b,k]=strip(seed,n,vertical)
   return Math.abs(n-a)<Math.abs(n-b)?k:k+1
 }
+// Pure local road & urban-envelope helper (no recursion into county/survey).
+function cellRoadWidths(seed,city,lake,ti,tj){
+  const d=district(seed,ti,tj)
+  const onLake=ti>=lake.i&&ti<lake.i+6&&tj>=lake.j&&tj<lake.j+5
+  const onRiver=ti===d.river
+  const town=density(city,ti+.5,tj+.5)<1
+  const along=Math.abs(ti-city.i)
+  const secondary=along<=Math.ceil(city.rx)+1&&Math.abs(tj-city.j)<=city.rz+1
+  const nh=d.top===tj, wh=d.left===ti
+  const trunk=tj===d.mainZ, through=ti===d.mainX
+  const north=onLake?0:trunk?5.55+unit(seed,'artery/'+tj)*.85:
+    nh&&secondary?3.31+unit(seed,'cross/'+d.top)*.76:0
+  const west=onRiver||onLake?0:through?4.95+unit(seed,'route/'+ti)*.75:
+    wh&&Math.abs(ti-city.i)<=city.rx+.5&&Math.abs((d.top+d.bottom)/2-city.j)<city.rz?
+      3.14+unit(seed,'lane/'+d.top+'/'+d.left)*.74:0
+  return {...d,onLake,onRiver,town,north,west}
+}
+function localRoadInfo(seed,city,lake,ti,tj){
+  const cur=cellRoadWidths(seed,city,lake,ti,tj)
+  const south=cellRoadWidths(seed,city,lake,ti,tj+1).north>0
+  const east=cellRoadWidths(seed,city,lake,ti+1,tj).west>0
+  return {...cur,south,east}
+}
+
+const countyCache=new Map()
 export function county(seed,x,z){
+  const ck=`${seed}:${x}:${z}`
+  const hit=countyCache.get(ck)
+  if(hit)return hit
   const i=line(seed,x,true),j=line(seed,z,false)
   const id=key(seed,'city/'+x+'/'+z),r=stream(id)
   const name=r.pick(first)+r.pick(last)
   const river=key(seed,'watershed/'+x)
   const channel=i+7+river%4
   // Reserve a market on the central frontage, a courtyard in its interior,
-  // a neighbourhood pocket park near the core, and an industrial mill compound.
+  // and seed-varied 1990s county civic facilities across all four quadrants.
   // The guide uses these same addresses even after a long journey.
   const [,right]=division(key(seed,'streets/'+j),i,channel,i)
   const market=i+1+key(id,'marketplace')%(right-i-1)
   const estateI=i+1+key(id,'estate/x')%2,estateJ=j+1+key(id,'estate/z')%2
-  const parkI=i-1, parkJ=j-1
-  const millJ=j-2
-  const [mLow,mHigh]=strip(seed,millJ,false)
-  const [mTop]=division(key(seed,'strips'),mLow,mHigh,millJ)
-  const [mLeft]=division(key(seed,'streets/'+mTop),i,channel,i+1)
-  const millI=mLeft+1
   const tower=channel+1+key(id,'water tower')%2
   const extent=stream(key(id,'extent'))
-  return {x,z,i,j,id,name,river,channel,market,estateI,estateJ,parkI,parkJ,millI,millJ,tower,
-    rx:extent(6.1,9.4),rz:extent(5.1,7.6)}
+  const rx=extent(6.1,9.4), rz=extent(5.1,7.6)
+  const coreCity={x,z,i,j,id,name,river,channel,market,estateI,estateJ,tower,rx,rz}
+
+  // Five distinct county-town archetypes shape the spawn crossroad and civic layout.
+  const archetype=key(id,'archetype')%5
+  const cr=stream(key(id,'center/corners'))
+  const pools=[
+    ['civicShop','shops','cottages','cinema','hospital','school','park'],          // 0: 老街集市型
+    ['cinema','civicShop','park','shops','hospital','school','cottages'],         // 1: 行政文化型
+    ['hospital','school','shops','civicShop','flats','cottages','park'],          // 2: 医院文教型
+    ['shops','flats','civicShop','cinema','cottages','hospital','park'],          // 3: 厂矿生活型
+    ['shops','civicShop','cinema','hospital','cottages','school','flats','park']  // 4: 综合县城型
+  ][archetype]
+  const uniqueRoles=new Set(['park','cinema','hospital','school','corner'])
+  const usedUnique=new Set()
+  const pickCorner=(allowHotel=false)=>{
+    if(allowHotel&&cr()<.12&&!usedUnique.has('corner')){usedUnique.add('corner');return 'corner'}
+    for(let t=0;t<8;t++){
+      const cand=pools[Math.floor(cr(0,pools.length))]
+      if(cand==='park'&&cr()>.26)continue
+      if(uniqueRoles.has(cand)&&usedUnique.has(cand))continue
+      if(uniqueRoles.has(cand))usedUnique.add(cand)
+      return cand
+    }
+    return cr()<.55?'shops':'cottages'
+  }
+  const corners={
+    nw:pickCorner(false), ne:pickCorner(false),
+    sw:pickCorner(false), se:pickCorner(true)
+  }
+
+  // Build exact reservation set (spawn corners, market, and whole central estate district).
+  const reserved=new Set([
+    `${i},${j}`,`${i-1},${j}`,`${i},${j-1}`,`${i-1},${j-1}`,`${market},${j}`
+  ])
+  const estDist=district(seed,estateI,estateJ)
+  for(let tj=estDist.top;tj<estDist.bottom;tj++)
+    for(let ti=estDist.left;ti<estDist.right;ti++)reserved.add(`${ti},${tj}`)
+  for(let dj=0;dj<2;dj++)for(let di=0;di<2;di++)reserved.add(`${estateI+di},${estateJ+dj}`)
+
+  const lake=basinSite(seed,x,z)
+  const roadAt=(ti,tj)=>localRoadInfo(seed,coreCity,lake,ti,tj)
+
+  // Enumerate genuine intact, same-district, road-facing, unblocked 2×1 strips
+  // for major compounds (Textile Mill, County People's Hospital, First Primary School).
+  const strips2x1=[]
+  for(let dj=-5;dj<=5;dj++)for(let di=-4;di<=5;di++){
+    const ti=i+di, tj=j+dj
+    if(tj===j)continue // keep central trunk row clear of market & main commercial strip
+    if(reserved.has(`${ti},${tj}`)||reserved.has(`${ti+1},${tj}`))continue
+    const a=roadAt(ti,tj), b=roadAt(ti+1,tj)
+    if(!a.town||!b.town||a.onRiver||b.onRiver||a.onLake||b.onLake)continue
+    if(a.left!==b.left||a.top!==b.top||a.right!==b.right||a.bottom!==b.bottom)continue
+    if(b.west>0||a.north!==b.north)continue
+    if(!(a.north>0||a.south))continue
+    // Prefer north-facing road (turn=0), else south-facing road (turn=2).
+    const turn=a.north>0?0:2
+    strips2x1.push({i:ti,j:tj,turn,dist:Math.hypot(di+.5,dj)})
+  }
+  const cr2=stream(key(id,'civic/sites'))
+  const claim2x1=(preferOuter=false)=>{
+    const pool=strips2x1.filter(s=>!reserved.has(`${s.i},${s.j}`)&&!reserved.has(`${s.i+1},${s.j}`))
+    if(!pool.length)return null
+    pool.sort((a,b)=>preferOuter?(b.dist-a.dist):(a.dist-b.dist))
+    const slice=pool.slice(0,Math.max(1,Math.min(6,pool.length)))
+    const chosen=slice[Math.floor(cr2(0,slice.length))]
+    reserved.add(`${chosen.i},${chosen.j}`); reserved.add(`${chosen.i+1},${chosen.j}`)
+    return chosen
+  }
+
+  // 1. Guaranteed road-facing 2×1 Textile Mill compound in every single county!
+  const millSite=claim2x1(true)
+  // 2. Guaranteed 2×1 County People's Hospital (县人民医院) & 2×1 First Primary School (第一小学)
+  // when not already placed as 1×1 clinic/school on a spawn corner (or even as main county anchor!).
+  const hospitalLarge=claim2x1(false)
+  const schoolLarge=claim2x1(false)
+
+  // Enumerate road-facing 1×1 civic candidates near the town core.
+  const singles=[]
+  for(let dj=-3;dj<=3;dj++)for(let di=-3;di<=3;di++){
+    const ti=i+di, tj=j+dj
+    if(reserved.has(`${ti},${tj}`))continue
+    const a=roadAt(ti,tj)
+    if(!a.town||a.onRiver||a.onLake)continue
+    if(!(a.north>0||a.west>0||a.south||a.east))continue
+    singles.push([ti,tj])
+  }
+  const claim1x1=()=>{
+    const avail=singles.filter(([ti,tj])=>!reserved.has(`${ti},${tj}`))
+    if(!avail.length)return null
+    const chosen=avail[Math.floor(cr2(0,avail.length))]
+    reserved.add(`${chosen[0]},${chosen[1]}`)
+    return chosen
+  }
+
+  const hospitalSite=usedUnique.has('hospital')||hospitalLarge?null:claim1x1()
+  const cinemaSite=usedUnique.has('cinema')?null:claim1x1()
+  const schoolSite=usedUnique.has('school')||schoolLarge?null:claim1x1()
+  const parkSite=usedUnique.has('park')?null:claim1x1()
+  // Guarantee every county has at least one Post Office (0) or Supply Co-op (1).
+  const postSite=claim1x1()
+  const coopSite=claim1x1()
+
+  const out={x,z,i,j,id,name,river,channel,market,estateI,estateJ,tower,archetype,corners,
+    millSite,millI:millSite?.i??i+1,millJ:millSite?.j??j-2,
+    hospitalLarge,schoolLarge,hospitalSite,cinemaSite,schoolSite,parkSite,postSite,coopSite,rx,rz}
+  if(countyCache.size>512)countyCache.clear()
+  countyCache.set(ck,out)
+  return out
 }
 export function nearestCounty(seed,i,j){
   return county(seed,closest(seed,i,true),closest(seed,j,false))
@@ -102,21 +231,42 @@ export function survey(seed,i,j){
   const along=Math.abs(i-city.i)
   const secondary=along<=Math.ceil(city.rx)+1&&Math.abs(j-city.j)<=city.rz+1
   const trunk=j===mainZ,through=i===mainX
-  const north=onLake?0:trunk?6.35+unit(seed,'artery/'+j)*.85:
+  // Authentic 1995 county-seat street widths: clear arterial hierarchy without modern expressways.
+  const north=onLake?0:trunk?5.55+unit(seed,'artery/'+j)*.85:
     nh&&secondary?3.31+unit(seed,'cross/'+top)*.76:0
-  const west=onRiver||onLake?0:through?5.55+unit(seed,'route/'+i)*.75:
+  const west=onRiver||onLake?0:through?4.95+unit(seed,'route/'+i)*.75:
     wh&&Math.abs(i-city.i)<=city.rx+.5&&Math.abs((top+bottom)/2-city.j)<city.rz?
       3.14+unit(seed,'lane/'+top+'/'+left)*.74:0
+  // Check adjacent south/east streets using the exact same helper as county() (zero recursion).
+  const southRoad=cellRoadWidths(seed,city,lake,i,j+1).north>0
+  const eastRoad=cellRoadWidths(seed,city,lake,i+1,j).west>0
+
   const hub=i===city.i&&j===city.j
   const corner=nh&&wh
   const front=nh&&north>0
   const market=i===city.market&&j===city.j
   const adjacent=top===city.j&&left===city.i
   const centralEstate=i>=city.estateI&&i<=city.estateI+1&&j>=city.estateJ&&j<=city.estateJ+1
-  const mill=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&
-    j===city.millJ&&(i===city.millI||i===city.millI+1)
-  const park=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&!mill&&
-    ((i===city.parkI&&j===city.parkJ)||(!adjacent&&!front&&!wh&&unit(id,'pocket-park')<.045))
+  const atSite=s=>!!s&&i===s[0]&&j===s[1]
+  const atStrip=s=>!!s&&j===s.j&&(i===s.i||i===s.i+1)
+  const spawnCorner=
+    i===city.i-1&&j===city.j-1?city.corners.nw:
+    i===city.i&&j===city.j-1?city.corners.ne:
+    i===city.i-1&&j===city.j?city.corners.sw:
+    hub?city.corners.se:null
+  const onMill=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&atStrip(city.millSite)
+  const onHospLarge=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&atStrip(city.hospitalLarge)
+  const onSchoolLarge=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&atStrip(city.schoolLarge)
+  const civicKind=
+    onMill?'factory':
+    onHospLarge?'hospital':
+    onSchoolLarge?'school':
+    spawnCorner?spawnCorner:
+    atSite(city.hospitalSite)?'hospital':
+    atSite(city.cinemaSite)?'cinema':
+    atSite(city.schoolSite)?'school':
+    atSite(city.parkSite)?'park':
+    atSite(city.postSite)||atSite(city.coopSite)?'civicShop':null
   const commercial=front&&(trunk||unit(k,'shop')<.41)||wh&&through&&unit(id,'front')<.61
   const usage=unit(k,'zone')
   const core=usage<.66?'flats':'cottages'
@@ -126,18 +276,52 @@ export function survey(seed,i,j){
     (j===city.j&&(i===city.channel+2||i===city.channel+3||i===city.i-11))||
     (trunk||through)&&unit(id,'village')<.36)
   const kind=onLake?'lake':onRiver?'river':tower?'village':!town?(village?'village':'fields'):
-    hub?(unit(city.id,'hotel')<.31?'corner':'shops'):
-    market?'market':mill?'factory':park?'park':
+    market?'market':
+    civicKind?civicKind:
     corner&&north&&west&&!adjacent&&unit(k,'market')<.24?'market':
     commercial?'shops':adjacent?'flats':core
-  const turn=kind==='factory'?0:kind==='park'?0:
-    kind==='shops'||kind==='market'||kind==='corner'?
-    (north?0:west?1:key(k,'alignment')%4):key(k,'light')%2
+  // Orient frontages toward an actual public street on any of the 4 sides (0=N, 1=W, 2=S, 3=E).
+  const roadFacing=()=>{
+    const opts=[]
+    if(north>0)opts.push(0)
+    if(west>0)opts.push(1)
+    if(southRoad)opts.push(2)
+    if(eastRoad)opts.push(3)
+    if(!opts.length)return key(id,'facing')%4
+    if(north>0&&west>0)return key(id,'corner-face')%2
+    if(southRoad&&eastRoad)return 2+key(id,'corner-face')%2
+    return opts[key(id,'road-face')%opts.length]
+  }
+  const turn=
+    onMill?city.millSite.turn:
+    onHospLarge?city.hospitalLarge.turn:
+    onSchoolLarge?city.schoolLarge.turn:
+    kind==='market'||kind==='corner'?(north?0:west?1:key(k,'alignment')%4):
+    kind==='hospital'||kind==='cinema'||kind==='school'||kind==='civicShop'||kind==='park'?roadFacing():
+    kind==='shops'?(north?0:west?1:southRoad?2:eastRoad?3:key(k,'alignment')%4):
+    key(k,'light')%2
+
+  // Single source of truth for civic variants/sizes so map name, 3D model, proxy and signage ALWAYS match!
+  const large=(kind==='hospital'&&onHospLarge)||(kind==='school'&&onSchoolLarge)
+  const palace=kind==='cinema'&&(key(id,'palace')%3===0)
+  const civicVariant=kind!=='civicShop'?0:
+    atSite(city.postSite)?0:
+    atSite(city.coopSite)?1:
+    key(id,'civic-shop')%3
+  const postal=kind==='civicShop'&&civicVariant===0&&(key(id,'postal-split')%4===0)
+  const parkVariant=kind==='park'?(key(id,'park-variant')%3):0
+
+  const civicShopLabels=[postal?'邮政局':'邮电局','供销社','新华书店']
   const name=onLake?lake.name:kind==='river'?stem(city.river)+'河':kind==='village'?stem(k)+'村':
     kind==='fields'?stem(k)+'田':kind==='corner'?'金都大酒店':
     kind==='factory'?stem(city.id)+'棉纺厂':kind==='park'?stem(k)+'公园':
+    kind==='hospital'?(large?city.name+'人民医院':stem(k)+'卫生院'):
+    kind==='cinema'?(palace?city.name+'工人文化宫':city.name+'人民电影院'):
+    kind==='school'?(large?city.name+'第一小学':stem(k)+'中心小学'):
+    kind==='civicShop'?city.name+civicShopLabels[civicVariant]:
     kind==='market'?stem(k)+'菜场':kind==='flats'?stem(k)+'新村':
     kind==='cottages'?stem(k)+'里':stem(front?key(city.id,'street/'+j):key(city.id,'street-x/'+i))+'街'
   const waterSeed=onRiver?key(seed,'watershed/'+col):city.river
-  return {city,lake,tower,waterSeed,districtSeed:k,top,bottom,left,right,kind,name,family,id,north,west,turn,hub}
+  return {city,lake,tower,waterSeed,districtSeed:k,top,bottom,left,right,kind,name,family,id,north,west,turn,hub,
+    large,palace,civicVariant,postal,parkVariant}
 }

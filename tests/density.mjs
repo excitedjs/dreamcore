@@ -14,6 +14,10 @@ function footprint(p){
     case 'house':return p.slots*3.6*p.depth
     case 'arcadeCorner':return (p.width-.32)*13.3
     case 'textileMill':return 56*20
+    case 'hospital':return p.large?46*13.5:21*11
+    case 'cinema':return 21.6*19
+    case 'school':return p.large?42*11.2:22*10.4
+    case 'civicShop':return 21.6*9.6
     case 'brickStores':return 8.62*4.2
     case 'bikeShed':return 7.6*2.73
     default:return 0
@@ -24,7 +28,7 @@ const seeds=[0,731,199807,0xffffffff,...Array.from({length:28},(_,k)=>(Math.imul
 const designs=new Set()
 const districts=new Set(),kinds=new Set(),styles=new Set(),levels=new Set(),layouts=new Set()
 const parcels=[],under=[],over=[]
-let cells=0,streets=0,total=0,urban=0,spanning=0,multi=0,estates=0,parks=0,factories=0
+let cells=0,streets=0,total=0,urban=0,spanning=0,multi=0,estates=0,parks=0,factories=0,civics=0,mills=0,largeHosp=0,largeSchool=0
 for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
   const s=survey(seed,i,j),district=[seed,s.left,s.top].join('/')
   kinds.add(s.kind)
@@ -56,6 +60,9 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
       owners.set(p.seed,{p,x,z})
       group.items.push({p,x,z})
       if(p.type==='highStreet'){styles.add(p.style);levels.add(p.levels)}
+      if(p.type==='textileMill')mills++
+      if(p.type==='hospital'&&p.large)largeHosp++
+      if(p.type==='school'&&p.large)largeSchool++
     }
     for(const p of plan[0].neighbors)neighbors.push({p,x,z})
   }
@@ -112,19 +119,29 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
       spanning++
     }
     if(group.kind==='park'){parks++;continue}
-    if(group.kind==='factory')factories++
+    if(['hospital','cinema','school','civicShop'].includes(group.kind)){
+      civics++
+      assert(coverage>=.14&&coverage<=.58,`Civic parcel ${group.kind} coverage ${coverage}`)
+      continue
+    }
+    if(group.kind==='factory'){
+      factories++
+      assert(coverage>=.32&&coverage<=.60,`Factory parcel coverage ${coverage}`)
+      continue
+    }
     total+=built;urban+=area;parcels.push(coverage)
     if(coverage<=.37)under.push({seed,parcel:group.id,estate,kind:group.kind,coverage,first:[xs[0],zs[0]]})
     if(coverage>=.60)over.push({seed,parcel:group.id,estate,kind:group.kind,coverage,first:[xs[0],zs[0]]})
   }
 }
-for(const kind of ['shops','market','flats','cottages','corner','park','factory','fields','village','river','lake'])assert(kinds.has(kind),kind)
+for(const kind of ['shops','market','flats','cottages','corner','park','factory','hospital','cinema','school','civicShop','fields','village','river','lake'])assert(kinds.has(kind),kind)
 assert.equal(designs.size,6,'Missing construction programmes')
 assert(styles.size>=4&&levels.size>=3&&layouts.size===3,'Insufficient architectural variation')
-assert(multi>=100&&estates>=30&&spanning>=100&&parks>=10&&factories>=10,'Missing multi-cell parcels, spanning buildings, parks or factories')
+assert(multi>=100&&estates>=30&&spanning>=100&&parks>=10&&factories>=10&&civics>=40,'Missing multi-cell parcels, spanning buildings, parks, factories or civics')
+assert(mills>=30&&largeHosp>=20&&largeSchool>=20,`Missing real 2x1 compounds: mills=${mills} largeHosp=${largeHosp} largeSchool=${largeSchool}`)
 assert(streets/(cells*blockSize**2)<.1,'Excess road reservations')
 parcels.sort((a,b)=>a-b)
-const stats={cells,parcels:parcels.length,multi,estates,parks,factories,spanning,urbanFootprint:total/urban,
+const stats={cells,parcels:parcels.length,multi,estates,parks,factories,mills,largeHosp,largeSchool,civics,spanning,urbanFootprint:total/urban,
   median:parcels[Math.floor(parcels.length/2)],belowMinimum:under.length,aboveMaximum:over.length,
   roads:streets/(cells*blockSize**2)}
 console.log(stats)

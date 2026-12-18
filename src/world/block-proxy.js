@@ -8,7 +8,8 @@ import {key,stream} from './world-seed.js'
 import {componentKey,property} from './household.js'
 import {treeSeed} from './vegetation/stand.js'
 import {houseFinish,estateIdentity} from './districts/houses.js'
-import {parkPavilion,pingPongTable,flowerBed,textileMillProxy} from './districts/park.js'
+import {parkPavilion,pingPongTable,flowerBed,parkWall,parkPatch,textileMillProxy} from './districts/park.js'
+import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop} from './districts/civic.js'
 import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
 import {shopLayout} from './districts/highstreet.js'
 
@@ -26,8 +27,8 @@ function ground({lots}){
   }
   const roadPoint=(x,z)=>[x,-.071,z]
   const face=(a,b)=>quad([a[0],-.082,a[2]],[b[0],-.082,b[2]],[b[0],0,b[2]],[a[0],0,a[2]],0x817d70,M.stone)
-  const rect=(left,right,top,bottom,col=0x83817a)=>{
-    if(right>left&&bottom>top)flat((left+right)/2,0,(top+bottom)/2,right-left,bottom-top,col,M.stone,FX.wet)
+  const rect=(left,right,top,bottom,col=0x83817a,mat=M.stone)=>{
+    if(right>left&&bottom>top)flat((left+right)/2,0,(top+bottom)/2,right-left,bottom-top,col,mat,mat===M.stone?FX.wet:0)
   }
   if(lot.estate){
     const lane=lot.lane
@@ -40,9 +41,46 @@ function ground({lots}){
       }else rect(a,east,back,south)
     }else rect(a,east,back,south)
   }else local((a+east)/2,0,(back+south)/2,turn*Q,()=>{
-    const w=turn%2?south-back:east-a,d=turn%2?east-a:south-back,depth=kind==='market'?3.82:3.24
-    flat(0,0,(depth-d)/2,w,depth,0x797b77,M.stone,FX.wet)
-    flat(0,0,depth/2,w,d-depth,0x83817a,M.stone,FX.wet)
+    const w=(turn&1)?south-back:east-a, d=(turn&1)?east-a:south-back
+    const hw=w*.5, hd=d*.5
+    if(lot.kind==='park'){
+      // Exact same turn*Q oriented ground partitions as town-ground.js (zero 90° LOD flip!).
+      const pv=lot.parkVariant??0
+      const rectP=(x0,x1,z0,z1,col,mat)=>{
+        if(x1>x0&&z1>z0)flat((x0+x1)*.5,0,(z0+z1)*.5,x1-x0,z1-z0,col,mat,mat===M.stone?FX.wet:0)
+      }
+      if(pv===0){
+        const zSplit=hd*.22, xSplit=-hw*.22
+        rectP(-hw,-1.35,-hd,zSplit,0x9b8e70,M.soil)
+        rectP(-1.35,1.35,-hd,zSplit,0x87857c,M.stone)
+        rectP(1.35,hw,-hd,zSplit,0x677c43,M.moss)
+        rectP(-hw,xSplit,zSplit,hd,0x677c43,M.moss)
+        rectP(xSplit,hw,zSplit,hd,0x9b8e70,M.soil)
+      }else if(pv===1){
+        const xL=Math.min(-1.5,-hw*.26), zE=Math.min(hd,-hd+5.2)
+        rectP(-hw,xL,-hd,hd,0x687d44,M.moss)
+        rectP(xL,-1.5,-hd,hd,0xa09174,M.soil)
+        rectP(-1.5,1.5,-hd,zE,0x86847b,M.stone)
+        rectP(-1.5,1.5,zE,hd,0xa09174,M.soil)
+        rectP(1.5,hw,-hd,hd,0xa09174,M.soil)
+      }else{
+        rectP(-hw,-1.3,-hd,-1.1,0x667b42,M.moss)
+        rectP(1.3,hw,-hd,-1.1,0x667b42,M.moss)
+        rectP(-hw,-1.3,1.1,hd,0x667b42,M.moss)
+        rectP(1.3,hw,1.1,hd,0x667b42,M.moss)
+        rectP(-1.3,1.3,-hd,-1.1,0x88867d,M.stone)
+        rectP(-1.3,1.3,1.1,hd,0x88867d,M.stone)
+        rectP(-hw,hw,-1.1,1.1,0x88867d,M.stone)
+      }
+    }else if(lot.kind==='school'){
+      const split=Math.max(-hd+4,hd-12.5)
+      flat(0,0,(-hd+split)*.5,w,split+hd,0xa19276,M.soil)
+      flat(0,0,(split+hd)*.5,w,hd-split,0x86847b,M.stone,FX.wet)
+    }else{
+      const depth=kind==='market'?3.82:3.24
+      flat(0,0,(depth-d)/2,w,depth,0x797b77,M.stone,FX.wet)
+      flat(0,0,depth/2,w,d-depth,0x83817a,M.stone,FX.wet)
+    }
   })
   if(north)face([a,0,back],[east,0,back])
   if(west)face([a,0,south],[a,0,back])
@@ -330,7 +368,11 @@ const models={
   waterTower:item=>waterTower(item,true),
   countryGround:item=>countryGround(item,true),riverBelt:item=>riverBelt(item,true),
   parkPavilion:item=>parkPavilion(item,true),pingPongTable:item=>pingPongTable(item,true),
-  flowerBed:item=>flowerBed(item,true),textileMill:()=>textileMillProxy(),
+  flowerBed:item=>flowerBed(item,true),parkWall:item=>parkWall(item,true),parkPatch:item=>parkPatch(item,true),
+  hospital:item=>hospital(item,true),cinema:item=>cinema(item,true),school:item=>school(item,true),
+  flagPole:item=>flagPole(item,true),basketballHoop:item=>basketballHoop(item,true),
+  schoolGate:item=>schoolGate(item,true),civicShop:item=>civicShop(item,true),
+  textileMill:()=>textileMillProxy(),
   townGround:ground,estateGate,gate:estateGate,marketArch,yardScene,house,oldLaneHouse:cottage,highStreet:shops,arcadeCorner:corner,tree,
   bikeShed:shelter,busStop:shelter,marketStall:shelter,marketTent:shelter,
   brickStores(){

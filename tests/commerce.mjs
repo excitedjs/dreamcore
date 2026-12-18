@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import atlas from '../assets/atlas.json' with {type:'json'}
+import {plateUV} from '../src/world/plates.js'
 import {streetProgram,tenancy} from '../src/world/commerce.js'
+const allSigns={...atlas,...plateUV}
 import {highStreet,shopLayout} from '../src/world/districts/highstreet.js'
 import {begin,finish,seeded,stride,FX,M} from '../src/world/geometry.js'
 import {Walker} from '../src/simulation/navigation.js'
@@ -14,7 +16,7 @@ for(const seed of [0,1,2,3,4,42,1998,0xffffffff]){
   for(let index=-36;index<36;index++){
     const t=tenancy(seed,index)
     assert.deepEqual(t,tenancy(seed,index))
-    assert(t.sign in atlas);assert(t.style>=0&&t.style<6)
+    assert(t.sign in allSigns);assert(t.style>=0&&t.style<6)
     assert(t.levels>=1&&t.levels<=5)
     if(previous)assert.notEqual(t.sign,previous.sign,'Adjacent businesses repeat at cycle boundary')
     previous=t;variants.add(t.variant);signs.add(t.sign);heights.add(t.levels)
@@ -30,7 +32,7 @@ function draw(item){begin();seeded(837,()=>highStreet(item));return finish()}
 for(const seed of [0,1,2,42])for(let index=0;index<12;index++)for(const width of [5,8,11]){
   const item={...tenancy(seed,index),width,family:7,seed}
   const world=draw(item),layout=shopLayout(item)
-  const stats={printed:0,uvArea:0},[u,v,U,V]=atlas[item.sign]
+  const stats={printed:0,uvArea:0},[u,v,U,V]=allSigns[item.sign]
   for(const {data,index:triangles} of world.meshes){
     assert(data.every(Number.isFinite)&&triangles.every(i=>i<data.length/stride))
     for(let i=0;i<data.length;i+=stride){
