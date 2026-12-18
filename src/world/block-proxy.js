@@ -358,24 +358,25 @@ const forms={
 }
 function tree({height=7,width=1,species='plane'}){
   const [min,max,reach]=forms[species],age=rand(.859,1.165),h=height*rand(min,max)
-  const phase=rand(0,TAU),spread=Math.min(2.1,h*reach*width*age),slender=species==='poplar'
-  const tint=vary(slender?0x738641:0x63753c),fork=[0,h*.245,0]
-  rod([0,0,0],[0,h*.75,0],height*.024,0x70634f,M.bark,5,height*.008,0,0,false)
+  const phase=rand(0,TAU),slender=species==='poplar'
+  const spread=Math.min(2.7,h*Math.max(.22,reach)*width*age)
+  const tint=vary(slender?0x66783d:0x526634),fork=[0,h*.245,0]
+  rod([0,0,0],[0,h*.72,0],height*.024,0x70634f,M.bark,5,height*.008,0,0,false)
   for(let i=0;i<6;i++){
-    const a=phase+i*2.39996,l=i?spread*rand(.48,.84):0
-    const x=Math.cos(a)*l,z=Math.sin(a)*l,r=spread*rand(.56,.79)
-    const y=i?h*rand(slender?.426:.53,.748):h*.847,ry=h*rand(.17,.237)
+    const a=phase+i*2.39996,l=i?spread*rand(.46,.82):0
+    const x=Math.cos(a)*l,z=Math.sin(a)*l,r=spread*rand(.64,.90)
+    const y=i?h*rand(slender?.44:.50,.72):h*.80,ry=h*rand(.13,.19)
     if(i)rod(fork,[x,y,z],.065,0x675643,M.bark,3,.022,0,0,false)
-    const top=[x+.09*r,y+ry,z],bottom=[x,y-ry,z-.12*r]
+    const top=[x+.09*r,y+ry,z],bottom=[x,y-ry*.85,z-.12*r]
     const ring=[]
     for(let k=0;k<7;k++){
-      const t=k*TAU/7+a,radius=r*rand(.78,1.23)
-      ring.push([x+radius*Math.cos(t),y+ry*rand(-.38,.38),z+radius*Math.sin(t)])
+      const t=k*TAU/7+a,radius=r*rand(.82,1.20)
+      ring.push([x+radius*Math.cos(t),y+ry*rand(-.30,.30),z+radius*Math.sin(t)])
     }
     for(let k=0;k<7;k++){
       const p=ring[k],q=ring[(k+1)%7]
-      triangle(q,p,top,vary(tint,rand(.94,1.22)),M.moss)
-      triangle(p,q,bottom,vary(tint,rand(.67,.94)),M.moss)
+      triangle(q,p,top,vary(tint,rand(.92,1.18)),M.moss)
+      triangle(p,q,bottom,vary(tint,rand(.68,.94)),M.moss)
     }
   }
 }

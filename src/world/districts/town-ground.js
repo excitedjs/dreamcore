@@ -137,12 +137,43 @@ function wideWalk(from,to,curb,horizontal,seed,mask,startRoad=true,endRoad=true)
   }}
 }
 
+// Subtract axis-aligned stairwell cutouts from a flat ground rectangle so recessed
+// descending stairs open cleanly through the upper yard paving with zero floating roof.
+function subtractHoles(x0,x1,z0,z1,holes){
+  let rects=[[x0,x1,z0,z1]]
+  if(!holes||!holes.length)return rects
+  for(const [hx0,hx1,hz0,hz1] of holes){
+    const next=[]
+    for(const [a,b,c,d] of rects){
+      if(b<=hx0+1e-4||a>=hx1-1e-4||d<=hz0+1e-4||c>=hz1-1e-4){next.push([a,b,c,d]);continue}
+      if(c<hz0-1e-4)next.push([a,b,c,hz0])
+      if(d>hz1+1e-4)next.push([a,b,hz1,d])
+      const yc=Math.max(c,hz0), yd=Math.min(d,hz1)
+      if(yd>yc+1e-4){
+        if(a<hx0-1e-4)next.push([a,hx0,yc,yd])
+        if(b>hx1+1e-4)next.push([hx1,b,yc,yd])
+      }
+    }
+    rects=next
+  }
+  return rects
+}
+
+function inAnyHole(x,z,holes,pad=0){
+  if(!holes||!holes.length)return false
+  for(const [hx0,hx1,hz0,hz1] of holes){
+    if(x>=hx0-pad&&x<=hx1+pad&&z>=hz0-pad&&z<=hz1+pad)return true
+  }
+  return false
+}
+
 // Larger salvaged slabs behind the detailed brick walk. Each course shares
 // the same soil bed, including the patches where several slabs are missing.
-function court(left,right,back,front,mask,market,borders,seed){
+function court(left,right,back,front,mask,market,borders,seed,holes){
   const w=right-left,d=front-back,nx=Math.round(w/.94),nz=Math.round(d/.61)
   const dx=w/nx,dz=d/nz,phase=stream(key(seed,'wear'))(0,2*PI),rows=[]
-  flat((left+right)/2,0,(back+front)/2,w,d,0x776550,M.plain,FX.rainwater)
+  for(const [rx0,rx1,rz0,rz1] of subtractHoles(left,right,back,front,holes))
+    flat((rx0+rx1)/2,0,(rz0+rz1)/2,rx1-rx0,rz1-rz0,0x776550,M.plain,FX.rainwater)
   const bed=-.013
   const corner=(x,z)=>[x,bed,z,.46+.25*Math.sin(x*1.18+phase)+.21*Math.cos(z*1.76)]
   const soil=(a,b,c)=>triangle(a,b,c,0x785c42,M.soil,FX.earth,0,
@@ -156,15 +187,18 @@ function court(left,right,back,front,mask,market,borders,seed){
       const slab=key(course,'slab/'+i),fit=stream(key(slab,'fit'))
       const b=i+1>=nx+offset?right:left+(i+1-offset+fit(-.086,.086))*dx
       const x=(a+b)*.5,gap=fit(.005,.010),u=(b-a)*.5-gap,v=dz*.5-gap
-      const A=corner(a,z+dz/2),B=corner(b,z+dz/2),C=corner(b,z-dz/2),D=corner(a,z-dz/2)
-      soil(A,B,C);soil(C,D,A)
+      const cut=inAnyHole(x,z,holes,.04)
+      if(!cut){
+        const A=corner(a,z+dz/2),B=corner(b,z+dz/2),C=corner(b,z-dz/2),D=corner(a,z-dz/2)
+        soil(A,B,C);soil(C,D,A)
+      }
       const [wx,,wz]=at(x,0,z)
       // Keep the outer slab courses level where adjoining lots meet.
       const fixed=mask(wx,wz)<1||a===left||b===right||j===0||j===nz-1
       const wear=.48*Math.sin(x*1.21+phase)+.39*Math.cos(z*1.47)+.24*Math.sin(z*.71-x)
       // A new fixture must only level its own footing.
       seeded(key(slab,'damage'),()=>{
-        const missing=!fixed&&rand()+wear>(market?1.34:1.08)
+        const missing=cut||(!fixed&&rand()+wear>(market?1.34:1.08))
         const y=missing?bed:fixed?0:rand(-.005,.002)
         const cell={end:b,y}
         row.push(cell)
@@ -175,7 +209,7 @@ function court(left,right,back,front,mask,market,borders,seed){
           else points.push(p(-1,-1))
           borders.set(cell,points)
           pavingBlock(points,vary(rand()<.23?0x958773:0x83827d),x,z,u,v,rand(),rand())
-        }else if(rand()<.28){
+        }else if(!cut&&rand()<.28){
           local(x+u*.62,bed,z+v*.62,rand(0,2*PI),()=>grassFan(.225,rand(.064,.15),vary(0x798347)))
         }
       })
@@ -199,14 +233,16 @@ function court(left,right,back,front,mask,market,borders,seed){
 
 // An estate uses one world-anchored bond across all of its tiles. Slabs are
 // clipped at tile and lane edges, not restarted at each streaming boundary.
-function estateCourt(left,right,back,front,mask,grid,brick=false){
+function estateCourt(left,right,back,front,mask,grid,brick=false,holes){
   if(right-left<1e-6||front-back<1e-6)return null
   // Tier 3 Internal Estate Pedestrian/Bicycle Path (warm terracotta brick promenade vs concrete court).
   const [dx,dz,stone]=brick?[.36,.18,0xa86c54]:estateIdentity(grid.seed).court
   const bed=-.013,cells=new Map()
   const phase=stream(key(grid.seed,'estate/court-wear'))(0,2*PI)
-  flat((left+right)/2,0,(back+front)/2,right-left,front-back,0x776f62,M.plain,FX.rainwater)
-  flat((left+right)/2,bed,(back+front)/2,right-left,front-back,0x746f63,M.soil,FX.earth)
+  for(const [rx0,rx1,rz0,rz1] of subtractHoles(left,right,back,front,holes)){
+    flat((rx0+rx1)/2,0,(rz0+rz1)/2,rx1-rx0,rz1-rz0,0x776f62,M.plain,FX.rainwater)
+    flat((rx0+rx1)/2,bed,(rz0+rz1)/2,rx1-rx0,rz1-rz0,0x746f63,M.soil,FX.earth)
+  }
   const z0=Math.floor((back+grid.z)/dz),z1=Math.ceil((front+grid.z)/dz)
   for(let j=z0;j<z1;j++){
     const shift=(j%2+2)%2*.5
@@ -216,6 +252,7 @@ function estateCourt(left,right,back,front,mask,grid,brick=false){
       const a=Math.max(left,A),b=Math.min(right,B),c=Math.max(back,C),d=Math.min(front,D)
       if(b-a<1e-7||d-c<1e-7)continue
       const x=(a+b)/2,z=(c+d)/2,[wx,,wz]=at(x,0,z)
+      if(inAnyHole(x,z,holes,.04)){cells.set((j+8192)*16384+(i+8192),{y:bed,points:null});continue}
       const id=key(grid.seed,(brick?'lane/':'court/')+i+'/'+j)
       const r=stream(key(id,'wear')),paint=stream(key(id,'stone'))
       const fixed=mask(wx,wz)<1||a===left||b===right||c===back||d===front
@@ -345,22 +382,23 @@ function rampRoad(start,end,curb,outer,horizontal,relB,hasCross,swFrom=start){
       }
     }
   }
-  // Safety collision barrier ONLY along steep retaining sections (|relB| >= 0.75 m), leaving entrances open!
+  // Safety collision barrier along steep retaining curbs (|relB| >= 0.45 m) so nobody can clip underneath.
   for(let i=1;i<ts.length;i++){
     const t0=ts[i-1], t1=ts[i], tm=(t0+t1)*.5
     if(horizontal&&t0<swFrom-1e-4)continue
     const ym=horizontal?relB(tm,curb):relB(curb,tm)
-    if(Math.abs(ym)<.75)continue
-    const span=t1-t0, h=Math.abs(ym)+1.2, yc=ym*.5+.35
-    if(horizontal)solid(tm,yc,curb+.10,span,h,.22)
-    else solid(curb+.10,yc,tm,.22,h,span)
+    if(Math.abs(ym)<.45)continue
+    const span=t1-t0, yLo=Math.min(0,ym)-.35, yHi=Math.max(0,ym)+(Math.abs(ym)>=.75?1.0:.12)
+    const h=yHi-yLo, yc=(yLo+yHi)*.5
+    if(horizontal)solid(tm,yc,curb+.10,span,h,.24)
+    else solid(curb+.10,yc,tm,.24,h,span)
   }
 }
 
 // Self-sealing stone retaining skirt along an outer lot boundary to meet the bilinear road/terrain surface.
-// When an entire edge has |relB| > 0.32 m, carve a walkable 2.8 m stone staircase (青石台阶) at center!
+// When an entire edge has |relB| > 0.28 m, carve a monolithic walkable stone staircase (青石台阶)
+// with solid grounded steps, solid cheek walls, exact retaining-wall joins (0 mm gap), and full colliders!
 function edgeSkirt(start,end,fixed,horizontal,signOut,relB,stairs,mask){
-    const n=Math.max(2,Math.ceil((end-start)/4.5))
     const yS=horizontal?relB(start,fixed):relB(fixed,start)
     const yE=horizontal?relB(end,fixed):relB(fixed,end)
     const center=(start+end)*.5, yCenter=(yS+yE)*.5
@@ -372,7 +410,7 @@ function edgeSkirt(start,end,fixed,horizontal,signOut,relB,stairs,mask){
         if(t-stairHW<start+1||t+stairHW>end-1)return false
         const yt=horizontal?relB(t,fixed):relB(fixed,t)
         const dMax=Math.max(1.8,Math.min(3.4,Math.abs(yt)*1.55))
-        for(const du of [-1.2,0,1.2])for(const dp of [.35,1.0,1.75,dMax]){
+        for(const du of [-1.55,0,1.55])for(const dp of [.35,1.0,1.75,dMax+.15]){
           const lx=horizontal?t+du:fixed-signOut*dp, lz=horizontal?fixed-signOut*dp:t+du
           const [wx,,wz]=at(lx,0,lz)
           if(mask(wx,wz)<1)return false
@@ -391,53 +429,88 @@ function edgeSkirt(start,end,fixed,horizontal,signOut,relB,stairs,mask){
     }
     if(needStair){
       stairs.push({horizontal,fixed,signOut,mid,hw:stairHW,depth:stairDepth,endY:yMid})
+      const ySL=horizontal?relB(mid-stairHW,fixed):relB(fixed,mid-stairHW)
+      const ySR=horizontal?relB(mid+stairHW,fixed):relB(fixed,mid+stairHW)
+      const yBot=Math.min(0,yMid,ySL,ySR)-.45
+      const yTop=Math.max(0,yMid,ySL,ySR)
       const steps=Math.max(3,Math.ceil(Math.abs(yMid)/.18))
+      // Monolithic grounded stone steps: every step extends solidly down to yBot (zero floating sawtooth void!).
       for(let k=0;k<steps;k++){
         const f0=k/steps, f1=(k+1)/steps
-        const yStep=yMid*(1-f1), d0=f0*stairDepth, d1=f1*stairDepth, dc=(d0+d1)*.5, dl=d1-d0
+        const yStep=yMid*(1-(k+.5)/steps)
+        const d0=f0*stairDepth, d1=f1*stairDepth, dc=(d0+d1)*.5, dl=d1-d0
         const pos=fixed-signOut*dc, col=k%2?0x8e887a:0x827d70
-        const bh=Math.abs(yMid/steps)+.08
-        if(horizontal)box(mid,yStep-bh*.5+.02,pos,stairHW*2,bh,dl+.03,col,M.stone)
-        else box(pos,yStep-bh*.5+.02,mid,dl+.03,bh,stairHW*2,col,M.stone)
+        const topY=yStep+.02, bh=Math.max(.18,topY-yBot), yc=(topY+yBot)*.5
+        if(horizontal)box(mid,yc,pos,stairHW*2+.04,bh,dl+.04,col,M.stone)
+        else box(pos,yc,mid,dl+.04,bh,stairHW*2+.04,col,M.stone)
+      }
+      // Solid masonry cheek walls + full-height collision on BOTH sides of the stairwell (zero side gap!).
+      const cwT=.18, cwLen=stairDepth+.16, cwMid=fixed-signOut*(stairDepth*.5+.04)
+      const cwTop=yTop+.24, cwH=cwTop-yBot, cwYC=(cwTop+yBot)*.5
+      const colTop=yTop+1.1, colH=colTop-yBot, colYC=(colTop+yBot)*.5
+      for(const side of [-1,1]){
+        const u=mid+side*(stairHW+cwT*.5)
+        if(horizontal){
+          box(u,cwYC,cwMid,cwT,cwH,cwLen,0x767266,M.stone)
+          solid(u,colYC,cwMid,cwT+.06,colH,cwLen)
+        }else{
+          box(cwMid,cwYC,u,cwLen,cwH,cwT,0x767266,M.stone)
+          solid(cwMid,colYC,u,cwLen,colH,cwT+.06)
+        }
       }
     }
-    for(let i=0;i<n;i++){
-      const t0=start+(end-start)*i/n, t1=start+(end-start)*(i+1)/n, tm=(t0+t1)*.5
-      const inStair=needStair&&Math.abs(tm-mid)<stairHW+.4
+    // Build exact sorted stations splitting precisely at [mid-stairHW, mid+stairHW] so retaining walls
+    // seal directly into the stair cheek walls with 0.000 mm gap!
+    const n=Math.max(2,Math.ceil((end-start)/4.5))
+    const rawPts=[start]
+    for(let i=1;i<n;i++)rawPts.push(start+(end-start)*i/n)
+    rawPts.push(end)
+    if(needStair)rawPts.push(mid-stairHW,mid+stairHW)
+    rawPts.sort((a,b)=>a-b)
+    const ts=rawPts.filter((v,k)=>k===0||v-rawPts[k-1]>1e-4)
+    for(let i=1;i<ts.length;i++){
+      const t0=ts[i-1], t1=ts[i], tm=(t0+t1)*.5
+      if(needStair&&tm>mid-stairHW&&tm<mid+stairHW)continue
       const y0=horizontal?relB(t0,fixed):relB(fixed,t0)
       const y1=horizontal?relB(t1,fixed):relB(fixed,t1)
       const ym=(y0+y1)*.5
       if(Math.max(Math.abs(y0),Math.abs(y1))<.02)continue
-      if(!inStair){
-        if(y0<0||y1<0){
-          const lo0=Math.min(0,y0)-.12, lo1=Math.min(0,y1)-.12
-          if(horizontal){
-            if(signOut>0)quad([t1,lo1,fixed],[t0,lo0,fixed],[t0,0,fixed],[t1,0,fixed],0x6f6b5f,M.stone)
-            else quad([t0,lo0,fixed],[t1,lo1,fixed],[t1,0,fixed],[t0,0,fixed],0x6f6b5f,M.stone)
-          }else{
-            if(signOut>0)quad([fixed,lo0,t0],[fixed,lo1,t1],[fixed,0,t1],[fixed,0,t0],0x6f6b5f,M.stone)
-            else quad([fixed,lo1,t1],[fixed,lo0,t0],[fixed,0,t0],[fixed,0,t1],0x6f6b5f,M.stone)
-          }
+      if(y0<0||y1<0){
+        const lo0=Math.min(0,y0)-.35, lo1=Math.min(0,y1)-.35
+        if(horizontal){
+          if(signOut>0)quad([t1,lo1,fixed],[t0,lo0,fixed],[t0,0,fixed],[t1,0,fixed],0x6f6b5f,M.stone)
+          else quad([t0,lo0,fixed],[t1,lo1,fixed],[t1,0,fixed],[t0,0,fixed],0x6f6b5f,M.stone)
+        }else{
+          if(signOut>0)quad([fixed,lo0,t0],[fixed,lo1,t1],[fixed,0,t1],[fixed,0,t0],0x6f6b5f,M.stone)
+          else quad([fixed,lo1,t1],[fixed,lo0,t0],[fixed,0,t0],[fixed,0,t1],0x6f6b5f,M.stone)
         }
-        if(y0>0||y1>0){
-          const hi0=Math.max(0,y0)+.04, hi1=Math.max(0,y1)+.04
-          if(horizontal){
-            if(signOut>0)quad([t0,-.06,fixed],[t1,-.06,fixed],[t1,hi1,fixed],[t0,hi0,fixed],0x6f6b5f,M.stone)
-            else quad([t1,-.06,fixed],[t0,-.06,fixed],[t0,hi0,fixed],[t1,hi1,fixed],0x6f6b5f,M.stone)
-          }else{
-            if(signOut>0)quad([fixed,-.06,t1],[fixed,-.06,t0],[fixed,hi0,t0],[fixed,hi1,t1],0x6f6b5f,M.stone)
-            else quad([fixed,-.06,t0],[fixed,-.06,t1],[fixed,hi1,t1],[fixed,hi0,t0],0x6f6b5f,M.stone)
-          }
+      }
+      if(y0>0||y1>0){
+        const hi0=Math.max(0,y0)+.04, hi1=Math.max(0,y1)+.04
+        if(horizontal){
+          if(signOut>0)quad([t0,-.25,fixed],[t1,-.25,fixed],[t1,hi1,fixed],[t0,hi0,fixed],0x6f6b5f,M.stone)
+          else quad([t1,-.25,fixed],[t0,-.25,fixed],[t0,hi0,fixed],[t1,hi1,fixed],0x6f6b5f,M.stone)
+        }else{
+          if(signOut>0)quad([fixed,-.25,t1],[fixed,-.25,t0],[fixed,hi0,t0],[fixed,hi1,t1],0x6f6b5f,M.stone)
+          else quad([fixed,-.25,t0],[fixed,-.25,t1],[fixed,hi1,t1],[fixed,hi0,t0],0x6f6b5f,M.stone)
         }
-        if(Math.abs(ym)>=.75){
-          const span=t1-t0, inOff=fixed-signOut*.11
-          if(ym<0){
-            if(horizontal){box(tm,.16,inOff,span,.32,.20,0x999282,M.stone);solid(tm,.55,inOff,span,1.1,.22)}
-            else{box(inOff,.16,tm,.20,.32,span,0x999282,M.stone);solid(inOff,.55,tm,.22,1.1,span)}
-          }else{
-            if(horizontal)solid(tm,ym*.5,inOff,span,ym+.6,.22)
-            else solid(inOff,ym*.5,tm,.22,ym+.6,span)
+      }
+      if(Math.abs(ym)>=.45){
+        const span=t1-t0, inOff=fixed-signOut*.11
+        if(ym<0){
+          if(Math.abs(ym)>=.75){
+            if(horizontal)box(tm,.16,inOff,span,.32,.20,0x999282,M.stone)
+            else box(inOff,.16,tm,.20,.32,span,0x999282,M.stone)
           }
+          const yLo=Math.min(y0,y1)-.45, yHi=Math.abs(ym)>=.75?1.1:.10
+          const h=yHi-yLo, yc=(yLo+yHi)*.5
+          if(horizontal)solid(tm,yc,inOff,span,h,.26)
+          else solid(inOff,yc,tm,.26,h,span)
+        }else{
+          const yLo=-.45, yHi=Math.max(y0,y1)+.8
+          const h=yHi-yLo, yc=(yLo+yHi)*.5
+          if(horizontal)solid(tm,yc,inOff,span,h,.26)
+          else solid(inOff,yc,tm,.26,h,span)
         }
       }
     }
@@ -518,11 +591,26 @@ function blockGround(lot,seed,context){
       if(!hasNorth&&!lot.sameN)addSkirt(a,east,-edge,true,-1)
       if(!hasWest&&!lot.sameW)addSkirt(back,south,-edge,false,-1)
     }
+    // Convert recessed descending stairwells (endY < -0.05) into yard-frame cutout boxes
+    // so upper yard paving opens cleanly above every descending staircase.
+    const yardHoles=[]
+    for(const st of blockStairs){
+      if(st.endY>=-.05)continue
+      const xA=st.horizontal?st.mid-st.hw:Math.min(st.fixed,st.fixed-st.signOut*st.depth)
+      const xB=st.horizontal?st.mid+st.hw:Math.max(st.fixed,st.fixed-st.signOut*st.depth)
+      const zA=st.horizontal?Math.min(st.fixed,st.fixed-st.signOut*st.depth):st.mid-st.hw
+      const zB=st.horizontal?Math.max(st.fixed,st.fixed-st.signOut*st.depth):st.mid+st.hw
+      const pts=[[xA,zA],[xB,zA],[xA,zB],[xB,zB]].map(([px,pz])=>[c*(px-cx)-s*(pz-cz),s*(px-cx)+c*(pz-cz)])
+      yardHoles.push([
+        Math.min(...pts.map(p=>p[0])),Math.max(...pts.map(p=>p[0])),
+        Math.min(...pts.map(p=>p[1])),Math.max(...pts.map(p=>p[1]))
+      ])
+    }
     local(cx,0,cz,turn*Q,()=>{
       if(lot.estate){
         const grid={x:36*(lot.i??0)+cx,z:36*(lot.row??0)+cz,seed:lot.estateSeed??lot.family??0}
         const add=(left,right,back,front,brick=false)=>{
-          const height=estateCourt(left,right,back,front,mask,grid,brick)
+          const height=estateCourt(left,right,back,front,mask,grid,brick,yardHoles)
           if(height)estateAreas.push({left,right,back,front,height})
         }
         const lane=lot.lane
@@ -540,7 +628,9 @@ function blockGround(lot,seed,context){
         // in the exact same turn*Q frame — zero 90° flip on LOD switch!).
         const pv=lot.parkVariant??0
         const rectG=(x0,x1,z0,z1,col,mat,fx=0)=>{
-          if(x1>x0&&z1>z0)flat((x0+x1)*.5,0,(z0+z1)*.5,x1-x0,z1-z0,col,mat,fx)
+          if(x1<=x0||z1<=z0)return
+          for(const [rx0,rx1,rz0,rz1] of subtractHoles(x0,x1,z0,z1,yardHoles))
+            flat((rx0+rx1)*.5,0,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,col,mat,fx)
         }
         const grassZones=[]
         if(pv===0){
@@ -573,16 +663,82 @@ function blockGround(lot,seed,context){
         for(let n=0;n<36;n++){
           const z=grassZones[n%grassZones.length]
           const gx=gr(z[0]+.6,z[1]-.6), gz=gr(z[2]+.6,z[3]-.6)
-          if(Math.abs(gx)<1.6||Math.abs(gz)<1.4&&pv===2)continue
+          if(Math.abs(gx)<1.6||Math.abs(gz)<1.4&&pv===2||inAnyHole(gx,gz,yardHoles,.35))continue
           const [wx,,wz]=at(gx,0,gz)
           if(mask(wx,wz)<1)continue
           local(gx,.005,gz,gr(0,2*PI),()=>grassFan(gr(.48,.88),gr(.16,.38),vary(0x6c8444)))
         }
       }else if(kind==='school'){
-        // 1990s schoolyard: packed cinder/earth playground in front, concrete apron behind.
-        const split=Math.max(-d+4,d-12.5)
-        flat(0,0,(-d+split)*.5,2*w,split+d,0xa19276,M.soil)
-        flat(0,0,(split+d)*.5,2*w,d-split,0x86847b,M.stone,FX.wet)
+        // 1990s county primary schoolyard (操场): red-ochre cinder track with lime lane lines,
+        // grass/earth infield, concrete basketball court with painted court markings, sandpit & apron.
+        const split=Math.max(-d+8,d-12.5)
+        for(const [rx0,rx1,rz0,rz1] of subtractHoles(-w,w,-d,split,yardHoles))
+          flat((rx0+rx1)*.5,0,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0xa68968,M.soil)
+        for(const [rx0,rx1,rz0,rz1] of subtractHoles(-w,w,split,d,yardHoles))
+          flat((rx0+rx1)*.5,0,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x86847b,M.stone,FX.wet)
+        // Outer cinder running track border + 3 faded lime-white lane lines around the playground.
+        const py0=-d+2.8, py1=split-.8, pmZ=(py0+py1)*.5, pD=py1-py0
+        if(pD>6&&w>9){
+          const tw=Math.min(w-2.0,15.5), th=Math.min(pD*.5-.6,7.2)
+          // Inner weathered grass/earth sports infield.
+          const inW=Math.max(2,tw-3.0), inH=Math.max(1.8,th-2.6)
+          if(inW>2.5&&inH>2.0){
+            for(const [rx0,rx1,rz0,rz1] of subtractHoles(-inW,inW,pmZ-inH,pmZ+inH,yardHoles))
+              flat((rx0+rx1)*.5,.003,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x738449,M.moss)
+          }
+          // 3 faded lime-white running track lanes along top & bottom straightaways.
+          const line=(x0,z0,x1,z1)=>{
+            if(inAnyHole((x0+x1)*.5,(z0+z1)*.5,yardHoles,.4))return
+            const lw=Math.abs(x1-x0), ld=Math.abs(z1-z0)
+            flat((x0+x1)*.5,.007,(z0+z1)*.5,Math.max(.07,lw),Math.max(.07,ld),0xd9d4c4,M.paint)
+          }
+          for(let lane=0;lane<3;lane++){
+            const off=lane*.92
+            const lx=tw-off, lz=th-off
+            if(lx>2&&lz>1.5){
+              line(-lx,pmZ-lz,lx,pmZ-lz)
+              line(-lx,pmZ+lz,lx,pmZ+lz)
+              line(-lx,pmZ-lz,-lx,pmZ+lz)
+              line(lx,pmZ-lz,lx,pmZ+lz)
+            }
+          }
+          // Concrete basketball court pad on the right half of the playground + lime court lines.
+          const cw=Math.min(5.2,Math.max(3.6,inW*.48)), ch=Math.min(4.6,Math.max(3.0,inH*.82))
+          const bcX=Math.min(w-cw-1.8,Math.max(1.2,inW*.38))
+          if(bcX+cw<w-.8&&ch>2.4){
+            for(const [rx0,rx1,rz0,rz1] of subtractHoles(bcX-cw,bcX+cw,pmZ-ch,pmZ+ch,yardHoles))
+              flat((rx0+rx1)*.5,.005,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x85847c,M.stone,FX.wet)
+            line(bcX-cw+.25,pmZ-ch+.25,bcX+cw-.25,pmZ-ch+.25)
+            line(bcX-cw+.25,pmZ+ch-.25,bcX+cw-.25,pmZ+ch-.25)
+            line(bcX-cw+.25,pmZ-ch+.25,bcX-cw+.25,pmZ+ch-.25)
+            line(bcX+cw-.25,pmZ-ch+.25,bcX+cw-.25,pmZ+ch-.25)
+            line(bcX-cw+.25,pmZ,bcX+cw-.25,pmZ)
+            // Free-throw paint rectangles at both ends.
+            const kw=Math.min(1.6,cw*.45), kd=Math.min(1.8,ch*.42)
+            for(const s of [-1,1]){
+              const ez=pmZ+s*(ch-.25)
+              line(bcX-kw,ez-s*kd,bcX+kw,ez-s*kd)
+              line(bcX-kw,ez,bcX-kw,ez-s*kd)
+              line(bcX+kw,ez,bcX+kw,ez-s*kd)
+            }
+          }
+          // Long-jump sandpit (沙坑) with concrete curb border on the left side.
+          const sx=-Math.min(w-3.2,inW*.55), sz=pmZ+inH*.35
+          if(Math.abs(sx)<w-2.2&&!inAnyHole(sx,sz,yardHoles,.8)){
+            flat(sx,.004,sz,3.6,2.1,0x7d7a70,M.stone)
+            flat(sx,.007,sz,3.2,1.7,0xc7b58a,M.soil)
+          }
+          // Scattered perimeter weeds/grass along the track edge.
+          const sr=stream(key(seed,'school/grass'))
+          for(let k=0;k<24;k++){
+            const gx=sr(-w+1.2,w-1.2), gz=sr(-d+1.0,split-.5)
+            if(Math.abs(gx)<tw+.3&&Math.abs(gz-pmZ)<th+.3)continue
+            if(inAnyHole(gx,gz,yardHoles,.4))continue
+            const [wx,,wz]=at(gx,0,gz)
+            if(mask(wx,wz)<1)continue
+            local(gx,.005,gz,sr(0,2*PI),()=>grassFan(sr(.42,.78),sr(.14,.32),vary(0x6d8242)))
+          }
+        }
       }else{
         // Only the internal transition separates the two paving beds.
         face(-w,-d+depth,w,-d+depth)
@@ -590,7 +746,7 @@ function blockGround(lot,seed,context){
           pave=footpath({borders,width:depth,length:2*w,seed:seed^0xc5749,surface:'brick',
             damage:.53,grass:.25,kerbSide:1},mask)
         })
-        yard=court(-w,w,-d+depth,d,mask,kind==='market',borders,key(seed,'court'))
+        yard=court(-w,w,-d+depth,d,mask,kind==='market',borders,key(seed,'court'),yardHoles)
       }
       // Use the same bench and ice-cart scatter as the authored compound.
       // In the street frame, only a genuine road supplies a kerb.

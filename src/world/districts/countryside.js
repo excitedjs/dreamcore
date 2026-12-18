@@ -341,19 +341,36 @@ function makeConfig(item){
     }
   }
 
-  // Natural field-margin, pond-bank & dense mountain woodland forests.
+  // Exposed 3D layered rock outcrops & boulders on steep mountain flanks and ridge shoulders.
+  if(cfg.terrain&&!village&&(centerMy>3.2||localSlope(0,0)>.30)){
+    const rr=stream(key(seed,'countryside/rocks'))
+    const wantR=centerMy>10?Math.floor(rr(3,6)):Math.floor(rr(2,5))
+    for(let k=0;k<wantR*5&&cfg.structures.length<wantR+2;k++){
+      const rx=rr(-12.2,12.2), rz=rr(-12.2,12.2)
+      if(roadDist(cfg,rx,rz)<3.4)continue
+      if(waterDistRaw(rx,rz)<2.2)continue
+      const rmy=macroElev(cfg,rx,rz), rsl=localSlope(rx,rz)
+      if(rmy<2.6&&rsl<.30)continue
+      if(cfg.structures.some(s=>Math.hypot(rx-s.x,rz-s.z)<3.2+s.r))continue
+      const size=rr(1.8,3.6)*(rsl>.42?1.25:1.0)
+      cfg.structures.push({type:'rock',x:rx,z:rz,yaw:rr(0,TAU),size,tilt:rr(-.24,.24),
+        seed:key(seed,'rock/'+k),r:size*.75})
+    }
+  }
+
+  // Natural field-margin, pond-bank & dense mountain woodland forests (never planted on sheer cliffs!).
   const tr=stream(key(seed,'countryside/trees'))
-  if(cfg.terrain&&!village&&centerMy>3.5){
-    // Dense overlapping broad-canopy mountain woodland blanket (9-15 tall trees per forested mountain tile!).
-    const want=centerMy>12?Math.floor(tr(11,16)):Math.floor(tr(8,12))
-    for(let k=0;k<want*4&&cfg.trees.length<want;k++){
-      const fx=tr(-15.0,15.0), fz=tr(-15.0,15.0)
-      if(roadDist(cfg,fx,fz)<2.8)continue
+  if(cfg.terrain&&!village&&centerMy>3.2){
+    const want=centerMy>12?Math.floor(tr(9,14)):Math.floor(tr(7,11))
+    for(let k=0;k<want*5&&cfg.trees.length<want;k++){
+      const fx=tr(-13.2,13.2), fz=tr(-13.2,13.2)
+      if(roadDist(cfg,fx,fz)<3.0)continue
       if(waterDistRaw(fx,fz)<1.8)continue
-      if(cfg.structures.some(s=>Math.hypot(fx-s.x,fz-s.z)<2.4+s.r))continue
-      if(cfg.trees.some(t=>Math.hypot(fx-t.x,fz-t.z)<4.1))continue
+      if(localSlope(fx,fz)>.54)continue
+      if(cfg.structures.some(s=>Math.hypot(fx-s.x,fz-s.z)<2.6+s.r))continue
+      if(cfg.trees.some(t=>Math.hypot(fx-t.x,fz-t.z)<4.8))continue
       cfg.trees.push({x:fx,z:fz,species:tr.pick(['camphor','camphor','pagoda','plane']),
-        height:tr(8.2,13.8),width:tr(.78,1.08),seed:key(seed,'mount/tree/'+cfg.trees.length)})
+        height:tr(7.8,13.0),width:tr(.76,1.04),seed:key(seed,'mount/tree/'+cfg.trees.length)})
     }
   }else if(cfg.pond){
     const ang=tr(0,TAU), dist=Math.max(cfg.pond.rx,cfg.pond.rz)+1.5
@@ -524,13 +541,12 @@ export function countryPlan({seed=0,family=0,worldSeed=0,north=0,west=0,
   for(const t of cfg.trees){
     const item={type:'tree',x:t.x,z:t.z,yaw:0,species:t.species,height:t.height,width:t.width,seed:t.seed}
     if(terrain){
-      // Anchor to the lowest surrounding terrain sample minus root embed so trunks never float
-      // on 40° cliffs or coarser 2.25 m proxy ridge crests!
+      // Ground root cleanly to slope without over-sinking crowns into hillsides!
       const yC=evalTerrain(cfg,t.x,t.z).y
-      const minY=Math.min(yC,
-        evalTerrain(cfg,t.x-1.2,t.z).y,evalTerrain(cfg,t.x+1.2,t.z).y,
-        evalTerrain(cfg,t.x,t.z-1.2).y,evalTerrain(cfg,t.x,t.z+1.2).y)
-      item.y=Math.round((minY-.38)*100)/100
+      const sl=Math.hypot(evalTerrain(cfg,t.x+1.5,t.z).y-evalTerrain(cfg,t.x-1.5,t.z).y,
+        evalTerrain(cfg,t.x,t.z+1.5).y-evalTerrain(cfg,t.x,t.z-1.5).y)/3
+      const sink=.18+Math.min(.62,sl*.65)
+      item.y=Math.round((yC-sink)*100)/100
     }
     plan.push(item)
   }
@@ -794,6 +810,33 @@ function drawHaystack(h,baseY,proxy){
   })
 }
 
+function drawRockOutcrop(rk,baseY,proxy){
+  const r=stream(rk.seed)
+  const s=rk.size
+  local(rk.x,baseY-.65,rk.z,rk.yaw,()=>{
+    const cMain=r.pick([0x7a7569,0x6e6a60,0x847e70,0x666359])
+    const cDark=r.pick([0x5c5951,0x646056,0x55534b])
+    if(proxy){
+      // Single clean angled stratified crag block (12 triangles) for distant mountain rocky silhouettes.
+      const w=s*1.25, h=s*.72, d=s*.92
+      box(0,h*.42,0,w,h,d,cMain,M.stone)
+      return
+    }
+    // Layered fractured hillside rock ledge: main massif + stepped shoulder + weathered cap + scree boulders.
+    const w=s*1.3, h=s*.78, d=s*.96
+    box(0,h*.44,0,w,h,d,cMain,M.stone)
+    local(w*.34,h*.28,d*.18,r(-.45,.45),()=>box(0,0,0,w*.68,h*.64,d*.72,cDark,M.stone))
+    local(-w*.32,h*.36,-d*.16,r(-.55,.55),()=>box(0,0,0,w*.62,h*.54,d*.68,vary(cMain,1.07),M.stone))
+    local(w*.08,h*.74,-d*.06,r(-.3,.3),()=>box(0,0,0,w*.72,h*.28,d*.64,vary(cMain,.93),M.stone))
+    // Two loose weathered scree boulders at base.
+    for(let k=0;k<2;k++){
+      const a=r(0,TAU), dist=s*r(.65,1.05), bs=r(.42,.82)
+      local(Math.cos(a)*dist,h*.18,Math.sin(a)*dist,r(0,TAU),()=>box(0,0,0,bs*1.2,bs*.75,bs,vary(cDark,r(.9,1.1)),M.stone))
+    }
+    solid(0,h*.45,0,w*.88,h*.9,d*.88)
+  })
+}
+
 function drawPump(p,baseY,proxy){
   local(p.x,baseY,p.z,p.yaw,()=>{
     box(0,.78,0,2.25,1.56,2.05,0xa7a095,M.plaster)
@@ -965,16 +1008,42 @@ function populateCrops(cfg,heightAt){
     local(x,y+.003,z,dr(0,TAU),()=>grassFan(dr(.50,.88),dr(.20,.42),vary(0x7a8d4a,dr(.88,1.12))))
   }
 
-  // Lush woodland fern/scrub understory on high forested mountain slopes (my > 7.5 m).
-  if(cfg.terrain&&macroElev(cfg,0,0)>6.5){
-    const mr=stream(key(cfg.seed,'countryside/mountain-scrub'))
-    for(let k=0;k<75;k++){
+  // Dense 3D mountain brush, shrubs, ferns & wild-grass ground cover on green hillsides
+  // so vegetated mountain flanks read as real overgrown flora, NOT a bare green texture!
+  if(cfg.terrain&&(macroElev(cfg,0,0)>2.2||macroElev(cfg,-12,-12)>3.0||macroElev(cfg,12,12)>3.0)){
+    const mr=stream(key(cfg.seed,'countryside/mountain-flora'))
+    const slopeAt=(x,z)=>Math.hypot(macroElev(cfg,x+2,z)-macroElev(cfg,x-2,z),macroElev(cfg,x,z+2)-macroElev(cfg,x,z-2))*.25
+    // 1. 28-40 multi-spray 3D mountain bushes & hillside shrubs.
+    const wantBushes=Math.floor(mr(28,42))
+    let placedBushes=0
+    for(let k=0;k<wantBushes*3&&placedBushes<wantBushes;k++){
       const x=mr(minX,maxX), z=mr(minZ,maxZ)
       if(!clearOf(x,z))continue
+      const my=macroElev(cfg,x,z)
+      if(my<2.0||slopeAt(x,z)>.60)continue
       const y=heightAt(x,z)
-      if(y===null||y<5.5)continue
-      const col=vary(mr.pick([0x476435,0x53703c,0x5e7841]),mr(.86,1.14))
-      local(x,y+.005,z,mr(0,TAU),()=>grassFan(mr(.75,1.35),mr(.30,.66),col))
+      if(y===null)continue
+      const bCol=vary(mr.pick([0x435e2d,0x506b34,0x5e743b,0x395226,0x6b773f]),mr(.88,1.12))
+      const bh=mr(.68,1.65), bw=mr(.75,1.55)
+      const sprays=bh>1.15?3:2
+      for(let s=0;s<sprays;s++){
+        const a=mr(0,TAU), off=s?mr(.22,.55):0
+        const bx=x+Math.cos(a)*off, bz=z+Math.sin(a)*off
+        const by=heightAt(bx,bz)??y
+        shrubSpray([bx,by+bh*mr(.68,1.0),bz],[bx,by-.18,bz],bw*mr(.8,1.15),mr(0,TAU),.42,0,.55,vary(bCol,mr(.92,1.08)))
+      }
+      placedBushes++
+    }
+    // 2. 175 dense wild-grass, fern & hillside weed tussocks blanketing the green slopes.
+    for(let k=0;k<185;k++){
+      const x=mr(minX,maxX), z=mr(minZ,maxZ)
+      if(!clearOf(x,z))continue
+      const my=macroElev(cfg,x,z)
+      if(my<1.8||slopeAt(x,z)>.64)continue
+      const y=heightAt(x,z)
+      if(y===null)continue
+      const col=vary(mr.pick([0x496632,0x587339,0x667c40,0x768245,0x3f5b2c]),mr(.86,1.14))
+      local(x,y-.03,z,mr(0,TAU),()=>grassFan(mr(.82,1.58),mr(.32,.84),col))
     }
   }
   // Wild shrubs around tree bases and field margins.
@@ -1126,19 +1195,28 @@ export function countryGround(item,proxy=false){
           const r1=(c1>>16)&255,g1=(c1>>8)&255,b1=c1&255
           return (Math.round(r0+(r1-r0)*t)<<16)|(Math.round(g0+(g1-g0)*t)<<8)|Math.round(b0+(b1-b0)*t)
         }
-        const forestT=cfg.terrain?smooth((info.my-2.8)/4.8):0
-        const rockT=cfg.terrain?smooth((cellSlope-.92)/.42)*smooth((info.my-8.0)/6.0):0
-        const riserT=cfg.terrain?smooth((cellSlope-.24)/.22)*smooth((info.my-1.4)/1.6)*(1-forestT):0
-        const isMountainSurface=cfg.terrain&&(forestT>.42||rockT>.42)
+        const forestT=cfg.terrain?smooth((info.my-2.0)/4.8):0
+        const cragNoise=.5+.5*Math.sin((cfg.ox+mx)/14+cfg.ph.p1)*Math.cos((cfg.oz+mz)/17+cfg.ph.p2)
+        const slopeRock=smooth((cellSlope-.38)/.24)*smooth((info.my-2.8)/3.5)
+        const crestRock=smooth((cragNoise-.54)/.24)*smooth((info.my-11.0)/10.0)*smooth((cellSlope-.22)/.20)
+        const rockT=cfg.terrain?clamp(Math.max(slopeRock,crestRock*.85),0,1):0
+        const screeT=cfg.terrain?smooth((cellSlope-.28)/.16)*(1-rockT)*smooth((info.my-2.5)/3.5):0
+        const riserT=cfg.terrain?smooth((cellSlope-.22)/.20)*smooth((info.my-1.4)/1.6)*(1-forestT):0
+        const isMountainSurface=cfg.terrain&&(forestT>.40||rockT>.32)
         const dikeCol=vary(0x827954,tone)
         const bankCol=vary(0x787451,tone)
-        const patch=.5+.5*Math.sin((cfg.ox+mx)/19+cfg.ph.p2)*Math.cos((cfg.oz+mz)/23-cfg.ph.p3)
-        const forestBase=info.my>26?mixCol(0x274720,0x37592a,patch):info.my>10?mixCol(0x315427,0x456832,patch):mixCol(0x416432,0x55753d,patch)
+        // 100% continuous smooth elevation tint (zero horizontal color banding!) + organic patch & crag strata.
+        const elevT=smooth(info.my/34)
+        const patch=.5+.5*Math.sin((cfg.ox+mx)/23+cfg.ph.p2)*Math.cos((cfg.oz+mz)/27-cfg.ph.p3)
+        const lowForest=mixCol(0x4a6334,0x5d723d,patch)
+        const highForest=mixCol(0x2e4924,0x3f572e,patch)
+        const forestBase=mixCol(lowForest,highForest,elevT)
         const lushCol=mixCol(cropBase[info.kind],forestBase,forestT)
-        const terracedCol=mixCol(lushCol,0x6e6e4d,riserT*.55)
-        const blendedCol=mixCol(terracedCol,0x626055,rockT*.85)
-        const cropCol=vary(blendedCol,rockT>.4?strata:tone)
-        const cropMat=rockT>.62?M.stone:forestT>.35?M.moss:(info.kind===3&&riserT<.3?M.soil:M.moss)
+        const screeCol=mixCol(lushCol,0x786f54,Math.max(riserT*.55,screeT*.48))
+        const rockCol=mixCol(0x69655b,0x837d6f,.5+.5*Math.sin(info.y*.7+(cfg.ox+mx)*.05))
+        const blendedCol=mixCol(screeCol,rockCol,rockT*.92)
+        const cropCol=vary(blendedCol,rockT>.35?strata:tone)
+        const cropMat=rockT>.42?M.stone:screeT>.55?M.soil:forestT>.35?M.moss:(info.kind===3&&riserT<.3?M.soil:M.moss)
 
         const emitLand=poly=>{
           if(poly.length<3)return
@@ -1222,6 +1300,19 @@ export function countryGround(item,proxy=false){
       if(s.type==='greenhouse')drawGreenhouse(s,by,proxy)
       else if(s.type==='haystack')drawHaystack(s,by,proxy)
       else if(s.type==='pump')drawPump(s,by,proxy)
+      else if(s.type==='rock')drawRockOutcrop(s,by,proxy)
+    }
+    if(proxy&&cfg.terrain&&macroElev(cfg,0,0)>3.5){
+      // Lightweight 3D shrub tufts on distant proxy mountain flanks (~50 tris total) so hills stay bumpy & lush.
+      const pr=stream(key(cfg.seed,'countryside/proxy-scrub'))
+      for(let k=0;k<7;k++){
+        const px=pr(-14,14), pz=pr(-14,14)
+        if(roadDist(cfg,px,pz)<2.5)continue
+        const py=terrainHeight(px,pz)
+        if(py===null||py<3.0)continue
+        const bw=pr(1.6,2.8), bh=pr(.85,1.55)
+        box(px,py+bh*.25,pz,bw,bh,bw*.85,pr.pick([0x415b2b,0x4f6834,0x385025]),M.moss)
+      }
     }
     if(!proxy)populateCrops(cfg,terrainHeight)
   })

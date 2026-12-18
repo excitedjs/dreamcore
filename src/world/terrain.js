@@ -112,33 +112,38 @@ export function mountainField(worldSeed,X,Z,highwayDamp=0){
   // Rotate world space obliquely so mountain chains & valleys slash diagonally across the grid.
   const rx0=X*p.cR+Z*p.sR, rz0=-X*p.sR+Z*p.cR
 
-  // Strong organic domain warp bends ridges and carves winding valleys.
-  const wx=rx0+38*Math.sin(rz0/86+p.w1)+18*Math.cos((rx0+rz0)/62+p.w2)
-  const wz=rz0+38*Math.cos(rx0/92+p.w2)+18*Math.sin((rx0-rz0)/66+p.w1)
+  // Strong organic domain warp bends ridges and carves broad winding valleys.
+  const wx=rx0+58*Math.sin(rz0/155+p.w1)+26*Math.cos((rx0+rz0)/105+p.w2)
+  const wz=rz0+58*Math.cos(rx0/165+p.w2)+26*Math.sin((rx0-rz0)/112+p.w1)
 
-  // Regional range stature: +42 m foothills to +72 m high mountain ranges.
-  const amp=42+30*(.5+.5*Math.sin(X/310+p.w1)*Math.cos(Z/330+p.w2))
+  // Regional range stature: +28 m rolling hills to +54 m sweeping mountain ranges.
+  const amp=28+26*(.5+.5*Math.sin(X/390+p.w1)*Math.cos(Z/410+p.w2))
 
-  // Macro range vs valley envelope (~180-250 m across: clear valley floors beside towering ranges).
-  const m1=Math.sin(wx/58+p.a1)*Math.cos(wz/72+p.a2)
-  const m2=Math.sin((wx*.76+wz*.65)/44+p.a3)*Math.cos((wx*.65-wz*.76)/54+p.a4)
-  const macro=.60*m1+.40*m2
+  // Broad natural mountain-range vs wide-valley envelope (240-400 m across so slopes sit at natural 15°-35°!).
+  const m1=Math.sin(wx/138+p.a1)*Math.cos(wz/172+p.a2)
+  const m2=Math.sin((wx*.76+wz*.65)/88+p.a3)*Math.cos((wx*.65-wz*.76)/106+p.a4)
+  const macro=.62*m1+.38*m2
 
-  // 3-octave ridged multifractal: sharp mountain spines + tributary spurs + erosion gullies!
-  const r1=Math.pow(clamp(1-Math.abs(Math.sin(wx/42+p.b1)*Math.cos(wz/52+p.b2)),0,1),1.75)
-  const r2=Math.pow(clamp(1-Math.abs(Math.sin((wx*.62-wz*.78)/26+p.b3)),0,1),1.55)
-  const r3=1-Math.abs(Math.sin((wx*.8+wz*.6)/15+p.b4+Math.cos(wz/19+p.a1)*.6))
+  // 3-octave ridged multifractal: broad sweeping mountain spines + natural eroded spurs + crag details.
+  const r1=Math.pow(clamp(1-Math.abs(Math.sin(wx/96+p.b1)*Math.cos(wz/118+p.b2)),0,1),1.45)
+  const r2=Math.pow(clamp(1-Math.abs(Math.sin((wx*.62-wz*.78)/52+p.b3)),0,1),1.35)
+  const r3=1-Math.abs(Math.sin((wx*.8+wz*.6)/28+p.b4+Math.cos(wz/34+p.a1)*.5))
   const ridge=.54*r1+.32*r2+.14*r3
 
-  // Sharp rise from flat fertile valleys (~0 m) into dramatic mountain flanks & ridges (+38..+72 m).
-  const mountMask=smooth((macro+.04)/.46)
-  const valleyMask=smooth((-.08-macro)/.42)
-  let h=mountMask*(amp*(.24+.76*ridge))-valleyMask*.06
+  // Organic sweeping foothill apron rising smoothly from valley paddies into terraced ranges & rocky ridges.
+  const mountMask=Math.pow(smooth((macro+.10)/.64),1.28)
+  const valleyMask=smooth((-.08-macro)/.46)
+  let h=mountMask*(amp*(.26+.74*ridge))-valleyMask*.06
+  // Subtle geological rock strata benches break up smooth conical domes into realistic stepped flanks.
+  if(h>3.5){
+    const bench=.65*Math.sin(h*.44+wx*.022+p.b1)*smooth((h-3.5)/6.0)
+    h=Math.max(0,h+bench)
+  }
 
-  // Smoothly carve walkable scenic mountain passes (+10..+20 m) along infinite intercity highways
-  // while leaving +50..+72 m cliffs towering just 50-70 m off either side of the road!
+  // Smoothly carve walkable scenic mountain passes (+8..+15 m) along infinite intercity highways
+  // while leaving +32..+54 m mountain ranges rising organically alongside the corridor!
   if(highwayDamp>0){
-    const passH=Math.min(h,18.5)*(1-highwayDamp*.38)+Math.min(h,11.5)*(highwayDamp*.38)
+    const passH=Math.min(h,15.5)*(1-highwayDamp*.38)+Math.min(h,9.5)*(highwayDamp*.38)
     h=h*(1-highwayDamp)+passH*highwayDamp
   }
   return h
