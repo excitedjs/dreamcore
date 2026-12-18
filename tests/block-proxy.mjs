@@ -66,7 +66,7 @@ for(const turn of [0,1,2,3])for(const estate of [false,true]){
 for(const axis of ['x','z']){
   const lane=groundItem({estate:true,lane:{axis,center:0,width:4.2}})
   const within=surface(lane,0,0),outside=surface(lane,axis==='z'?6:0,axis==='x'?6:0)
-  assert(within.some(p=>Math.abs(p[2]-0x79/255)<1e-5),'estate lane uses brick tint')
+  assert(within.some(p=>Math.abs(p[2]-0xa8/255)<1e-5),'estate lane uses brick tint')
   assert(outside.some(p=>Math.abs(p[2]-0x83/255)<1e-5),'estate court remains visible')
   checkGround(groundItem({estate:true,lane:{axis,center:19.95,width:4.2}}))
 }

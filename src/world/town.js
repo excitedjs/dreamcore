@@ -129,7 +129,7 @@ export function buildLandmarks(entries,seed,a=0,b=0){
 
 const mapTypes=new Set(['countryGround','riverBelt','lakeshore','waterTower','tree','estateGate',
   'marketArch','yardScene','shop','bikeShed','brickStores','marketStall','marketTent','busStop',
-  'textileMill','parkPavilion','pingPongTable','flowerBed','parkWall','hospital','cinema','school','civicShop','schoolGate',
+  'textileMill','parkPavilion','pingPongTable','flowerBed','parkWall','hospital','cinema','school','civicShop','schoolGate','pointTower',
   'arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
 
 export function mapDescriptor(p){

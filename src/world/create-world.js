@@ -21,7 +21,7 @@ import {busStop,marketStall,marketTent,deliveryTrike} from './districts/street-f
 import {arcadeCorner} from './districts/corner.js'
 import {textileMill} from './districts/mill.js'
 import {parkPavilion,pingPongTable,flowerBed,parkWall,parkPatch} from './districts/park.js'
-import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop} from './districts/civic.js'
+import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop,trafficLight,pointTower} from './districts/civic.js'
 import {canal} from './districts/canal.js'
 import {townGround} from './districts/town-ground.js'
 import {outside} from './districts/outside.js'
@@ -198,7 +198,7 @@ const models={estateGate,yardScene,marketArch,waterTower:item=>waterTower(item),
   parkWall:item=>parkWall(item),parkPatch:item=>parkPatch(item),
   hospital:item=>hospital(item),cinema:item=>cinema(item),school:item=>school(item),
   flagPole:item=>flagPole(item),basketballHoop:item=>basketballHoop(item),schoolGate:item=>schoolGate(item),
-  civicShop:item=>civicShop(item),
+  civicShop:item=>civicShop(item),trafficLight:item=>trafficLight(item),pointTower:item=>pointTower(item),
   canal,planters,surroundings,bikeShed,washStand,brickStores,washing,iceCart,
   // Only the shopfront goods stand on the paving. The building keeps its
   // own floor, and the bicycle can sit on the lower side of the kerb.

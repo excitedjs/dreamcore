@@ -9,7 +9,8 @@ export const placementFootprints={
   bicycle:[.99,.31],deliveryTrike:[1.65,.78],planters:[1.27,.56],
   notice:[2.05,.33],washStand:[1.21,.64],bench:[1.06,.39],lamp:[.33,.21,1.46],iceCart:[2.16,1.71],
   parkPavilion:[3.2,3.2],pingPongTable:[1.95,1.35],textileMill:[28.1,10.1],
-  cinema:[11.2,10.0,10.9],civicShop:[11.1,5.0,6.6],flagPole:[1.2,1.2],basketballHoop:[1.2,.9,1.8],schoolGate:[8.5,.6]
+  cinema:[11.2,10.0,10.9],civicShop:[11.1,5.0,6.6],flagPole:[1.2,1.2],basketballHoop:[1.2,.9,1.8],schoolGate:[8.5,.6],
+  trafficLight:[.42,.42],pointTower:[7.6,7.6,8.4]
 }
 
 const footingBase={
@@ -20,7 +21,8 @@ const footingBase={
   drain:[.31,.31],washing:[3.24,.21],marketStall:[1.95,1.35],marketTent:[2.05,1.68],
   deliveryTrike:[1.65,.78],busStop:[3.4,1.1],
   parkPavilion:[2.55,2.55],pingPongTable:[1.45,.82],textileMill:[28.05,10.05],
-  cinema:[11.0,10.2],civicShop:[10.9,5.4],flagPole:[1.15,1.15],basketballHoop:[.8,1.2],schoolGate:[8.4,.45]
+  cinema:[11.0,10.2],civicShop:[10.9,5.4],flagPole:[1.15,1.15],basketballHoop:[.8,1.2],schoolGate:[8.4,.45],
+  trafficLight:[.35,.35],pointTower:[7.4,7.4]
 }
 
 export function footingSize(item){
@@ -56,7 +58,8 @@ const mapBase={
   estateGate:[14.8,1.12],marketArch:[6,.6],yardScene:[3.6,1.8],shop:[9.6,6.36],
   bikeShed:[7.6,2.74],brickStores:[8.76,4.24],marketStall:[3.8,2.6],
   marketTent:[4.1,3.36],busStop:[6.8,2.2],textileMill:[56,20],
-  parkPavilion:[5.2,5.2],pingPongTable:[2.8,1.6],cinema:[22,19],civicShop:[21.6,9.6],schoolGate:[16.6,.7]
+  parkPavilion:[5.2,5.2],pingPongTable:[2.8,1.6],cinema:[22,19],civicShop:[21.6,9.6],schoolGate:[16.6,.7],
+  pointTower:[14.4,14.4]
 }
 
 export function mapFootprint(item){

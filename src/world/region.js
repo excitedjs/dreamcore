@@ -31,12 +31,13 @@ function cellRoadWidths(seed,city,lake,ti,tj){
   const along=Math.abs(ti-city.i)
   const secondary=along<=Math.ceil(city.rx)+1&&Math.abs(tj-city.j)<=city.rz+1
   const nh=d.top===tj, wh=d.left===ti
-  const trunk=tj===d.mainZ, through=ti===d.mainX
-  const north=onLake?0:trunk?5.55+unit(seed,'artery/'+tj)*.85:
-    nh&&secondary?3.31+unit(seed,'cross/'+d.top)*.76:0
-  const west=onRiver||onLake?0:through?4.95+unit(seed,'route/'+ti)*.75:
+  const trunk=d.mainZ===tj, through=d.mainX===ti
+  // Distinct 3-tier street hierarchy: Tier-1 main arterials (6.2-7.5 m) vs Tier-2 side streets (3.1-3.9 m).
+  const north=onLake?0:trunk?6.75+unit(seed,'artery/'+tj)*.75:
+    nh&&secondary?3.31+unit(seed,'cross/'+d.top)*.62:0
+  const west=onRiver||onLake?0:through?6.05+unit(seed,'route/'+ti)*.72:
     wh&&Math.abs(ti-city.i)<=city.rx+.5&&Math.abs((d.top+d.bottom)/2-city.j)<city.rz?
-      3.14+unit(seed,'lane/'+d.top+'/'+d.left)*.74:0
+      3.14+unit(seed,'lane/'+d.top+'/'+d.left)*.62:0
   return {...d,onLake,onRiver,town,north,west}
 }
 function localRoadInfo(seed,city,lake,ti,tj){
@@ -231,12 +232,12 @@ export function survey(seed,i,j){
   const along=Math.abs(i-city.i)
   const secondary=along<=Math.ceil(city.rx)+1&&Math.abs(j-city.j)<=city.rz+1
   const trunk=j===mainZ,through=i===mainX
-  // Authentic 1995 county-seat street widths: clear arterial hierarchy without modern expressways.
-  const north=onLake?0:trunk?5.55+unit(seed,'artery/'+j)*.85:
-    nh&&secondary?3.31+unit(seed,'cross/'+top)*.76:0
-  const west=onRiver||onLake?0:through?4.95+unit(seed,'route/'+i)*.75:
+  // Distinct 3-tier street hierarchy: Tier-1 main arterials (6.2-7.5 m) vs Tier-2 side streets (3.1-3.9 m).
+  const north=onLake?0:trunk?6.75+unit(seed,'artery/'+j)*.75:
+    nh&&secondary?3.31+unit(seed,'cross/'+top)*.62:0
+  const west=onRiver||onLake?0:through?6.05+unit(seed,'route/'+i)*.72:
     wh&&Math.abs(i-city.i)<=city.rx+.5&&Math.abs((top+bottom)/2-city.j)<city.rz?
-      3.14+unit(seed,'lane/'+top+'/'+left)*.74:0
+      3.14+unit(seed,'lane/'+top+'/'+left)*.62:0
   // Check adjacent south/east streets using the exact same helper as county() (zero recursion).
   const southRoad=cellRoadWidths(seed,city,lake,i,j+1).north>0
   const eastRoad=cellRoadWidths(seed,city,lake,i+1,j).west>0
@@ -269,7 +270,7 @@ export function survey(seed,i,j){
     atSite(city.postSite)||atSite(city.coopSite)?'civicShop':null
   const commercial=front&&(trunk||unit(k,'shop')<.41)||wh&&through&&unit(id,'front')<.61
   const usage=unit(k,'zone')
-  const core=usage<.66?'flats':'cottages'
+  const core=usage<.48?'flats':'cottages'
   const tower=i===city.tower&&j===city.j
   const openField=trunk&&Math.abs(i-(lowX+highX)*.5)<1.5
   const village=!town&&!openField&&((unit(k,'hamlet')<.31&&(nh||wh))||

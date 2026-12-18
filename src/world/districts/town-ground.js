@@ -12,6 +12,8 @@ const roadLevel=-.071,edge=18
 // fades out at the crossings and along the outermost seam.
 function roadStrip(start,end,curb,outer,horizontal,from,to,verge){
   const n=Math.ceil((end-start)/.73),direction=Math.sign(outer-curb)
+  const arterial=Math.abs(curb-outer)>=5.4
+  const roadCol=arterial?0x464744:0x838077
   // Snap four existing stations to the ends of the splays. Neither the
   // number of road segments nor any neighbouring random draws change.
   const pins=new Map()
@@ -19,7 +21,7 @@ function roadStrip(start,end,curb,outer,horizontal,from,to,verge){
   const emit=(a,b,c)=>{
     const pts=direction===(horizontal?-1:1)?[a,b,c]:[a,c,b]
     const scale=13/(2*edge)
-    triangle(...pts,0x696865,M.asphalt,FX.wet,roadLevel,
+    triangle(...pts,roadCol,M.asphalt,FX.wet,roadLevel,
       pts.flatMap(([x,,z])=>[x*scale,z*scale]),pts.map(p=>p[3]))
   }
   let last
@@ -38,26 +40,54 @@ function roadStrip(start,end,curb,outer,horizontal,from,to,verge){
   }
 }
 
-// Faded 1995 county-town painted lane dashes and worn arterial crosswalk bars.
+// Clear 3-tier road markings:
+// - Tier 1 Arterial (motor carriageway >= 4.2 m): yellow center divider, white edge lines, stop line & zebra crossing.
+// - Tier 2 Secondary Side Street (< 4.2 m): pale concrete slab expansion seams, NO yellow lane lines or crosswalks.
 function roadMarkings(start,end,curb,outer,horizontal,verge,hasCross){
-  const roadW=Math.abs(curb-outer)-(verge?1.66:0)
-  if(roadW<3.75)return
+  const totalW=Math.abs(curb-outer)
+  const roadW=totalW-(verge?1.66:0)
   const dir=Math.sign(outer-curb)
   const mid=outer-dir*(roadW*.5), y=roadLevel+.004
-  const dash=2.2, gap=3.4, pitch=dash+gap
-  const lo=start+(hasCross?5.4:1.4), hi=end-1.4
-  for(let t=lo;t+dash<=hi;t+=pitch){
-    if(horizontal)flat(t+dash*.5,y,mid,dash,.11,0x9e9888,M.paint)
-    else flat(mid,y,t+dash*.5,.11,dash,0x9e9888,M.paint)
+  if(totalW<5.4){
+    // Secondary concrete/cement side street: subtle transverse slab joints every 4.6 m.
+    for(let t=start+2.2;t<end-1.4;t+=4.6){
+      if(horizontal)flat(t,y,mid,.06,Math.max(.5,roadW-.4),0x626059,M.stone)
+      else flat(mid,y,t,Math.max(.5,roadW-.4),.06,0x626059,M.stone)
+    }
+    return
   }
-  if(hasCross&&roadW>=3.9){
-    const barW=.30, barLen=2.0, stripes=Math.max(3,Math.floor((roadW-.75)/.78))
-    const span=(stripes-1)*.78
-    const crossAt=start+2.5
+  // Tier 1 Main Arterial: yellow center line (solid near intersection, dashed mid-block) + white outer edge lines.
+  const dash=2.5, gap=3.1, pitch=dash+gap
+  const lo=start+(hasCross?6.2:1.2), hi=end-1.0
+  // White carriageway edge lines separating motor lanes from shoulders/kerbs.
+  for(const side of [-1,1]){
+    const eo=mid+side*(roadW*.5-.26)
+    if(horizontal)flat((lo+hi)*.5,y,eo,Math.max(1,hi-lo),.09,0xb4afa0,M.paint)
+    else flat(eo,y,(lo+hi)*.5,.09,Math.max(1,hi-lo),0xb4afa0,M.paint)
+  }
+  // Solid yellow approach divider near arterial crossing, dashed yellow along mid-block.
+  if(hasCross&&lo+4.5<hi){
+    for(const s of [-.085,.085]){
+      if(horizontal)flat(lo+2.2,y,mid+s,4.4,.095,0xc7a03d,M.paint)
+      else flat(mid+s,y,lo+2.2,.095,4.4,0xc7a03d,M.paint)
+    }
+  }
+  for(let t=lo+(hasCross?5.4:0);t+dash<=hi;t+=pitch){
+    if(horizontal)flat(t+dash*.5,y,mid,dash,.12,0xc7a03d,M.paint)
+    else flat(mid,y,t+dash*.5,.12,dash,0xc7a03d,M.paint)
+  }
+  if(hasCross&&roadW>=4.0){
+    // White stop line + zebra crosswalk bars at arterial intersections.
+    const stopAt=start+5.1
+    if(horizontal)flat(stopAt,y,mid,.32,roadW-.4,0xc4bfb0,M.paint)
+    else flat(mid,y,stopAt,roadW-.4,.32,0xc4bfb0,M.paint)
+    const barW=.34, barLen=2.25, stripes=Math.max(4,Math.floor((roadW-.7)/.76))
+    const span=(stripes-1)*.76
+    const crossAt=start+2.75
     for(let k=0;k<stripes;k++){
-      const off=-span*.5+k*.78
-      if(horizontal)flat(crossAt,y,mid+off,barLen,barW,0xa39d8d,M.paint)
-      else flat(mid+off,y,crossAt,barW,barLen,0xa39d8d,M.paint)
+      const off=-span*.5+k*.76
+      if(horizontal)flat(crossAt,y,mid+off,barLen,barW,0xc2bdb0,M.paint)
+      else flat(mid+off,y,crossAt,barW,barLen,0xc2bdb0,M.paint)
     }
   }
 }
@@ -169,7 +199,8 @@ function court(left,right,back,front,mask,market,borders,seed){
 // clipped at tile and lane edges, not restarted at each streaming boundary.
 function estateCourt(left,right,back,front,mask,grid,brick=false){
   if(right-left<1e-6||front-back<1e-6)return null
-  const [dx,dz,stone]=brick?[.36,.18,0x7e807d]:estateIdentity(grid.seed).court
+  // Tier 3 Internal Estate Pedestrian/Bicycle Path (warm terracotta brick promenade vs concrete court).
+  const [dx,dz,stone]=brick?[.36,.18,0xa86c54]:estateIdentity(grid.seed).court
   const bed=-.013,cells=new Map()
   const phase=stream(key(grid.seed,'estate/court-wear'))(0,2*PI)
   flat((left+right)/2,0,(back+front)/2,right-left,front-back,0x776f62,M.plain,FX.rainwater)
@@ -203,7 +234,7 @@ function estateCourt(left,right,back,front,mask,grid,brick=false){
       const cc=c+(Math.abs(c-C)<1e-6?gap:0),dd=d-(Math.abs(d-D)<1e-6?gap:0)
       if(bb<=aa||dd<=cc)continue
       const repair=paint()<.08
-      const color=repair?(brick?0x89867d:0x8f8c83):stone
+      const color=repair?(brick?0x8e6f5d:0x8f8c83):stone
       const chip=!fixed&&r()<(brick?.01:.035)
       const cut=chip?Math.min(bb-aa,dd-cc)*r(.12,.26):0
       const points=[[aa,y,dd],[bb,y,dd],[bb,y,cc]]

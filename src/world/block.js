@@ -146,10 +146,15 @@ function districtPlan(seed,{left,top,right,bottom}){
           if(!p||p.lot.family!==lot.family||p.site.kind!=='flats'||p.lot.parcel!==undefined){n=x;break}
         }
         const m=z-j+1
-        if(n<2||m<2)continue
-        const c=site.city,main=c.estateI>=i&&c.estateI<i+n&&c.estateJ>=j&&c.estateJ<j+m
-        const rank=n*m+(main?32:0)
-        if(rank>score){best=[part,n,m];score=rank}
+        if(n<2||m<2||m>3)continue
+        const c=site.city
+        const cw=Math.min(n,3)
+        const main=c.estateI>=i&&c.estateI<i+cw&&c.estateJ>=j&&c.estateJ<j+m
+        // Cap non-central estates to <= 6 cells (2×2 / 2×3 / 3×2) so towns have varied compounds instead of mega-barracks.
+        const fn=main?cw:Math.min(cw,Math.floor(6/m))
+        if(fn<2)continue
+        const rank=fn*m+(main?32:0)
+        if(rank>score){best=[part,fn,m];score=rank}
       }
     }
     if(!best)break
@@ -178,7 +183,7 @@ function districtPlan(seed,{left,top,right,bottom}){
   for(const {i,j,n,m,id,site,members,estate} of parcels){
     const {west,north,kind,family,districtSeed}=site
     const W=n*36-west,D=m*36-north
-    const turn=estate?(W>D*1.17||W===D&&key(family,'axis')%2?1:0):((site.turn%4)+4)%4
+    const turn=estate?(W>D*1.28?1:D>W*1.28?0:key(family,'axis')%2):((site.turn%4)+4)%4
     const swap=(turn&1)!==0
     const w=swap?D:W,d=swap?W:D
     // Exact 4-way orthonormal transform (0=N, 1=W, 2=S, 3=E frontage at v=0).
@@ -259,6 +264,22 @@ function districtPlan(seed,{left,top,right,bottom}){
         lot.stop=choices.find(([x,z])=>!p.bounds.some(b=>Math.abs(x-b.x)<b.a+.63&&Math.abs(z-b.z)<b.b+.63))
       }
     }
+    // Place 1990s cantilever traffic lights at main arterial intersections (Tier 1 trunk × through)!
+    for(const p of members){
+      if(p.lot.north>=5.8&&p.lot.west>=5.2){
+        const tl1x=-18+p.lot.west+.72, tl1z=-18+p.lot.north+.72
+        const tl2x=-18+p.lot.west+.72, tl2z=-18+p.lot.north+4.6
+        const clear=(tx,tz)=>!p.bounds.some(b=>Math.abs(tx-b.x)<b.a+.48&&Math.abs(tz-b.z)<b.b+.48)
+        if(clear(tl1x,tl1z)){
+          p.items.push({type:'trafficLight',seed:key(id,'traffic/0'),family,x:tl1x,z:tl1z,yaw:Q,phase:0})
+          p.bounds.push({x:tl1x,z:tl1z,a:.45,b:.45})
+        }
+        if(clear(tl2x,tl2z)){
+          p.items.push({type:'trafficLight',seed:key(id,'traffic/1'),family,x:tl2x,z:tl2z,yaw:P,phase:1})
+          p.bounds.push({x:tl2x,z:tl2z,a:.45,b:.45})
+        }
+      }
+    }
   }
   return cells
 }
@@ -298,17 +319,22 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
     const n=Math.max(1,Math.min(Math.floor(length/6.49),Math.round(length/cut(7.3,10.7))))
     const chance=tag==='rear'||side?.19:.63
     const passage=n>=3&&length>n*7.2&&cut()<chance?Math.floor(cut(1,n)):-1
-    const extra=passage<0?0:cut(.98,1.58)
+    const extra=passage<0?0:cut(1.05,1.72)
     const pitch=(length-extra)/n
     let start=lo
     const program=tag==='front'||tag==='shop'?street:key(id,'secondary/'+tag)
     for(let k=0;k<n;k++){
       const tagKey=tag+'/'+k,draw=stream(key(id,tagKey))
       if(k===passage)start+=extra
-      const drift=Math.min(.66,(pitch-6.24)/2)
+      const drift=Math.min(.72,(pitch-6.24)/2)
       const end=k===n-1?hi:lo+(k+1)*pitch+(passage>0&&k>=passage?extra:0)+cut(-drift,drift)
-      const along=(start+end)/2,width=end-start-draw(.32,.58)
-      const at=depth+draw(homes?-.45:-.28,homes?.45:.28),yaw=angle+draw(homes?-.026:-.017,homes?.026:.017)
+      const along=(start+end)/2,width=end-start-draw(.30,.56)
+      // Authentic 1990s irregular street wall: varied setbacks clamped safely inside parcel margins
+      // (preserve tight market/wing aisle offsets when side=true!).
+      const jitter=side?(homes?.26:.14):(homes?.56:.40)
+      const rawAt=depth+draw(-jitter,jitter)
+      const at=side?rawAt:Math.max(homes?4.78:5.5,Math.min(d-(homes?4.78:5.5),rawAt))
+      const yaw=angle+draw(side?-.012:(homes?-.028:-.016),side?.012:(homes?.028:.016))
       const x=side?at:along,z=side?along:at
       if(homes){
         place(tagKey,'oldLaneHouse',x,z,yaw,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])
@@ -461,26 +487,76 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
     row('rear',.32,w-.32,d-6.13,0,d<29.65)
     near=11.97;far=d-10.23
   }else if(kind==='flats'){
-    const paired=!west&&!north||r()<.74
-    // Deeper parcels support a larger stairwell and deeper flats. Seven
-    // bays keep the centre passage aligned with the gap through the yard.
-    const slots=w>34&&r()<.74?9:7
-    const target=paired?.456*w*d/(slots*7.2):(.46*w*d-(w-3.86)*7)/(slots*3.6)
-    const depth=Math.min(10.36,paired?(d-9.64)/2:10.32,Math.max(target,r(8.26,9.04)))
-    const offset=depth/2+2.37
+    // Break up single-cell flats into 4 distinct residential silhouettes:
+    // 0: Staggered front/rear pair with different bays, depths, shifts & storeys
+    // 1: L-shaped corner court (one rear slab + one perpendicular side slab)
+    // 2: Rear walk-up slab + front shops/bungalows
+    // 3: 6-7 storey cruciform Point-Block Residential Tower (点式小高层) + low courtyard bungalows!
+    const flatLayout=key(id,'flat-layout')%4
     const {storeys}=estateStyle(family)
     const serial=key(id,"house numbers")%26
-    const maxShift=Math.max(0,Math.min(slots===7?1.62:.46,w/2-(slots*1.8+.64)-.3))
-    const shift=r(-maxShift,maxShift)
-    const house=(tag,v,angle)=>place(tag,'house',w/2+shift,v,angle,
-      {slots,levels:storeys,num:serial*2+(tag==='rear'?1:0),depth},[slots*1.8+.64,depth/2+1.92])
-    house('rear',d-offset,0)
-    if(paired)house('front',offset+.91,P)
-    else row('shop',.31,w-.31,6.45,P)
-    near=paired?depth+5.22:11.71
-    far=d-depth-4.32
-    // Leave the through-passages open from the street to the courtyard.
-    used.push({x:w/2+shift,z:d/2,a:1.76,b:d/2})
+    if(flatLayout===3&&w>=28&&d>=28){
+      // Distinctive 6-7 storey cruciform point tower + front 2-storey commercial row + side courtyard wing!
+      const leftSide=r()<.5
+      const tx=leftSide?Math.max(8.4,w*.30):Math.min(w-8.4,w*.70)
+      const tz=Math.min(d-8.4,Math.max(18.2,d-9.2))
+      const tLevels=r()<.55?6:7
+      place('tower','pointTower',tx,tz,P,{levels:tLevels},[7.6,7.6,8.4])
+      row('front',.31,w-.31,6.15,P,false)
+      const annexW=Math.min(13.2,Math.max(7.2,w-18.8))
+      const sideX=leftSide?w-annexW*.5-.45:annexW*.5+.45
+      if(!place('tower/annex','highStreet',sideX,d-5.9,P,{width:annexW,levels:2,style:Math.floor(r(0,5)),variant:'shelf'},[annexW/2+.02,3.7,5.5])){
+        place('tower/old','oldLaneHouse',sideX,d-5.2,P,{width:Math.min(10.5,annexW),style:r.pick([0,1,2,3])},[Math.min(10.5,annexW)/2,3.18,4.27])
+      }
+      place('tower/store','brickStores',sideX,d-14.2,P)
+      place('tower/shed','bikeShed',leftSide?w-5.2:5.2,11.8,0)
+      place('tower/yard','yardScene',w*.5,11.6,0,{variant:0})
+      near=10.8; far=d-16.5
+    }else{
+      const rearSlots=w>34&&r()<.68?9:7
+      const frontSlots=flatLayout===0&&w<=33&&r()<.35?5:7
+      const paired=flatLayout!==2&&(!west&&!north||r()<.78)
+      const lWing=flatLayout===1&&w>=30&&d>=30
+      const target=paired?.465*w*d/(rearSlots*7.2):(.47*w*d-(w-3.86)*7)/(rearSlots*3.6)
+      const depthRear=Math.min(10.55,paired?(d-9.2)/2:10.45,Math.max(target,r(9.0,9.8)))
+      const depthFront=Math.min(10.2,Math.max(8.8,depthRear+r(-.65,.35)))
+      const offsetRear=depthRear/2+2.37+r(-.25,.45)
+      const offsetFront=depthFront/2+2.37+r(-.2,.75)
+      const shiftRearMax=Math.max(0,Math.min(rearSlots===7?2.4:.55,w/2-(rearSlots*1.8+.64)-.3))
+      const shiftFrontMax=Math.max(0,Math.min(frontSlots===5?4.8:2.4,w/2-(frontSlots*1.8+.64)-.3))
+      const shiftRear=r(-shiftRearMax,shiftRearMax)
+      const shiftFront=(shiftRear>=0?-1:1)*r(.4,1)*shiftFrontMax
+      const frontLevels=Math.max(3,Math.min(6,storeys+(r()<.42?-1:r()<.58?1:0)))
+      place('rear','house',w/2+shiftRear,d-offsetRear,0,
+        {slots:rearSlots,levels:storeys,num:serial*2+1,depth:depthRear},[rearSlots*1.8+.64,depthRear/2+1.92])
+      let placedL=false
+      if(lWing){
+        const sideSign=r()<.5?-1:1
+        const lx=sideSign<0?depthFront/2+2.2:w-(depthFront/2+2.2)
+        const lz=Math.max(9.8,Math.min(d-depthRear-11.2,10.2))
+        placedL=place('front','house',lx,lz,sideSign<0?Q:-Q,
+          {slots:5,levels:frontLevels,num:serial*2,depth:depthFront},[5*1.8+.64,depthFront/2+1.92])
+        if(placedL){
+          const cx=sideSign<0?w-6.8:6.8
+          if(!place('corner/old','oldLaneHouse',cx,6.2,P,{width:8.6,style:r.pick([0,1,2,3])},[4.3,3.18,4.27])){
+            place('corner/store','brickStores',cx,5.6,P)
+          }
+          place('corner/shed','bikeShed',cx,12.8,0)
+          place('corner/yard','yardScene',sideSign<0?w-13.2:13.2,8.5,0,{variant:0})
+        }
+      }
+      if(!placedL){
+        if(paired){
+          place('front','house',w/2+shiftFront,offsetFront+.91,P,
+            {slots:frontSlots,levels:frontLevels,num:serial*2,depth:depthFront},[frontSlots*1.8+.64,depthFront/2+1.92])
+        }else{
+          row('shop',.31,w-.31,6.45,P,false)
+        }
+      }
+      near=paired&&!placedL?depthFront+5.3:11.6
+      far=d-depthRear-4.32
+      used.push({x:w/2+shiftRear,z:d/2,a:1.76,b:d/2})
+    }
   }else{
     const homes=kind==='cottages'
     const start=homes?front(5.12,6.05):front()<.09?8.42:front(6.18,6.83),end=homes?5.19:6.12

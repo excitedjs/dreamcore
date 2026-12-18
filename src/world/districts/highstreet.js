@@ -201,8 +201,30 @@ function flats(width,levels,wall,mat,frame,family,seed){
         if(rand()<.79)roofShed(width,eave)
         const x=pick([-1,1])*width*.317,w=width*.285
         const y=eave+.226+parapet
-        box(x,y+.112,3.43,w,.224,.15,0x955b42,M.redbrick)
-        box(x+w*.17,y+.262,3.43,w*.64,.076,.15,0x7f5344,M.redbrick)
+        if(structure!==null){
+          // Iconic 1990s county commercial crown silhouettes (stepped parapet / glazed-tile eaves / gable pediment).
+          const crown=Math.floor(rand(0,3))
+          if(crown===0){
+            // 3-tier stepped county Art-Deco parapet with ceramic tile accent band.
+            box(0,y+.24,3.43,width*.62,.48,.18,wall,mat,FX.wall)
+            box(0,y+.58,3.43,width*.34,.32,.20,0x456b62,M.tile)
+            box(0,y+.78,3.43,width*.38,.08,.26,0x8c897d,M.stone)
+          }else if(crown===1){
+            // Classic 1990s green/blue glazed-tile eyebrow eaves crowning the storefront roof!
+            const tileCol=rand()<.5?0x3a6e5b:0x3c5f7c
+            quad([-width*.49,y+.02,3.92],[width*.49,y+.02,3.92],[width*.49,y+.46,3.34],[-width*.49,y+.46,3.34],tileCol,M.roof)
+            box(0,y+.49,3.34,width*.98,.08,.18,0x79766e,M.stone)
+          }else{
+            // Central triangular pediment gable crowning the facade.
+            const pw=Math.min(width*.44,4.2), ph=.72
+            triangle([-pw*.5,y,3.46],[pw*.5,y,3.46],[0,y+ph,3.46],wall,mat,FX.wall)
+            triangle([pw*.5,y,3.36],[-pw*.5,y,3.36],[0,y+ph,3.36],wall,mat,FX.wall)
+            box(0,y+.08,3.43,width*.92,.14,.22,0x8c6352,M.redbrick)
+          }
+        }else{
+          box(x,y+.112,3.43,w,.224,.15,0x955b42,M.redbrick)
+          box(x+w*.17,y+.262,3.43,w*.64,.076,.15,0x7f5344,M.redbrick)
+        }
       })
       if(levels>1){
         const x=rand(-.22,.22)*width

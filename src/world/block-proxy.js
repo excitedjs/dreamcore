@@ -9,7 +9,7 @@ import {componentKey,property} from './household.js'
 import {treeSeed} from './vegetation/stand.js'
 import {houseFinish,estateIdentity} from './districts/houses.js'
 import {parkPavilion,pingPongTable,flowerBed,parkWall,parkPatch,textileMillProxy} from './districts/park.js'
-import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop} from './districts/civic.js'
+import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop,trafficLight,pointTower} from './districts/civic.js'
 import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
 import {shopLayout} from './districts/highstreet.js'
 
@@ -20,9 +20,9 @@ function ground({lots}){
   const north=(lot.north??Math.max(0,lot.back+18))>0,west=(lot.west??Math.max(0,lot.a+18))>0
   const eastRoad=(lot.east??0)>0,southRoad=(lot.south??0)>0
   const a=west?lot.a:-18,back=north?lot.back:-18,east=b,south=front
-  const road=(a,b,c,d)=>{
-    const scale=13/36
-    for(const points of [[a,b,c],[c,d,a]])triangle(...points,0x696865,M.asphalt,FX.wet,-.071,
+  const road=(a,b,c,d,arterial=false)=>{
+    const scale=13/36, col=arterial?0x464744:0x838077
+    for(const points of [[a,b,c],[c,d,a]])triangle(...points,col,M.asphalt,FX.wet,-.071,
       points.flatMap(([x,,z])=>[x*scale,z*scale]))
   }
   const roadPoint=(x,z)=>[x,-.071,z]
@@ -36,8 +36,8 @@ function ground({lots}){
       const alongZ=lane.axis==='z',lo=Math.max(alongZ?a:back,lane.center-lane.width/2)
       const hi=Math.min(alongZ?east:south,lane.center+lane.width/2)
       if(lo<hi){
-        if(alongZ){rect(a,lo,back,south);rect(lo,hi,back,south,0x797b77);rect(hi,east,back,south)}
-        else {rect(a,east,back,lo);rect(a,east,lo,hi,0x797b77);rect(a,east,hi,south)}
+        if(alongZ){rect(a,lo,back,south);rect(lo,hi,back,south,0xa86c54);rect(hi,east,back,south)}
+        else {rect(a,east,back,lo);rect(a,east,lo,hi,0xa86c54);rect(a,east,hi,south)}
       }else rect(a,east,back,south)
     }else rect(a,east,back,south)
   }else local((a+east)/2,0,(back+south)/2,turn*Q,()=>{
@@ -87,7 +87,7 @@ function ground({lots}){
   if(eastRoad)face([east,0,back],[east,0,south])
   if(southRoad)face([east,0,south],[a,0,south])
   function street(horizontal,curb,from,to,startRoad,endRoad){
-    const wide=curb+18>=3.9,width=wide?1.66:0
+    const wide=curb+18>=3.9,arterial=curb+18>=5.4,width=wide?1.66:0
     const start=from+(startRoad?.48:0),end=to-(endRoad?.48:0)
     const reach=t=>t<from-1e-8||t>to+1e-8?0:
       Math.max(0,Math.min(width,startRoad?t-start:width,endRoad?end-t:width))
@@ -104,7 +104,7 @@ function ground({lots}){
       const A=p(t,rt,-.071),B=p(u,ru,-.071)
       const O=horizontal?roadPoint(t,-18):roadPoint(-18,t)
       const P=horizontal?roadPoint(u,-18):roadPoint(-18,u)
-      if(horizontal)road(A,B,P,O);else road(B,A,O,P)
+      if(horizontal)road(A,B,P,O,arterial);else road(B,A,O,P,arterial)
       if(rt||ru){
         const C=p(t,0),D=p(u,0),E=p(u,ru),F=p(t,rt)
         if(horizontal){
@@ -146,8 +146,12 @@ function house({slots=7,levels=4,depth=9.4,num=0,family,seed}){
   if(family==null)roof(w+.58,depth+.42,h+.48,.81)
   else{
     const kind=identity.roof
-    if(kind===0)box(0,h+.74,0,w,.52,depth,tint,mat)
-    else roof(w+.58,depth,h+.47,kind===1?.95:.61,kind===1?0x855d4e:0x606662)
+    if(kind===0){
+      box(0,h+.74,0,w,.52,depth,tint,mat)
+      const rp=stream(key(seed,'proxy roof'))
+      if(rp()<.68)flat(rp(-w*.22,w*.22),h+1.01,rp(-depth*.16,depth*.16),w*.26,depth*.38,0x525550,M.asphalt)
+      if(rp()<.65)box(rp(-w*.28,w*.28),h+1.26,rp(-depth*.2,depth*.2),1.6,.46,.9,0x2e4358,M.plain,FX.glass)
+    }else roof(w+.58,depth,h+.47,kind===1?.95:.61,kind===1?0x855d4e:0x606662)
     const r=stream(key(seed,'roof features')),type=Math.floor(r(0,3)),reach=w*.23
     box(r(-reach,reach),h+(kind?1.78:1.32),0,type===0?2.3:1.7,type===1?2.1:1.53,1.6,0x999587,M.stone)
   }
@@ -372,6 +376,7 @@ const models={
   hospital:item=>hospital(item,true),cinema:item=>cinema(item,true),school:item=>school(item,true),
   flagPole:item=>flagPole(item,true),basketballHoop:item=>basketballHoop(item,true),
   schoolGate:item=>schoolGate(item,true),civicShop:item=>civicShop(item,true),
+  trafficLight:item=>trafficLight(item,true),pointTower:item=>pointTower(item,true),
   textileMill:()=>textileMillProxy(),
   townGround:ground,estateGate,gate:estateGate,marketArch,yardScene,house,oldLaneHouse:cottage,highStreet:shops,arcadeCorner:corner,tree,
   bikeShed:shelter,busStop:shelter,marketStall:shelter,marketTent:shelter,

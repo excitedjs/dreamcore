@@ -45,12 +45,42 @@ function estateRoof(w,depth,h,col,mat,identity,seed){
   box(0,h+.148,0,w+.57,.362,depth+.64,0x999587,7)
   box(0,h+.38,0,w+.34,.166,depth+.44,0x756f62,7)
   if(identity.roof===0){
-    // A flat roof has an inset parapet and a weathered concrete surface.
-    flat(0,h+.47,0,w+.2,depth+.3,0x85887d,M.stone)
+    // A flat roof has an inset parapet, per-building concrete weathering tone, tar patches & solar heaters.
+    const slabCol=vary(0x85887d,r(.86,1.12))
+    flat(0,h+.47,0,w+.2,depth+.3,slabCol,M.stone)
     for(const side of [-1,1]){
       box(0,h+.72,side*(d-.13),w,.5,.22,col,mat,FX.wall)
       box(side*(half-.1),h+.72,0,.2,.5,depth-.25,col,mat,FX.wall)
       box(0,h+.99,side*(d-.13),w+.08,.07,.29,0xaaa99a,M.stone)
+    }
+    // Weathered dark asphalt/tar waterproofing patches break up uniform flat grey roofs.
+    const patches=1+Math.floor(r(0,3))
+    for(let p=0;p<patches;p++){
+      const pw=r(2.4,Math.min(6.2,w*.28)), pd=r(1.8,Math.min(4.2,depth*.44))
+      const px=r(-half+pw*.5+.8,half-pw*.5-.8), pz=r(-d+pd*.5+.8,d-pd*.5-.8)
+      flat(px,h+.485,pz,pw,pd,vary(0x525550,r(.88,1.12)),M.asphalt)
+    }
+    // Iconic 1990s county rooftop solar water heaters (太阳能热水器) on a subset of flat roofs.
+    const heaters=r()<.78?1+Math.floor(r(0,3)):0
+    for(let k=0;k<heaters;k++){
+      const sx=r(-half+2.2,half-2.2), sz=r(-d+1.6,d-1.6)
+      if(Math.abs(sx)<2.2&&Math.abs(sz)<1.4)continue
+      // Small iron support frame + angled dark-blue collector panel + silver cylindrical tank.
+      for(const leg of [-.65,.65])box(sx+leg,h+.84,sz-.32,.05,.72,.05,0x6e756c,M.iron)
+      quad([sx-.78,h+.56,sz+.48],[sx+.78,h+.56,sz+.48],[sx+.78,h+1.26,sz-.26],[sx-.78,h+1.26,sz-.26],0x2b3e52,M.plain,FX.glass,.14)
+      box(sx,h+1.34,sz-.32,1.56,.34,.34,0xc2c7c0,M.iron,FX.metal)
+    }
+    // Projecting central stairwell tower cap on taller seeded slabs (breaks monolithic flat rooflines!).
+    if(h>=12.0&&w>=24&&(seed&1)){
+      box(0,h+1.35,0,3.8,1.75,3.2,col,mat,FX.wall)
+      box(0,h+2.28,0,4.2,.14,3.6,identity.entry??0x8c8a7e,M.stone)
+      panel(0,h+1.35,1.62,1.65,1.15,'curtain0',0x728580,FX.glass,.28)
+    }
+    // Stepped decorative rooftop corner trellis/parapet accent on taller 5-6 storey slabs.
+    if(h>=15.0&&w>=24&&(seed%3===0)){
+      for(const s of [-1,1]){
+        box(s*(half-1.9),h+1.28,0,3.4,.52,depth-.4,identity.entry??0x969386,M.stone)
+      }
     }
   }else{
     const rise=identity.roof===1?.95:.61

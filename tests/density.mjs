@@ -18,6 +18,7 @@ function footprint(p){
     case 'cinema':return 21.6*19
     case 'school':return p.large?42*11.2:22*10.4
     case 'civicShop':return 21.6*9.6
+    case 'pointTower':return 14.4*14.4
     case 'brickStores':return 8.62*4.2
     case 'bikeShed':return 7.6*2.73
     default:return 0
@@ -84,7 +85,8 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
       const style=estateIdentity(group.family)
       designs.add(style.type)
       const houses=items.filter(({p})=>p.type==='house').map(({p})=>p)
-      assert(houses.every(p=>p.levels===style.storeys),'Storeys changed within a compound')
+      assert(houses.every(p=>Math.abs(p.levels-style.storeys)<=1&&p.levels>=3&&p.levels<=6),'Storeys drifted too far within a compound')
+      assert(houses.some(p=>p.levels===style.storeys),'Estate missing primary storey programme')
       assert.deepEqual(houses.map(p=>p.num).sort((a,b)=>a-b),houses.map((_,i)=>i),'House numbering has gaps or duplicates')
       assert(houses.length>=4,'Too few residential buildings')
       const gates=items.filter(({p})=>p.type==='estateGate')
@@ -136,7 +138,7 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
 }
 for(const kind of ['shops','market','flats','cottages','corner','park','factory','hospital','cinema','school','civicShop','fields','village','river','lake'])assert(kinds.has(kind),kind)
 assert.equal(designs.size,6,'Missing construction programmes')
-assert(styles.size>=4&&levels.size>=3&&layouts.size===3,'Insufficient architectural variation')
+assert(styles.size>=4&&levels.size>=3&&layouts.size>=4,'Insufficient architectural variation')
 assert(multi>=100&&estates>=30&&spanning>=100&&parks>=10&&factories>=10&&civics>=40,'Missing multi-cell parcels, spanning buildings, parks, factories or civics')
 assert(mills>=30&&largeHosp>=20&&largeSchool>=20,`Missing real 2x1 compounds: mills=${mills} largeHosp=${largeHosp} largeSchool=${largeSchool}`)
 assert(streets/(cells*blockSize**2)<.1,'Excess road reservations')

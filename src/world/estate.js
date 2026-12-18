@@ -6,28 +6,34 @@ import {key,stream} from './world-seed.js'
 const Q=Math.PI/2,P=Math.PI
 export function estateStyle(family){
   const r=stream(key(family,'plan')),design=estateIdentity(family)
-  return {variant:r.pick([0,1,2]),storeys:design.storeys,
+  return {variant:r.pick([0,1,2,3,4]),storeys:design.storeys,
     species:r.pick(['plane','camphor','pagoda','poplar']),width:r(3.55,4.52),
     gate:design.gate,porterSide:design.porterSide,wall:design.wallStyle}
 }
-// Fit whole five-, seven-, nine- and eleven-bay buildings. Maximise usable
-// frontage while preserving a passage between consecutive gable walls.
-function fitFrontage(length){
-  let best=[],most=0
+// Fit whole five-, seven-, nine- and eleven-bay buildings. Allow organic per-row
+// variety instead of cloning the exact same max-packed sequence on every row.
+function fitFrontage(length,draw=null,preferVaried=false){
+  const candidates=[]
   function choose(space,bays,total,maximum){
-    if(total>most||total===most&&bays.length<best.length){best=bays;most=total}
+    if(bays.length)candidates.push({sequence:bays,linear:total*3.6})
     for(let n=maximum;n>=5;n-=2){
       const size=n*3.6+1.62
       if(size<=space)choose(space-size,[...bays,n],total+n,n)
     }
   }
   choose(length,[],0,11)
-  return {sequence:best,linear:most*3.6}
+  if(!candidates.length)return {sequence:[],linear:0}
+  candidates.sort((a,b)=>b.linear-a.linear||a.sequence.length-b.sequence.length)
+  if(!draw||!preferVaried)return candidates[0]
+  const bestLin=candidates[0].linear
+  const minFrac=preferVaried===2?.78:.71
+  const pool=candidates.filter(c=>c.linear>=bestLin*minFrac).slice(0,6)
+  return pool[Math.floor(draw(0,pool.length))]
 }
 export function buildEstate({w,d,place,id,family,plate}){
   const style=estateStyle(family)
   const r=stream(key(id,'principal lane'))
-  const spine=w/2+r(-1,1)*Math.min(9,(w-58)*.14)
+  const spine=w/2+r(-1,1)*Math.min(11,(w-54)*.18)
   const throat=style.width/2+.62,gateZ=d-8.25,end=gateZ-1.9
   let number=0
   function fence(tag,start,stop,z){
@@ -42,38 +48,128 @@ export function buildEstate({w,d,place,id,family,plate}){
   fence('left wall/',.85,spine-7.5,gateZ)
   fence('right wall/',spine+7.5,w-.85,gateZ)
 
-  // A wing may be parallel or transverse to the spine. A common drying
-  // court separates the rows. Secondary addresses do not depend on how
-  // many decorations happened to fit in the preceding yard.
-  const alleys=[]
+  // Five distinct 1980s-1990s county-town residential compound morphologies:
+  // 0: Staggered Echelon (错列式 — alternating row shifts, mixed bays, phased heights)
+  // 1: L-Wing & Pocket Courtyard (围合小院式 — perpendicular wing + shaded inner garden pocket)
+  // 2: Mixed-Axis Split (纵横混排式 — left/right wings perpendicular with staggered gables)
+  // 3: Bungalow Front + Walk-up Rear (前瓦房后楼房老家属院 — pitched old-lane front row)
+  // 4: Double-Longitudinal Staggered (双纵错位大院 — parallel wings with offset bays & corner yard)
+  const alleys=[],pockets=[]
+  let droppedPocket=false
   for(const hand of [-1,1]){
-    const along=style.variant===1||style.variant===2&&hand>0
+    const along=
+      style.variant===1?hand<0:
+      style.variant===2?hand>0:
+      style.variant===4?true:false
     const a=hand<0?.93:spine+throat,b=hand<0?spine-throat:w-.93
     const length=along?end-1:b-a,depth=along?b-a:end-1
     const point=(u,v)=>along?[a+v,1+u]:[a+u,1+v]
-    const {sequence,linear}=fitFrontage(length)
+    const baseFit=fitFrontage(length)
     const rows=Math.max(1,Math.min(Math.floor(depth/13.65),Math.round(depth/16.87)))
-    const pitch=depth/rows,slack=(length-linear)/sequence.length-1.62
-    // Old housing has a deeper floor plate on wider plots. Account for the
-    // entrance apron and spine when sizing the shared load-bearing walls.
-    const required=.452*(b-a)*d*w/(linear*rows*(w-2*throat-1.86))
-    const masonry=Math.min(11.94,pitch-4.5,Math.max(9.2,required+.12))
+    const pitch=depth/rows
+    // Account for courtyard pocket / bungalow front & stagger slack so compound coverage stays in 0.40..0.54.
+    const required=.52*(b-a)*d*w/(Math.max(18,baseFit.linear)*rows*(w-2*throat-1.86))
+    const masonry=Math.min(11.95,pitch-4.2,Math.max(9.8,required+.5))
+    const maxCrossShift=Math.min(1.35,Math.max(.22,(pitch-masonry-4.38)*.45))
+    // On variant 1 (or large 4+ row estates), turn one interior slot into a shaded courtyard pocket
+    // whenever there are enough buildings that coverage stays cleanly above 0.38.
+    const wantPocket=!droppedPocket&&baseFit.sequence.length>=1&&
+      ((rows>=4&&w*d>=6000)||(rows>=3&&baseFit.sequence.length>=2))&&
+      (style.variant===1&&hand>0||rows>=4&&r()<.45)
+    const pocketRow=wantPocket?Math.max(1,Math.min(rows-2,Math.floor(rows/2))):-1
+
     for(let row=0;row<rows;row++){
       const tag='wing/'+hand+'/'+row
       const lane=stream(key(id,tag+'/setback'))
-      const cross=(row+.5)*pitch+lane(-.24,.24)
+      // Genuine row-to-row setback rhythm (±0.6..1.55 m) instead of laser-aligned ±0.24 m!
+      const cross=(row+.5)*pitch+lane(-maxCrossShift,maxCrossShift)
       const facing=along?(hand<0?Q:-Q):(style.variant===0&&row%2?P:0)
+
+      // Variant 3 front row on one wing: mix authentic 1-2 storey pitched-roof bungalows + service stores!
+      if(style.variant===3&&hand<0&&!along&&rows>=4&&row===rows-1&&length>=20){
+        const cnt=Math.max(2,Math.min(4,Math.floor(length/7.4)))
+        const step=length/cnt
+        for(let k=0;k<cnt;k++){
+          const bd=stream(key(id,tag+'/bungalow/'+k))
+          const bw=Math.min(8.8,step-bd(.35,.75))
+          const bu=(k+.5)*step+bd(-.25,.25)
+          const bv=cross-3.3+bd(-.35,.35)
+          const [bx,bz]=point(bu,bv)
+          place(tag+'/old/'+k,'oldLaneHouse',bx,bz,P,
+            {width:bw,style:bd.pick([0,1,2,3])},[bw/2,3.18,4.27])
+          // Twin rear pitched cottage or brick store forming a real 1980s front lane courtyard!
+          const [rx,rz]=point(bu+bd(-.3,.3),cross+3.1+bd(-.25,.25))
+          if(!place(tag+'/old2/'+k,'oldLaneHouse',rx,rz,0,
+            {width:Math.min(7.8,bw-.4),style:bd.pick([0,1,2,3])},[Math.min(7.8,bw-.4)/2,3.18,4.27])){
+            place(tag+'/store/'+k,'brickStores',rx,rz,0)
+          }
+        }
+        pockets.push({x:point(length*.5,cross)[0],z:point(length*.5,cross)[1],tag})
+        continue
+      }
+
+      // Alternate full-span anchor rows with shorter zigzag rows + nook annex/trees so coverage stays >= 0.39!
+      const shortenRow=rows>=2&&length>=25&&((row+(hand>0?1:0))%2===1)
+      const {sequence,linear}=fitFrontage(length,lane,shortenRow?(rows>=3?true:2):false)
+      const totalSlack=Math.max(0,length-linear-sequence.length*1.62)
+      const slack=totalSlack/Math.max(1,sequence.length)
       const order=lane()<.5?[...sequence].reverse():sequence
+      // Strong alternating zigzag bias (push even rows toward one edge, odd rows toward opposite edge!)
+      const zigSign=((row+(hand>0?1:0))%2===0?-1:1)
       let offset=0
       for(const [n,slots] of order.entries()){
         const code=tag+'/'+n,unit=stream(key(id,code+'/building'))
         const span=slots*3.6+1.62+slack
-        const center=offset+span/2+unit(-.4,.4)*slack
+        // Push strongly toward zigSign edge whenever there is >= 2 m slack (creates 4–8 m visual stagger!).
+        const push=slack>2.2?zigSign*unit(.30,.46):zigSign*unit(.14,.32)
+        const center=offset+span/2+push*slack
+        const nookStart=zigSign>0?offset+1.8:offset+span-1.8
         offset+=span
         const [x,z]=point(center,cross)
-        const depth=masonry-unit(.02,.22)
-        if(place(code,'house',x,z,facing,{slots,depth,num:number,levels:style.storeys},
-          [slots*1.8+.63,depth/2+1.91]))number++
+        // Courtyard pocket dropout: replace one interior slab with a shaded community court!
+        if(row===pocketRow&&n===0&&!droppedPocket){
+          droppedPocket=true
+          pockets.push({x,z,tag:code})
+          place(code+'/court/store','brickStores',x+(along?0:-3.6),z+(along?-3.6:0),facing)
+          place(code+'/court/shed','bikeShed',x+(along?3.8:-3.6),z+(along?-3.6:4.2),facing)
+          place(code+'/court/play',unit()<.55?'pingPongTable':'yardScene',x+(along?0:2.8),z+(along?2.8:0),facing,{variant:0})
+          place(code+'/court/bench','bench',x+(along?2.2:-1.2),z+(along?-1.2:3.2),facing)
+          for(const [tk,dx,dz] of [[0,-3.6,3.2],[1,3.8,-2.8]]){
+            place(code+'/court/tree/'+tk,'tree',x+dx,z+dz,0,
+              {species:unit.pick(['camphor','plane','pagoda']),height:unit(6.8,9.2),width:unit(.68,.84)},[2.2,2.2])
+          }
+          continue
+        }
+        // Strong phased 1980s-90s construction height variation (65% step ±1 storey around family base).
+        // Keep building #0 at exact style.storeys so every estate anchors its programme.
+        let levels=style.storeys
+        if(number>0){
+          const ph=unit()
+          const delta=ph<.36?-1:ph<.68?1:0
+          levels=Math.max(3,Math.min(6,style.storeys+delta))
+        }
+        const bDepth=Math.max(9.35,Math.min(11.8,pitch-4.35,masonry+unit(-.15,.28)))
+        // Try staggered position first; fall back to nominal row line if a neighbouring wing got too close.
+        const fp=[slots*1.8+.63,bDepth/2+1.91]
+        if(place(code,'house',x,z,facing,{slots,depth:bDepth,num:number,levels},fp)){
+          number++
+          // Fill the open zigzag nook beside a shorter slab with a pitched annex/shed + mature shade tree!
+          if(slack>=3.8){
+            const [nx,nz]=point(nookStart+zigSign*2.2,cross+unit(-.8,.8))
+            const nw=Math.min(7.6,Math.max(5.8,slack-1.2))
+            if(slack<5.6||!place(code+'/nook/old','oldLaneHouse',nx,nz,facing,{width:nw,style:unit.pick([0,1,2,3])},[nw/2,3.18,4.27])){
+              if(!place(code+'/nook/shed','brickStores',nx,nz,facing+(unit()<.5?Q:0))){
+                place(code+'/nook/bike','bikeShed',nx,nz,facing+Q)
+              }
+            }
+            const [tx,tz]=point(nookStart+zigSign*2.0,cross+(zigSign>0?4.0:-4.0))
+            place(code+'/nook/tree','tree',tx,tz,0,
+              {species:unit.pick(['camphor','plane','pagoda']),height:unit(6.6,9.0),width:unit(.64,.82)},[2.1,2.1])
+          }
+        }else{
+          const [fx,fz]=point(center,(row+.5)*pitch)
+          if(place(code,'house',fx,fz,facing,{slots,depth:bDepth,num:number,levels},fp))number++
+        }
         const [u,v]=point(center,cross+(facing===P||facing===-Q?-1:1)*(pitch/2-.15))
         alleys.push({x:u,z:v,tag:code,angle:facing})
       }

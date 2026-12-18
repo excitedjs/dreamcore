@@ -1,4 +1,5 @@
 import {M,FX,PI,Q,TAU,box,block,column,flat,panel,quad,triangle,rod,solid,ground,light,local,lod,rand,vary} from '../geometry.js'
+import {key,stream} from '../world-seed.js'
 
 const greenSteel=0x35564c, stone=0x9f9a88, plaster=0xc5bca6, whiteTile=0xdedcd1
 const blueTile=0xc2d3d7, redBrick=0xa05b46, dadoGreen=0x567563, woodBrown=0x74543c
@@ -382,5 +383,124 @@ export function civicShop(item,proxy=false){
   if(!proxy){
     box(0,3.14,frontZ+.72,1.05,.06,.12,0xe8eedb,M.plain,FX.lamp,1.9)
     light(0,2.85,frontZ+.72,.82,1)
+  }
+}
+
+// 1990s Chinese County-Town Cantilever Traffic Signal (红绿灯悬臂灯杆).
+// Stands at curb corner; cantilever arm extends 4.1 m along +X over the arterial carriageway.
+export function trafficLight(item,proxy=false){
+  const phase=(item.phase??0)%2 // 0 = green active, 1 = red active
+  const poleCol=0x5d6760, housing=0x262c28
+  // Concrete plinth + grey-green painted steel vertical mast.
+  box(0,.22,0,.52,.44,.52,0x8f8c80,M.stone)
+  column(0,.44,0,.11,5.45,poleCol,M.iron,proxy?5:8,.085)
+  // Overhead cantilever arm extending out over the carriageway (+X) at y = 5.45 m.
+  box(2.05,5.48,0,4.1,.14,.14,poleCol,M.iron)
+  // Gusset brace & mast finial cap.
+  if(!proxy)box(.65,5.08,0,1.05,.07,.07,poleCol,M.iron)
+  box(0,5.94,0,.22,.10,.22,0x777f78,M.iron)
+  if(!proxy)solid(0,1.5,0,.52,3.0,.52)
+
+  // Three-aspect traffic signal head helper (Red / Amber / Green with hooded visors).
+  const head=(x,y,z,scale=1,yaw=0)=>local(x,y,z,yaw,()=>{
+    const w=.44*scale, h=1.22*scale, d=.34*scale
+    box(0,0,0,w,h,d,housing,M.iron)
+    const greenOn=phase===0, redOn=phase===1
+    const lamps=[
+      [.36*scale, redOn?0xff4335:0x4a1d19, redOn?2.4:0],
+      [0,         0x524018,                 0],
+      [-.36*scale,greenOn?0x3ce876:0x173e25,greenOn?2.4:0]
+    ]
+    for(const [ly,col,emit] of lamps){
+      for(const s of [-1,1]){
+        panel(0,ly,s*(d*.5+.015),.28*scale,.28*scale,M.plain,col,emit>0?FX.lamp:0,emit)
+        if(!proxy)box(0,ly+.15*scale,s*(d*.5+.12*scale),.30*scale,.035*scale,.22*scale,housing,M.iron)
+      }
+    }
+  })
+
+  // Main overhead carriageway signal head + near-side secondary/pedestrian head.
+  head(2.75,5.16,0,1.0,0)
+  if(!proxy){
+    head(.32,3.65,0,.74,0)
+    // Blue-and-white county street-name blade mounted on the mast.
+    box(.72,3.05,0,1.18,.34,.05,0x275182,M.paint)
+    panel(.72,3.05,.032,1.08,.26,M.plain,0x2a5b94)
+    // Soft signal glow on the road below at dusk/night.
+    light(2.75,4.8,0,.45,phase===0?1:0)
+  }
+}
+
+// 1990s Cruciform Point-Block Residential Tower (点式小高层住宅楼, 6-7 storeys).
+// Compact 14.8 × 14.8 m footprint with stepped corners, recessed corner balconies,
+// horizontal ceramic-tile colour bands, and a rooftop water-tank pavilion.
+export function pointTower(item,proxy=false){
+  const r=stream(key(item.seed??0,'point-tower'))
+  const levels=item.levels??(r()<.55?6:7)
+  const storey=3.0, h=levels*storey, base=14.4, wing=9.2
+  const palette=r.pick([
+    [0xdad5c7,M.tile,0x346b5c],    // White ceramic tile + jade-green mosaic band
+    [0xd8ccb4,M.tile,0x3a5c7e],    // Cream ceramic tile + cobalt-blue band
+    [0xc9bea9,M.plaster,0x94483a], // Warm washed plaster + terracotta band
+    [0xd2d4cb,M.tile,0x4c6e68]     // Pale grey-mint tile + slate-green band
+  ])
+  const [wallCol,wallMat,trimCol]=palette
+
+  // Cruciform stepped-corner core (two intersecting 14.4×9.2 m wings -> real recessed corners!).
+  mass(proxy,0,h*.5,0,base,h,wing,wallCol,wallMat,FX.wall)
+  mass(proxy,0,h*.5,0,wing,h,base,wallCol,wallMat,FX.wall)
+  // Stone plinth + bold 1990s horizontal mosaic spandrel trim bands.
+  box(0,.52,0,base+.16,1.04,wing+.16,stone,M.stone)
+  box(0,.52,0,wing+.16,1.04,base+.16,stone,M.stone)
+  for(let k=1;k<=levels;k++){
+    const y=k*storey
+    const col=k===levels||k===1?trimCol:stone
+    const mat=k===levels||k===1?M.tile:M.stone
+    box(0,y,0,base+.14,.22,wing+.14,col,mat)
+    box(0,y,0,wing+.14,.22,base+.14,col,mat)
+  }
+  // Roof parapets & distinctive stepped penthouse water-tank pavilion.
+  box(0,h+.38,0,base,.76,wing,wallCol,wallMat,FX.wall)
+  box(0,h+.38,0,wing,.76,base,wallCol,wallMat,FX.wall)
+  flat(0,h+.18,0,base-.4,wing-.4,0x7b7e76,M.stone)
+  flat(0,h+.18,0,wing-.4,base-.4,0x7b7e76,M.stone)
+  // Stepped rooftop elevator/stair penthouse + blue/green capped water tank pavilion.
+  box(0,h+1.55,0,6.2,2.4,6.2,wallCol,wallMat,FX.wall)
+  box(0,h+2.85,0,6.7,.22,6.7,trimCol,M.tile)
+  box(0,h+3.55,0,3.6,1.2,3.6,0xcbc4b4,M.plaster)
+  box(0,h+4.22,0,4.1,.16,4.1,trimCol,M.tile)
+
+  // Recessed corner balconies tucked neatly into the 4 cruciform notches!
+  for(const sx of [-1,1])for(const sz of [-1,1]){
+    const bx=sx*(wing*.5+1.25), bz=sz*(wing*.5+1.25)
+    for(let k=1;k<levels;k++){
+      const y=k*storey
+      box(bx,y+.10,bz,2.45,.18,2.45,0xa8a395,M.stone)
+      box(bx,y+.58,bz+sz*1.12,2.45,.86,.16,trimCol,M.tile)
+      box(bx+sx*1.12,y+.58,bz,.16,.86,2.45,trimCol,M.tile)
+    }
+  }
+
+  // Four-sided windows (casements on upper levels) + ground entrance canopy on +Z.
+  for(const rot of [0,Q,PI,-Q])local(0,0,0,rot,()=>{
+    const fz=base*.5
+    for(let k=0;k<levels;k++){
+      if(k===0&&rot===0)continue
+      const y=k*storey+1.55
+      for(const wx of [-2.4,0,2.4]){
+        casement(wx,y,fz,1.65,1.48,(k+Math.abs(wx))%3===0?.65:0,proxy,'curtain'+((k+Math.round(wx+4))%7))
+      }
+    }
+  })
+  // Entrance canopy, steps, and glazed lobby door on +Z.
+  const fz=base*.5
+  box(0,3.12,fz+.85,4.4,.22,1.7,trimCol,M.tile)
+  box(0,.09,fz+.75,4.0,.18,1.5,0x999487,M.stone)
+  if(!proxy)ground(0,.18,fz+.75,4.0,1.5)
+  panel(0,1.48,fz+.06,2.3,2.56,M.iron,0x36443e)
+  if(!proxy){
+    panel(0,1.62,fz+.08,1.8,1.95,'curtain0',0xd4c8a6,FX.glass,.8)
+    box(0,2.98,fz+.95,1.0,.06,.12,0xfff2cf,M.plain,FX.lamp,2.0)
+    light(0,2.7,fz+.95,.85,1)
   }
 }
