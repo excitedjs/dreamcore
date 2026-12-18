@@ -25,8 +25,12 @@ export class TownStream{
     this.mapItems=[]
     this.trees=[]
     this.raysPending=false
-    const url=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}))
-    try{this.worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+    if(__WEB__){
+      this.worker=new Worker(workerCode)
+    }else{
+      const url=URL.createObjectURL(new Blob([workerCode],{type:'text/javascript'}))
+      try{this.worker=new Worker(url)}finally{URL.revokeObjectURL(url)}
+    }
   }
   dispose(){
     if(!this.worker)return

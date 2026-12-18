@@ -8,7 +8,7 @@ function image(key){
   const data=assets[name]
   delete assets[name]
   const img=new Image()
-  img.src='data:image/webp;base64,'+data
+  img.src=__WEB__?data:'data:image/webp;base64,'+data
   return img.decode().then(()=>img)
 }
 async function texture(key,tile=false,ani=2,town=false,compact=false){
@@ -51,13 +51,27 @@ async function arrayTexture(name,size,count=scales.length){
 }
 async function inflate(name){
   const file=name+'.gz'
-  const v=atob(assets[file])
+  const entry=assets[file]
   delete assets[file]
-  const payload=new Uint8Array(v.length)
-  for(let i=0;i<v.length;i++)payload[i]=v.charCodeAt(i)
-  const compressed=new Blob([payload]).stream()
-  const buffer=await new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
-  const raw=new Uint8Array(buffer)
+  let raw
+  if(__WEB__){
+    const res=await fetch(entry)
+    if(!res.ok)throw Error('资源载入失败：'+file+' ('+res.status+')')
+    const buf=new Uint8Array(await res.arrayBuffer())
+    if(buf.length>=2&&buf[0]===0x1f&&buf[1]===0x8b){
+      const buffer=await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+      raw=new Uint8Array(buffer)
+    }else{
+      raw=buf
+    }
+  }else{
+    const v=atob(entry)
+    const payload=new Uint8Array(v.length)
+    for(let i=0;i<v.length;i++)payload[i]=v.charCodeAt(i)
+    const compressed=new Blob([payload]).stream()
+    const buffer=await new Response(compressed.pipeThrough(new DecompressionStream('gzip'))).arrayBuffer()
+    raw=new Uint8Array(buffer)
+  }
   return volumeLayout(name)?transformVolume(name,raw):raw
 }
 // A small high-pass rank texture. Neighbours preferentially receive
