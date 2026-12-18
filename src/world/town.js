@@ -48,13 +48,16 @@ function verges({plan,lots:[lot]},worldSeed,u,v){
 
 // Integer addresses are independent of the order in which a player visits
 // them. Only the small difference from the current origin ever goes to WebGL.
-export const townEdge=73.5,blockSize=36,nearRing=2,farRing=6,townVersion=4
+export const townEdge=73.5,blockSize=36,nearRing=2,farRing=6,townVersion=5
 export function parseTownSeed(hash){
   const value=new URLSearchParams(hash.replace(/^#/, '')).get('seed')
   return /^\d{1,10}$/.test(value)&&Number(value)<=0xffffffff?Number(value):null
 }
+// Phase 4 Cutover (Schema 5): any valid #seed=<N> defaults to 'v3'; #seed=<N>&gen=legacy selects explicit rollback;
+// unseeded authored Dongfeng (# or #dongfeng) returns null.
 export function parseTownGen(hash){
-  return new URLSearchParams(hash.replace(/^#/, '')).get('gen')==='v3'?'v3':null
+  if(parseTownSeed(hash)===null)return null
+  return new URLSearchParams(hash.replace(/^#/, '')).get('gen')==='legacy'?'legacy':'v3'
 }
 
 export function orientation(seed){

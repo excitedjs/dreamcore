@@ -1,7 +1,8 @@
 // Drive the shipped input loop. The farther end of this route is outside
 // even the starting proxy ring, so Home must recreate the original meshes.
 import {browserTest} from '../tools/browser.mjs'
-import {blockSize,nearRing,farRing,generateTown} from '../src/world/town.js'
+import {blockSize,nearRing,farRing} from '../src/world/town.js'
+import {V3WindowBuilder} from '../src/world/v3/compile.js'
 import assert from 'node:assert/strict'
 
 const seed=731
@@ -70,9 +71,9 @@ await browserTest(async p=>{
   check(end)
   assert(end.x>blockSize*farRing)
   assert(!await p.evaluate(()=>__tour.stream.active.has('near/0/0')))
-  const map=generateTown(seed,end.a,end.b)
+  const v3End=new V3WindowBuilder(seed).build(end.a,end.b,[],{needRays:false}).message
   await p.keyboard.press('KeyM')
-  assert.deepEqual(await p.locator('.maplabel').allTextContents(),map.landmarks.map(([name],i)=>i<10?(i+1)%10+name:name))
+  assert.deepEqual(await p.locator('.maplabel').allTextContents(),v3End.landmarks.map(([name],i)=>i<10?(i+1)%10+name:name))
   await p.keyboard.press('Escape')
   await p.keyboard.press('Home')
   await p.waitForFunction(()=>!__tour.stream.home&&__tour.stream.a===0,null,{timeout:30000})

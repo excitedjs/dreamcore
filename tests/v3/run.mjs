@@ -1,8 +1,9 @@
-// Unified v3 test runner: node tests/v3/run.mjs --through=N
+// Unified v3 test runner: node tests/v3/run.mjs --through=N [--extended]
 import {execFileSync} from 'node:child_process'
 
 const arg=process.argv.find(a=>a.startsWith('--through='))
 const through=arg?Number(arg.split('=')[1]):1
+const extended=process.argv.includes('--extended')
 
 const phases={
   1:[
@@ -22,13 +23,21 @@ const phases={
     'tests/v3/inheritance.mjs',
     'tests/v3/programs.mjs',
   ],
+  4:[
+    'tests/v3/cutover.mjs',
+  ],
 }
 
 for(let p=1;p<=through;p++){
   const list=phases[p]
   if(!list)throw Error(`No v3 test suite registered for phase ${p}`)
   for(const file of list){
+    execFileSync(process.execPath,[file,...(extended?['--extended']:[])],{stdio:'inherit'})
+  }
+}
+if(extended){
+  for(const file of ['tests/walk.mjs','tests/footpath.mjs','tests/intersections.mjs','tests/pages.mjs','tests/treecheck.mjs','tests/town.mjs']){
     execFileSync(process.execPath,[file],{stdio:'inherit'})
   }
 }
-console.log(`ALL v3 gates through Phase ${through} passed`)
+console.log(`ALL v3 gates through Phase ${through}${extended?' (extended)':''} passed`)

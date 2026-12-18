@@ -15,9 +15,9 @@ function footing(x,z,heights){
 // One active window and at most one speculative request. A late result can
 // never replace a newer position or send a walker into proxy geometry.
 export class TownStream{
-  constructor(seed,needRays=true,gen=null){
+  constructor(seed,needRays=true,gen='v3'){
     this.seed=seed
-    this.gen=gen==='v3'?'v3':null
+    this.gen=gen==='legacy'?null:'v3'
     this.a=this.b=this.moves=0
     this.needRays=needRays
     this.requestId=0

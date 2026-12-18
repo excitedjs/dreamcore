@@ -223,7 +223,7 @@ function closest(){
 function seedControls(){
   const input=$('seedInput'),reset=$('seedReset')
   if(townSeed!==null){
-    const name='世界种子 '+townSeed+(townGen==='v3'?' · v3':'')
+    const name='世界种子 '+townSeed+(townGen==='legacy'?' · legacy':'')
     input.value=String(townSeed)
     reset.hidden=false
     body.classList.add('seeded')
@@ -234,7 +234,7 @@ function seedControls(){
   function visit(seed){
     // Replace the fragment so Back cannot silently change the seed of a running scene.
     const url=new URL(location.href)
-    url.hash=seed===null?(__WORLD__?'dongfeng':''):'seed='+seed+(townGen==='v3'?'&gen=v3':'')
+    url.hash=seed===null?(__WORLD__?'dongfeng':''):'seed='+seed+(townGen==='legacy'?'&gen=legacy':'')
     try{history.replaceState(history.state,'',url)}catch{location.hash=url.hash}
     location.reload()
   }

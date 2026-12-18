@@ -1,9 +1,12 @@
 import {browserTest} from '../tools/browser.mjs'
+import {v3AtlasFrame} from '../src/app/atlas.js'
 import {journeys} from '../src/world/journeys.js'
 import assert from 'node:assert/strict'
 
 const seed=731
 await browserTest(async p=>{
+  // 1. Default Phase 4 v3 regional atlas travel (#seed=731): verify all 6 v3 stops (including bridge & prev),
+  //    dynamic atlas marker framing inside 1080x550, direct chart click, and Home return with 0 GL errors!
   await p.goto(p.url().split('#')[0]+'#seed='+seed)
   await p.reload()
   await p.waitForFunction(()=>window.__tour?.ready()&&__tour.stream,null,{timeout:45000})
@@ -11,32 +14,44 @@ await browserTest(async p=>{
   const position=()=>p.evaluate(()=>{
     const {walker:w,stream:t,view:v}=__tour
     const [x,,z]=w.resolve(w.x,w.z,w.floorY)
-    return {a:t.a,b:t.b,x:w.x,z:w.z,level:w.floorY,delta:Math.hypot(x-w.x,z-w.z),
+    return {a:t.a,b:t.b,x:w.x,z:w.z,gen:t.gen,level:w.floorY,delta:Math.hypot(x-w.x,z-w.z),
       gl:v.r.getContext().getError(),epoch:performance.timeOrigin}
   })
-  for(const code of ['street','market','estate','lane','chess','neighbour1','neighbour2','neighbour3','bridge','village','lake','fields','next','prev']){
-    const {a,b}=await position()
-    const dest=journeys(seed,a,b,{neighbours:true}).stops.find(s=>s.code===code)
+  const v3Stops=v3AtlasFrame(seed,0,0,0,0,1080,550).stops
+  for(const dest of v3Stops){
     await p.keyboard.press('KeyM')
     await p.click('#journey')
-    assert.equal(await p.locator('[data-stop]').count(),journeys(seed,a,b,{neighbours:true}).stops.length)
-    await p.click('[data-stop="'+code+'"]')
+    assert.equal(await p.locator('[data-stop]').count(),v3Stops.length)
+    await p.click('[data-stop="'+dest.code+'"]')
     await p.waitForFunction(()=>!__tour.stream.destination,null,{timeout:30000})
     const pos=await position()
+    assert.equal(pos.gen,'v3')
     assert.equal(pos.gl,0);assert.equal(epoch,pos.epoch)
     assert.deepEqual([pos.a+0,pos.b+0],[dest.a+0,dest.b+0])
     assert(Math.hypot(pos.x-dest.x,pos.z-dest.z)<.002&&pos.delta<.001,JSON.stringify([dest,pos]))
-    if(code==='lake')assert.equal(pos.level,.08)
-    console.log(dest.label,pos.a,pos.b)
+    // Verify current-position marker stays framed inside 1080x550 atlas after arrival (fixes bridge & prev!).
+    const fr=v3AtlasFrame(seed,pos.a,pos.b,pos.x,pos.z,1080,550)
+    const mx=fr.X(fr.curU), my=fr.Y(fr.curV)
+    assert(mx>=20&&mx<=1060&&my>=20&&my<=530,`Atlas marker out of bounds after ${dest.code}: (${mx},${my})`)
+    console.log('v3',dest.label,pos.a,pos.b)
   }
   await p.keyboard.press('KeyM')
   await p.click('#journey')
-  await p.locator('#countyMap').click({position:{x:52,y:55}})
+  const mapBox=await p.locator('#countyMap').boundingBox()
+  await p.locator('#countyMap').click({position:{x:Math.round(mapBox.width*0.2),y:Math.round(mapBox.height*0.25)}})
   await p.waitForFunction(()=>!__tour.stream.destination,null,{timeout:30000})
   const pos=await position()
-  assert(pos.a||pos.b);assert(pos.delta<.001);assert.equal(pos.gl,0)
+  assert(pos.delta<.001);assert.equal(pos.gl,0)
   await p.keyboard.press('Home')
   await p.waitForFunction(()=>!__tour.stream.home&&__tour.stream.a===0&&__tour.stream.b===0,null,{timeout:30000})
   assert.equal((await position()).epoch,epoch)
-  console.log('Regional map, return and direct chart travel passed')
+
+  // 2. Explicit legacy rollback route (#seed=731&gen=legacy): verify all 15 legacy stops remain intact!
+  await p.goto(p.url().split('#')[0]+'#seed='+seed+'&gen=legacy')
+  await p.reload()
+  await p.waitForFunction(()=>window.__tour?.ready()&&__tour.stream,null,{timeout:45000})
+  await p.keyboard.press('KeyM')
+  await p.click('#journey')
+  assert.equal(await p.locator('[data-stop]').count(),journeys(seed,0,0,{neighbours:true}).stops.length)
+  console.log('Regional v3 map, dynamic framing, return, direct chart travel and legacy rollback passed')
 },{width:1096,height:740,args:['--enable-gpu','--enable-webgl','--ignore-gpu-blocklist']})

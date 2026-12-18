@@ -18,23 +18,59 @@ const colours={flats:'#c2a078',corner:'#ac7056',shops:'#b17e61',cottages:'#c5ac8
 const types={center:'老城',street:'商街',estate:'院门',lane:'楼间',chess:'街坊',market:'早市',bridge:'河桥',lake:'湖湾',village:'乡村',
   fields:'稻田',pass:'山口',next:'下一城',prev:'上一城'}
 
-// Certified v3 topographic regional atlas & dry-ground travel planner (Phase 2).
-function drawV3Atlas(canvas,container,stream,walker,travel){
-  const {seed,a,b}=stream
+// Pure framing & stop planner for v3 regional atlas (shared by drawV3Atlas and Phase 4 tests).
+// Dynamically re-centers viewport whenever the player travels outside the default home-to-next box (e.g. bridge / prev)!
+export function v3AtlasFrame(seed,a,b,wx=0,wz=0,W=1080,H=550){
   const root=v3World(seed)
   const v3=createV3Survey(seed,root)
   const {frame,home}=v3
   const next=countyPlan(root,1,0), prev=countyPlan(root,-1,0)
-  const [curUQ,curVQ]=frame.pointToSurvey(a*TILE_TICKS+toQ(walker.x),b*TILE_TICKS+toQ(walker.z))
+  const [curUQ,curVQ]=frame.pointToSurvey(a*TILE_TICKS+toQ(wx),b*TILE_TICKS+toQ(wz))
   const curU=fromQ(curUQ), curV=fromQ(curVQ)
 
-  const ctx=canvas.getContext('2d',{willReadFrequently:true}), W=canvas.width, H=canvas.height
   const spanU=Math.max(1500,(next.seatU-home.seatU)+680)
-  const scale=W/spanU // pixels per metre
-  const leftU=home.seatU-340, topV=home.seatV-H/(2*scale)
+  const scale=W/spanU
+  const spanV=H/scale
+  let leftU=home.seatU-340, topV=home.seatV-spanV*0.5
+  if(curU<leftU+160||curU>leftU+spanU-160)leftU=curU-spanU*0.5
+  if(curV<topV+120||curV>topV+spanV-120)topV=curV-spanV*0.5
   const X=u=>scale*(u-leftU), Y=v=>scale*(v-topV)
 
-  // Rasterize real v3 terrain elevation & water contours cleanly on a 12px grid.
+  const makeStop=(code,label,u,v,lookU,lookV)=>{
+    const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
+    const ti=floorDiv(dxQ,TILE_TICKS), tj=floorDiv(dzQ,TILE_TICKS)
+    const sa=ti+(dxQ-ti*TILE_TICKS>=TILE_TICKS/2?1:0)
+    const sb=tj+(dzQ-tj*TILE_TICKS>=TILE_TICKS/2?1:0)
+    const lx=fromQ(dxQ-sa*TILE_TICKS), lz=fromQ(dzQ-sb*TILE_TICKS)
+    const [ldx,ldz]=frame.vecToDisplay(lookU-u,lookV-v)
+    return {code,label,u,v,a:sa,b:sb,x:lx,z:lz,yaw:Math.atan2(-ldx,-ldz),pitch:-0.04}
+  }
+  const us0=gapSaddleU(root,0,0)
+  const brV=valleyAxisV(root,1,us0)
+  const passV=(valleyAxisV(root,0,us0)+brV)*0.5
+  const prof0=basinProfileAt(root,0,0,home.seatU)
+  const lakeViewV=valleyAxisV(root,0,prof0.lakeU)+SHELF_V
+  const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
+  const nextV=valleyAxisV(root,0,next.seatU)+SHELF_V
+  const prevV=valleyAxisV(root,0,prev.seatU)+SHELF_V
+  const stops=[
+    makeStop('center',home.name+'十字街',home.seatU,seatV,home.seatU+22,seatV),
+    makeStop('lake',home.name+'湖畔路',prof0.lakeU,lakeViewV,prof0.lakeU,valleyAxisV(root,0,prof0.lakeU)),
+    makeStop('pass',home.name+'山口公路',us0,passV,us0,passV+24),
+    makeStop('bridge',home.name+'南河大桥',us0,brV-34,us0,brV+20),
+    makeStop('next',next.name+'县城',next.seatU,nextV,next.seatU-22,nextV),
+    makeStop('prev',prev.name+'县城',prev.seatU,prevV,prev.seatU+22,prevV),
+  ]
+  return {root,v3,frame,home,next,prev,curU,curV,spanU,spanV,scale,leftU,topV,X,Y,makeStop,stops}
+}
+
+// Certified v3 topographic regional atlas & dry-ground travel planner (Phase 2..4).
+function drawV3Atlas(canvas,container,stream,walker,travel){
+  const {seed,a,b}=stream
+  const ctx=canvas.getContext('2d',{willReadFrequently:true}), W=canvas.width, H=canvas.height
+  const {root,curU,curV,spanU,spanV,scale,leftU,topV,X,Y,makeStop,stops}=v3AtlasFrame(seed,a,b,walker.x,walker.z,W,H)
+
+  // Rasterize real v3 terrain elevation & water contours cleanly on an 8px grid.
   const stepPx=8
   for(let py=0;py<H;py+=stepPx){
     const v=topV+(py+stepPx*0.5)/scale
@@ -50,62 +86,38 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
     }
   }
 
-  // Draw county core zones.
-  for(const c of [prev,home,next]){
+  const k0=floorDiv(Math.floor(leftU-400),1152), k1=floorDiv(Math.floor(leftU+spanU+400),1152)
+  const j0=Math.floor((topV-260)/1152), j1=Math.ceil((topV+spanV+260)/1152)
+
+  // Draw all county core zones visible in the dynamic viewport.
+  for(let jj=j0;jj<=j1;jj++)for(let kk=k0;kk<=k1;kk++){
+    const c=countyPlan(root,kk,jj)
     ctx.fillStyle='#c2a07888'
     ctx.beginPath()
     ctx.ellipse(X(c.seatU),Y(c.seatV),c.coreRadiusU*scale,c.coreRadiusV*scale,0,0,Math.PI*2)
     ctx.fill()
   }
 
-  // Draw real E-W valley trunk & N-S mountain-pass/bridge trunks!
+  // Draw real E-W valley trunks & N-S mountain-pass/bridge trunks across all visible rows!
   ctx.lineCap='round'
   for(const [lw,col] of [[6,'#967c54'],[3.6,'#fbefd0']]){
     ctx.strokeStyle=col; ctx.lineWidth=lw
-    ctx.beginPath()
-    for(let u=leftU-40;u<=leftU+spanU+40;u+=24){
-      const v=valleyAxisV(root,0,u)+SHELF_V
-      if(u===leftU-40)ctx.moveTo(X(u),Y(v))
-      else ctx.lineTo(X(u),Y(v))
-    }
-    ctx.stroke()
-    for(const kk of [-1,0,1]){
-      const us=gapSaddleU(root,kk,0)
-      const v0=valleyAxisV(root,0,us)+SHELF_V
-      const v1=valleyAxisV(root,1,us)+SHELF_V
-      ctx.beginPath(); ctx.moveTo(X(us),Y(v0)); ctx.lineTo(X(us),Y(v1)); ctx.stroke()
+    for(let jj=j0;jj<=j1;jj++){
+      ctx.beginPath()
+      for(let u=leftU-40;u<=leftU+spanU+40;u+=24){
+        const v=valleyAxisV(root,jj,u)+SHELF_V
+        if(u===leftU-40)ctx.moveTo(X(u),Y(v))
+        else ctx.lineTo(X(u),Y(v))
+      }
+      ctx.stroke()
+      for(let kk=k0;kk<=k1;kk++){
+        const us=gapSaddleU(root,kk,jj)
+        const v0=valleyAxisV(root,jj,us)+SHELF_V
+        const v1=valleyAxisV(root,jj+1,us)+SHELF_V
+        ctx.beginPath(); ctx.moveTo(X(us),Y(v0)); ctx.lineTo(X(us),Y(v1)); ctx.stroke()
+      }
     }
   }
-
-  // Build certified dry v3 destinations with verified display (a, b, x, z, yaw, pitch).
-  const makeStop=(code,label,u,v,lookU,lookV)=>{
-    const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
-    const ti=floorDiv(dxQ,TILE_TICKS), tj=floorDiv(dzQ,TILE_TICKS)
-    // Center window on nearest junction (a, b) so local (x, z) stays inside [-18, +18]!
-    const sa=ti+(dxQ-ti*TILE_TICKS>=TILE_TICKS/2?1:0)
-    const sb=tj+(dzQ-tj*TILE_TICKS>=TILE_TICKS/2?1:0)
-    const lx=fromQ(dxQ-sa*TILE_TICKS), lz=fromQ(dzQ-sb*TILE_TICKS)
-    const [ldx,ldz]=frame.vecToDisplay(lookU-u,lookV-v)
-    return {code,label,u,v,a:sa,b:sb,x:lx,z:lz,yaw:Math.atan2(-ldx,-ldz),pitch:-0.04}
-  }
-
-  const us0=gapSaddleU(root,0,0)
-  const brV=valleyAxisV(root,1,us0)
-  const passV=(valleyAxisV(root,0,us0)+brV)*0.5
-  const prof0=basinProfileAt(root,0,0,home.seatU)
-  const lakeViewV=valleyAxisV(root,0,prof0.lakeU)+SHELF_V
-  const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
-  const nextV=valleyAxisV(root,0,next.seatU)+SHELF_V
-  const prevV=valleyAxisV(root,0,prev.seatU)+SHELF_V
-
-  const stops=[
-    makeStop('center',home.name+'十字街',home.seatU,seatV,home.seatU+22,seatV),
-    makeStop('lake',home.name+'湖畔路',prof0.lakeU,lakeViewV,prof0.lakeU,valleyAxisV(root,0,prof0.lakeU)),
-    makeStop('pass',home.name+'山口公路',us0,passV,us0,passV+24),
-    makeStop('bridge',home.name+'南河大桥',us0,brV-34,us0,brV+20),
-    makeStop('next',next.name+'县城',next.seatU,nextV,next.seatU-22,nextV),
-    makeStop('prev',prev.name+'县城',prev.seatU,prevV,prev.seatU+22,prevV),
-  ]
 
   function dot(x,y,col,r){
     ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI)

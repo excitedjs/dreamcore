@@ -5,8 +5,7 @@ import {streetPlan,streetLandmarks} from './streets.js'
 const Q=Math.PI/2
 export const estateEdge=37.8, edge=townEdge
 export const townSeed=typeof location==='undefined'?null:parseTownSeed(location.hash)
-const previewEnabled=(typeof __WEB__!=='undefined'&&__WEB__)||(typeof __TEST__!=='undefined'&&__TEST__)
-export const townGen=typeof location==='undefined'||!previewEnabled?null:parseTownGen(location.hash)
+export const townGen=typeof location==='undefined'||townSeed===null?null:parseTownGen(location.hash)
 export const buildings=[
   // x, z, orientation, storeys, bays, depth
   [-9.97,18,Q,4,9,9.4], [10.68,28.25,-Q,5,5,9.6],

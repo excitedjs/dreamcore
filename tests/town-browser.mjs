@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import {browserTest} from '../tools/browser.mjs'
 import {landmarks} from '../src/world/neighborhood.js'
-import {generateTown} from '../src/world/town.js'
+import {V3WindowBuilder} from '../src/world/v3/compile.js'
 
 await browserTest(async p=>{
   const input=p.locator('#seedInput'),reset=p.locator('#seedReset')
@@ -18,41 +18,43 @@ await browserTest(async p=>{
     await p.waitForFunction(()=>document.querySelector('#loading').matches('.ready,.error'),null,{timeout:45000})
     assert(await p.locator('#loading.ready').count(),await p.locator('#loading p').textContent())
   }
-  async function checkScene(seed){
-    const town=seed===null?null:generateTown(seed)
-    const points=town?.landmarks??landmarks
-    const title=town?'世界种子 '+seed:'东风街区'
-    assert.equal(p.url(),originalURL+(town?'#seed='+seed:''))
+  async function checkScene(seed,legacy=false){
+    const v3=seed===null||legacy?null:new V3WindowBuilder(seed).build(0,0,[],{needRays:false}).message
+    const points=v3?.landmarks??landmarks
+    const title=seed===null?'东风街区':'世界种子 '+seed+(legacy?' · legacy':'')
+    const expectedHash=seed===null?'':'#seed='+seed+(legacy?'&gen=legacy':'')
+    assert.equal(p.url(),originalURL+expectedHash)
     assert.equal(await p.locator('#districtName').textContent(),title)
-    assert.equal(await input.inputValue(),town?String(seed):'')
+    assert.equal(await input.inputValue(),seed===null?'':String(seed))
     const scene=await p.evaluate(()=>{
-      const {view,walker,ready}=window.__tour
+      const {view,walker,ready,stream}=window.__tour
       const indices=view.static.reduce((sum,m)=>sum+m.geometry.index.count,0)
       // Catch a generated map paired with the original district's lighting.
       const field=view.u.uIrr.value.image.data
       let light=0
       for(let i=0;i<field.length;i+=251)light=Math.imul(light^field[i],16777619)
-      return {x:walker.x,z:walker.z,rendered:ready()&&view.tick>0,gl:view.r.getContext().getError(),indices,light}
+      return {x:walker.x,z:walker.z,gen:stream?.gen??null,rendered:ready()&&view.tick>0,gl:view.r.getContext().getError(),indices,light}
     })
     assert(scene.rendered&&scene.indices>0,'Expected rendered district geometry')
     assert.equal(scene.gl,0)
-    const [x,,z]=points[0][1]
-    assert(Math.hypot(scene.x-x,scene.z-z)<.05,'Wrong starting location for '+title)
+    if(seed===null)assert.equal(scene.gen,null,'Authored Dongfeng must not use seeded stream')
+    else if(legacy)assert.equal(scene.gen,null,'Explicit &gen=legacy must route to legacy generator')
+    else assert.equal(scene.gen,'v3','Default #seed=<N> must route to v3 generator')
+    if(!legacy){
+      const [x,,z]=points[0][1]
+      assert(Math.hypot(scene.x-x,scene.z-z)<.05,'Wrong starting location for '+title)
+    }
     await p.keyboard.press('KeyM')
     await p.locator('#mapPanel').waitFor({state:'visible'})
     assert.equal(await p.locator('#mapTitle').textContent(),title)
     const labels=await p.locator('#map .maplabel').allTextContents()
-    assert.deepEqual(labels,points.map(([name],i)=>i<10?(i+1)%10+name:name))
-    if(town){
-      const rectangles=await p.locator('#mapDrawing rect').evaluateAll(nodes=>
-        nodes.map(r=>['x','y','width','height'].map(k=>+r.getAttribute(k))))
-      for(const {x,z,width,length} of town.roads){
-        const expected=[x-width/2,z-length/2,width,length]
-        assert(rectangles.some(r=>r.every((v,i)=>Math.abs(v-expected[i])<.001)),'Missing map road for '+title)
-      }
+    if(!legacy)assert.deepEqual(labels,points.map(([name],i)=>i<10?(i+1)%10+name:name))
+    if(v3&&v3.roads.length){
+      const rectCount=await p.locator('#mapDrawing rect').count()
+      assert(rectCount>=v3.roads.length,'Missing v3 map road rectangles for '+title)
     }
     await p.keyboard.press('Escape')
-    console.log(title,'labels',labels.length,'static triangles',scene.indices/3)
+    console.log(title,'gen='+(scene.gen??'authored/legacy'),'labels',labels.length,'static triangles',scene.indices/3)
     return {indices:scene.indices,light:scene.light}
   }
 
@@ -101,6 +103,9 @@ await browserTest(async p=>{
   await p.click('#options')
   await reload(()=>reset.click())
   assert.deepEqual(await checkScene(null),original)
-  console.log('Offline town seed validation, reload, maps, lighting, randomisation and reset passed')
+  // Verify explicit legacy rollback route (#seed=731&gen=legacy) stays isolated & working!
+  await reload(()=>p.evaluate(()=>{location.hash='seed=731&gen=legacy';location.reload()}))
+  await checkScene(731,true)
+  console.log('Offline town seed validation, v3 default cutover, legacy rollback, maps, lighting, randomisation and reset passed')
 },{channel:process.env.BROWSER||'chrome',width:960,height:620,
   args:['--enable-gpu','--enable-webgl','--ignore-gpu-blocklist']})

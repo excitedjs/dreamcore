@@ -1,14 +1,20 @@
 import {WindowBuilder} from './window.js'
 import {V3WindowBuilder} from './v3/compile.js'
 
-let builder
+let builder, needsReset=true
 self.onmessage=({data:{kind='build',requestId,seed,gen=null,a,b,resident,needRays=true}})=>{
   try{
     const mode=gen==='v3'?'v3':null
-    if(!builder||builder.seed!==seed||(builder.gen??null)!==mode){
+    const switched=!builder||builder.seed!==seed||(builder.gen??null)!==mode
+    if(switched){
       builder=mode==='v3'?new V3WindowBuilder(seed):new WindowBuilder(seed)
+      needsReset=true
     }
-    const {message,transfers}=kind==='rays'?builder.buildRays(a,b):builder.build(a,b,resident,{needRays})
+    // Preserve resident-key invalidation across any intervening rays-only request until the first full build settles!
+    const isRays=kind==='rays'
+    const activeResident=needsReset?[]:resident
+    const {message,transfers}=isRays?builder.buildRays(a,b):builder.build(a,b,activeResident,{needRays})
+    if(!isRays)needsReset=false
     message.requestId=requestId
     self.postMessage(message,transfers)
   }catch(error){
