@@ -677,23 +677,28 @@ function blockGround(lot,seed,context){
         for(const [rx0,rx1,rz0,rz1] of subtractHoles(-w,w,split,d,yardHoles))
           flat((rx0+rx1)*.5,0,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x86847b,M.stone,FX.wet)
         // Outer cinder running track border + 3 faded lime-white lane lines around the playground.
-        const py0=-d+2.8, py1=split-.8, pmZ=(py0+py1)*.5, pD=py1-py0
+        const py0=-d+3.0, py1=split-1.2, pmZ=(py0+py1)*.5, pD=py1-py0
         if(pD>6&&w>9){
-          const tw=Math.min(w-2.0,15.5), th=Math.min(pD*.5-.6,7.2)
-          // Inner weathered grass/earth sports infield.
-          const inW=Math.max(2,tw-3.0), inH=Math.max(1.8,th-2.6)
+          const tw=Math.min(w-3.2,14.2), th=Math.min(pD*.5-.5,6.8)
+          // Concrete basketball court pad on the right half of the playground + lime court lines.
+          const inW=Math.max(2,tw-2.8), inH=Math.max(1.8,th-2.4)
+          const cw=Math.min(4.8,Math.max(3.2,inW*.46)), ch=Math.min(4.4,Math.max(2.8,inH*.82))
+          const bcX=Math.min(tw-cw-2.2,Math.max(1.0,inW*.35))
+          const hasCourt=bcX+cw<tw-1.2&&ch>2.2
+          // Inner weathered grass/earth sports infield (cut cleanly around the basketball court so zero z-fighting!).
           if(inW>2.5&&inH>2.0){
-            for(const [rx0,rx1,rz0,rz1] of subtractHoles(-inW,inW,pmZ-inH,pmZ+inH,yardHoles))
-              flat((rx0+rx1)*.5,.003,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x738449,M.moss)
+            const infieldHoles=hasCourt?[...yardHoles,[bcX-cw-.05,bcX+cw+.05,pmZ-ch-.05,pmZ+ch+.05]]:yardHoles
+            for(const [rx0,rx1,rz0,rz1] of subtractHoles(-inW,inW,pmZ-inH,pmZ+inH,infieldHoles))
+              flat((rx0+rx1)*.5,.004,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x738449,M.moss)
           }
           // 3 faded lime-white running track lanes along top & bottom straightaways.
           const line=(x0,z0,x1,z1)=>{
             if(inAnyHole((x0+x1)*.5,(z0+z1)*.5,yardHoles,.4))return
             const lw=Math.abs(x1-x0), ld=Math.abs(z1-z0)
-            flat((x0+x1)*.5,.007,(z0+z1)*.5,Math.max(.07,lw),Math.max(.07,ld),0xd9d4c4,M.paint)
+            flat((x0+x1)*.5,.011,(z0+z1)*.5,Math.max(.07,lw),Math.max(.07,ld),0xd9d4c4,M.paint)
           }
           for(let lane=0;lane<3;lane++){
-            const off=lane*.92
+            const off=lane*.86
             const lx=tw-off, lz=th-off
             if(lx>2&&lz>1.5){
               line(-lx,pmZ-lz,lx,pmZ-lz)
@@ -702,19 +707,16 @@ function blockGround(lot,seed,context){
               line(lx,pmZ-lz,lx,pmZ+lz)
             }
           }
-          // Concrete basketball court pad on the right half of the playground + lime court lines.
-          const cw=Math.min(5.2,Math.max(3.6,inW*.48)), ch=Math.min(4.6,Math.max(3.0,inH*.82))
-          const bcX=Math.min(w-cw-1.8,Math.max(1.2,inW*.38))
-          if(bcX+cw<w-.8&&ch>2.4){
+          if(hasCourt){
             for(const [rx0,rx1,rz0,rz1] of subtractHoles(bcX-cw,bcX+cw,pmZ-ch,pmZ+ch,yardHoles))
-              flat((rx0+rx1)*.5,.005,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x85847c,M.stone,FX.wet)
+              flat((rx0+rx1)*.5,.006,(rz0+rz1)*.5,rx1-rx0,rz1-rz0,0x85847c,M.stone,FX.wet)
             line(bcX-cw+.25,pmZ-ch+.25,bcX+cw-.25,pmZ-ch+.25)
             line(bcX-cw+.25,pmZ+ch-.25,bcX+cw-.25,pmZ+ch-.25)
             line(bcX-cw+.25,pmZ-ch+.25,bcX-cw+.25,pmZ+ch-.25)
             line(bcX+cw-.25,pmZ-ch+.25,bcX+cw-.25,pmZ+ch-.25)
             line(bcX-cw+.25,pmZ,bcX+cw-.25,pmZ)
             // Free-throw paint rectangles at both ends.
-            const kw=Math.min(1.6,cw*.45), kd=Math.min(1.8,ch*.42)
+            const kw=Math.min(1.5,cw*.45), kd=Math.min(1.6,ch*.42)
             for(const s of [-1,1]){
               const ez=pmZ+s*(ch-.25)
               line(bcX-kw,ez-s*kd,bcX+kw,ez-s*kd)
@@ -722,11 +724,11 @@ function blockGround(lot,seed,context){
               line(bcX+kw,ez,bcX+kw,ez-s*kd)
             }
           }
-          // Long-jump sandpit (沙坑) with concrete curb border on the left side.
-          const sx=-Math.min(w-3.2,inW*.55), sz=pmZ+inH*.35
-          if(Math.abs(sx)<w-2.2&&!inAnyHole(sx,sz,yardHoles,.8)){
-            flat(sx,.004,sz,3.6,2.1,0x7d7a70,M.stone)
-            flat(sx,.007,sz,3.2,1.7,0xc7b58a,M.soil)
+          // Long-jump sandpit (沙坑) with concrete curb border on the left side of infield.
+          const sx=-Math.min(inW-2.0,Math.max(2.2,inW*.52)), sz=pmZ+inH*.28
+          if(Math.abs(sx)<inW-.5&&!inAnyHole(sx,sz,yardHoles,.8)){
+            flat(sx,.007,sz,3.4,2.0,0x7d7a70,M.stone)
+            flat(sx,.010,sz,3.0,1.6,0xc7b58a,M.soil)
           }
           // Scattered perimeter weeds/grass along the track edge.
           const sr=stream(key(seed,'school/grass'))

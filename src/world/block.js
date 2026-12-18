@@ -477,20 +477,26 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
     // 1990s Open-Gallery Elementary School (外廊式小学教学楼 + 升旗台 + 跑道操场 + 双篮球架 + 乒乓球台 + 校门).
     const large=!!site.large&&w>=48
     const sv=Math.max(15.2,d-7.2)
+    const splitV=Math.max(8,d-12.5), pmV=(3.0+splitV-1.2)*.5, pD=splitV-4.2
+    const tw=Math.min(w*.5-3.2,14.2), th=Math.min(pD*.5-.5,6.8)
+    const inW=Math.max(2,tw-2.8), inH=Math.max(1.8,th-2.4)
+    const cw=Math.min(4.8,Math.max(3.2,inW*.46)), ch=Math.min(4.4,Math.max(2.8,inH*.82))
+    const bcX=w*.5+Math.min(tw-cw-2.2,Math.max(1.0,inW*.35))
     place('school','school',w*.5,sv,P,{large},large?[21.4,6.0]:[11.3,5.6])
     place('school/gate','schoolGate',w*.5,1.3,P,{central:!large},[8.5,.6])
-    place('school/flag','flagPole',Math.max(4.5,w*.5-6.2),Math.max(6.2,sv-8.8),P)
-    // Opposing pair of outdoor steel basketball hoops framing the concrete court!
-    const hoopX=Math.min(w-5.8,w*.5+(large?11.5:5.6))
-    const hoopZ1=Math.max(4.6,sv-11.2), hoopZ2=Math.min(sv-6.4,hoopZ1+8.4)
-    place('school/hoop/0','basketballHoop',hoopX,hoopZ1,0)
-    if(hoopZ2-hoopZ1>=6.2)place('school/hoop/1','basketballHoop',hoopX,hoopZ2,P)
-    // Concrete outdoor ping-pong table beside the playground (1990s county school staple).
-    place('school/pp/0','pingPongTable',Math.max(5.0,w*.24),Math.min(sv-6.4,Math.max(5.5,sv-8.0)),0)
-    if(large)place('school/pp/1','pingPongTable',Math.max(5.0,w*.24)+4.2,Math.min(sv-6.4,Math.max(5.5,sv-8.0)),0)
-    place('school/bikes','bikeShed',Math.max(4.8,w*.18),Math.max(4.5,sv-12.5),Q)
+    // Flag dais centered cleanly on the concrete apron in front of the teaching building (outside track!).
+    place('school/flag','flagPole',w*.5,Math.min(sv-6.5,splitV+.8),P)
+    // Opposing pair of outdoor steel basketball hoops aligned directly to the painted concrete court baselines!
+    const hoopZ1=Math.max(4.4,pmV-ch+.4), hoopZ2=Math.min(splitV-1.6,pmV+ch-.4)
+    place('school/hoop/0','basketballHoop',bcX,hoopZ1,0)
+    if(hoopZ2-hoopZ1>=4.4)place('school/hoop/1','basketballHoop',bcX,hoopZ2,P)
+    // Concrete outdoor ping-pong table tucked cleanly on the concrete apron beside the teaching building.
+    place('school/pp/0','pingPongTable',Math.max(4.4,w*.5-6.6),Math.min(sv-6.5,splitV+.8),0)
+    if(large)place('school/pp/1','pingPongTable',Math.max(4.4,w*.5-6.6)-4.2,Math.min(sv-6.5,splitV+.8),0)
+    // Bike shed tucked cleanly outside the running track perimeter.
+    place('school/bikes','bikeShed',Math.max(2.2,w*.5-tw-1.5),pmV,Q)
     place('school/notice','notice',Math.min(w-3.5,w*.5+6.2),2.6,P)
-    for(const [k,tx,tz] of [[0,3.6,4.2],[1,w-3.6,4.4],[2,3.8,d-3.8]]){
+    for(const [k,tx,tz] of [[0,2.4,3.2],[1,w-2.4,3.2],[2,2.8,d-3.2]]){
       place('school/tree/'+k,'tree',tx,tz,0,
         {species:r.pick(['plane','camphor','pagoda']),height:r(6.6,8.8),width:r(.62,.78)},[2.4,2.4])
     }

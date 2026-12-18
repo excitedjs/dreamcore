@@ -810,30 +810,45 @@ function drawHaystack(h,baseY,proxy){
   })
 }
 
+// Irregular jagged polyhedral rock boulder/crag (zero 90° box corners or flat concrete roofs!).
+function rockCrag(cx,cy,cz,rx,ry,rz,col,r,sides=6){
+  const apex=[cx+r(-rx*.28,rx*.28),cy+ry*r(.92,1.15),cz+r(-rz*.28,rz*.28)]
+  const mid=[], base=[]
+  for(let k=0;k<sides;k++){
+    const a=k*TAU/sides+r(-.22,.22), rad=r(.74,1.22)
+    const ca=Math.cos(a), sa=Math.sin(a)
+    mid.push([cx+ca*rx*rad*.76,cy+ry*r(.46,.72),cz+sa*rz*rad*.76])
+    base.push([cx+ca*rx*rad*1.12,cy-ry*.28,cz+sa*rz*rad*1.12])
+  }
+  for(let k=0;k<sides;k++){
+    const n=(k+1)%sides
+    const cTop=vary(col,r(.92,1.10)), cSide=vary(col,r(.76,.96))
+    triangle(mid[n],mid[k],apex,cTop,M.plain)
+    triangle(base[n],base[k],mid[k],cSide,M.soil)
+    triangle(base[n],mid[k],mid[n],cSide,M.soil)
+  }
+}
+
 function drawRockOutcrop(rk,baseY,proxy){
   const r=stream(rk.seed)
   const s=rk.size
-  local(rk.x,baseY-.65,rk.z,rk.yaw,()=>{
-    const cMain=r.pick([0x7a7569,0x6e6a60,0x847e70,0x666359])
-    const cDark=r.pick([0x5c5951,0x646056,0x55534b])
+  local(rk.x,baseY-.45,rk.z,rk.yaw,()=>{
+    const cMain=r.pick([0x7a766b,0x6d6a60,0x857f71,0x666359])
+    const cDark=r.pick([0x5c5951,0x636056,0x55534b])
     if(proxy){
-      // Single clean angled stratified crag block (12 triangles) for distant mountain rocky silhouettes.
-      const w=s*1.25, h=s*.72, d=s*.92
-      box(0,h*.42,0,w,h,d,cMain,M.stone)
+      // Single organic 5-sided irregular crag (15 triangles, zero rectangular bunker look!).
+      rockCrag(0,0,0,s*.95,s*.68,s*.78,cMain,r,5)
       return
     }
-    // Layered fractured hillside rock ledge: main massif + stepped shoulder + weathered cap + scree boulders.
-    const w=s*1.3, h=s*.78, d=s*.96
-    box(0,h*.44,0,w,h,d,cMain,M.stone)
-    local(w*.34,h*.28,d*.18,r(-.45,.45),()=>box(0,0,0,w*.68,h*.64,d*.72,cDark,M.stone))
-    local(-w*.32,h*.36,-d*.16,r(-.55,.55),()=>box(0,0,0,w*.62,h*.54,d*.68,vary(cMain,1.07),M.stone))
-    local(w*.08,h*.74,-d*.06,r(-.3,.3),()=>box(0,0,0,w*.72,h*.28,d*.64,vary(cMain,.93),M.stone))
-    // Two loose weathered scree boulders at base.
+    // Cluster of 3 interlocking jagged limestone/granite crags + 2 low scree boulders.
+    rockCrag(0,0,0,s*1.05,s*.76,s*.82,cMain,r,6)
+    rockCrag(s*.58,-.08,s*.24,s*.66,s*.52,s*.58,cDark,r,5)
+    rockCrag(-s*.52,-.06,-s*.22,s*.62,s*.46,s*.54,vary(cMain,1.06),r,5)
     for(let k=0;k<2;k++){
-      const a=r(0,TAU), dist=s*r(.65,1.05), bs=r(.42,.82)
-      local(Math.cos(a)*dist,h*.18,Math.sin(a)*dist,r(0,TAU),()=>box(0,0,0,bs*1.2,bs*.75,bs,vary(cDark,r(.9,1.1)),M.stone))
+      const a=r(0,TAU), dist=s*r(.78,1.15), bs=r(.38,.72)
+      rockCrag(Math.cos(a)*dist,-.12,Math.sin(a)*dist,bs*1.1,bs*.55,bs*.9,vary(cDark,r(.9,1.1)),r,5)
     }
-    solid(0,h*.45,0,w*.88,h*.9,d*.88)
+    solid(0,s*.32,0,s*1.2,s*.85,s*1.0)
   })
 }
 
@@ -1013,37 +1028,37 @@ function populateCrops(cfg,heightAt){
   if(cfg.terrain&&(macroElev(cfg,0,0)>2.2||macroElev(cfg,-12,-12)>3.0||macroElev(cfg,12,12)>3.0)){
     const mr=stream(key(cfg.seed,'countryside/mountain-flora'))
     const slopeAt=(x,z)=>Math.hypot(macroElev(cfg,x+2,z)-macroElev(cfg,x-2,z),macroElev(cfg,x,z+2)-macroElev(cfg,x,z-2))*.25
-    // 1. 28-40 multi-spray 3D mountain bushes & hillside shrubs.
-    const wantBushes=Math.floor(mr(28,42))
+    // 1. 32-46 multi-spray 3D mountain bushes & hillside shrubs blanketing green flanks.
+    const wantBushes=Math.floor(mr(32,46))
     let placedBushes=0
     for(let k=0;k<wantBushes*3&&placedBushes<wantBushes;k++){
       const x=mr(minX,maxX), z=mr(minZ,maxZ)
       if(!clearOf(x,z))continue
       const my=macroElev(cfg,x,z)
-      if(my<2.0||slopeAt(x,z)>.60)continue
+      if(my<1.8||slopeAt(x,z)>.72)continue
       const y=heightAt(x,z)
       if(y===null)continue
       const bCol=vary(mr.pick([0x435e2d,0x506b34,0x5e743b,0x395226,0x6b773f]),mr(.88,1.12))
-      const bh=mr(.68,1.65), bw=mr(.75,1.55)
+      const bh=mr(.75,1.80), bw=mr(.85,1.70)
       const sprays=bh>1.15?3:2
       for(let s=0;s<sprays;s++){
-        const a=mr(0,TAU), off=s?mr(.22,.55):0
+        const a=mr(0,TAU), off=s?mr(.24,.58):0
         const bx=x+Math.cos(a)*off, bz=z+Math.sin(a)*off
         const by=heightAt(bx,bz)??y
-        shrubSpray([bx,by+bh*mr(.68,1.0),bz],[bx,by-.18,bz],bw*mr(.8,1.15),mr(0,TAU),.42,0,.55,vary(bCol,mr(.92,1.08)))
+        shrubSpray([bx,by+bh*mr(.68,1.0),bz],[bx,by-.24,bz],bw*mr(.8,1.15),mr(0,TAU),.42,0,.55,vary(bCol,mr(.92,1.08)))
       }
       placedBushes++
     }
-    // 2. 175 dense wild-grass, fern & hillside weed tussocks blanketing the green slopes.
-    for(let k=0;k<185;k++){
+    // 2. 210 dense wild-grass, fern & hillside weed tussocks blanketing the green slopes.
+    for(let k=0;k<215;k++){
       const x=mr(minX,maxX), z=mr(minZ,maxZ)
       if(!clearOf(x,z))continue
       const my=macroElev(cfg,x,z)
-      if(my<1.8||slopeAt(x,z)>.64)continue
+      if(my<1.6||slopeAt(x,z)>.75)continue
       const y=heightAt(x,z)
       if(y===null)continue
       const col=vary(mr.pick([0x496632,0x587339,0x667c40,0x768245,0x3f5b2c]),mr(.86,1.14))
-      local(x,y-.03,z,mr(0,TAU),()=>grassFan(mr(.82,1.58),mr(.32,.84),col))
+      local(x,y-.05,z,mr(0,TAU),()=>grassFan(mr(.88,1.65),mr(.36,.90),col))
     }
   }
   // Wild shrubs around tree bases and field margins.
@@ -1188,35 +1203,36 @@ export function countryGround(item,proxy=false){
         const mx=(a.x+b.x+c.x+d.x)*.25, mz=(a.z+b.z+c.z+d.z)*.25
         const info=evalTerrain(cfg,mx,mz)
         const tone=.94+.07*Math.sin((cfg.ox+mx)/11+cfg.ph.p3)*Math.cos((cfg.oz+mz)/13+cfg.ph.p1)
-        const strata=.94+.07*Math.sin(info.y*.85+(cfg.ox+mx)*.04)
         const cellSlope=cfg.terrain?Math.hypot((b.y-a.y)/Math.max(.1,b.x-a.x),(a.y-d.y)/Math.max(.1,a.z-d.z)):0
         const mixCol=(c0,c1,t)=>{
           const r0=(c0>>16)&255,g0=(c0>>8)&255,b0=c0&255
           const r1=(c1>>16)&255,g1=(c1>>8)&255,b1=c1&255
           return (Math.round(r0+(r1-r0)*t)<<16)|(Math.round(g0+(g1-g0)*t)<<8)|Math.round(b0+(b1-b0)*t)
         }
-        const forestT=cfg.terrain?smooth((info.my-2.0)/4.8):0
-        const cragNoise=.5+.5*Math.sin((cfg.ox+mx)/14+cfg.ph.p1)*Math.cos((cfg.oz+mz)/17+cfg.ph.p2)
-        const slopeRock=smooth((cellSlope-.38)/.24)*smooth((info.my-2.8)/3.5)
-        const crestRock=smooth((cragNoise-.54)/.24)*smooth((info.my-11.0)/10.0)*smooth((cellSlope-.22)/.20)
-        const rockT=cfg.terrain?clamp(Math.max(slopeRock,crestRock*.85),0,1):0
-        const screeT=cfg.terrain?smooth((cellSlope-.28)/.16)*(1-rockT)*smooth((info.my-2.5)/3.5):0
-        const riserT=cfg.terrain?smooth((cellSlope-.22)/.20)*smooth((info.my-1.4)/1.6)*(1-forestT):0
-        const isMountainSurface=cfg.terrain&&(forestT>.40||rockT>.32)
+        const forestT=cfg.terrain?smooth((info.my-1.8)/4.2):0
+        const cragNoise=.5+.5*Math.sin((cfg.ox+mx)/19+cfg.ph.p1)*Math.cos((cfg.oz+mz)/23+cfg.ph.p2)
+        // Exposed cliff rock ONLY on genuinely steep crags (>32° slope) or high rocky outcrops — never M.stone grid!
+        const slopeRock=smooth((cellSlope-.62)/.32)*smooth((info.my-4.0)/5.0)
+        const crestRock=smooth((cragNoise-.64)/.22)*smooth((info.my-14.0)/10.0)*smooth((cellSlope-.36)/.24)
+        const rockT=cfg.terrain?clamp(Math.max(slopeRock,crestRock*.8),0,1):0
+        const screeT=cfg.terrain?smooth((cellSlope-.48)/.20)*(1-rockT)*smooth((info.my-3.5)/4.0):0
+        const riserT=cfg.terrain?smooth((cellSlope-.24)/.22)*smooth((info.my-1.4)/1.6)*(1-forestT):0
+        const isMountainSurface=cfg.terrain&&(forestT>.36||rockT>.32)
         const dikeCol=vary(0x827954,tone)
         const bankCol=vary(0x787451,tone)
-        // 100% continuous smooth elevation tint (zero horizontal color banding!) + organic patch & crag strata.
-        const elevT=smooth(info.my/34)
-        const patch=.5+.5*Math.sin((cfg.ox+mx)/23+cfg.ph.p2)*Math.cos((cfg.oz+mz)/27-cfg.ph.p3)
-        const lowForest=mixCol(0x4a6334,0x5d723d,patch)
-        const highForest=mixCol(0x2e4924,0x3f572e,patch)
+        // 100% smooth continuous foliage green & organic oblique patchiness (ZERO horizontal zebra banding!).
+        const elevT=smooth(info.my/42)
+        const patch=.5+.5*Math.sin((cfg.ox+mx)/27+cfg.ph.p2)*Math.cos((cfg.oz+mz)/31-cfg.ph.p3)
+        const lowForest=mixCol(0x4b6834,0x60773d,patch)
+        const highForest=mixCol(0x324f27,0x456031,patch)
         const forestBase=mixCol(lowForest,highForest,elevT)
         const lushCol=mixCol(cropBase[info.kind],forestBase,forestT)
-        const screeCol=mixCol(lushCol,0x786f54,Math.max(riserT*.55,screeT*.48))
-        const rockCol=mixCol(0x69655b,0x837d6f,.5+.5*Math.sin(info.y*.7+(cfg.ox+mx)*.05))
-        const blendedCol=mixCol(screeCol,rockCol,rockT*.92)
-        const cropCol=vary(blendedCol,rockT>.35?strata:tone)
-        const cropMat=rockT>.42?M.stone:screeT>.55?M.soil:forestT>.35?M.moss:(info.kind===3&&riserT<.3?M.soil:M.moss)
+        const screeCol=mixCol(lushCol,0x766e54,Math.max(riserT*.45,screeT*.42))
+        const rockCol=mixCol(0x6d695e,0x827c6e,cragNoise)
+        const blendedCol=mixCol(screeCol,rockCol,rockT*.90)
+        const cropCol=vary(blendedCol,tone)
+        // Never use M.stone (paving-slab grid!) on natural hillsides: use M.soil/M.plain for cliff rock and M.moss for hills.
+        const cropMat=rockT>.48?M.soil:screeT>.58?M.soil:forestT>.30?M.moss:(info.kind===3&&riserT<.3?M.soil:M.moss)
 
         const emitLand=poly=>{
           if(poly.length<3)return
@@ -1302,16 +1318,21 @@ export function countryGround(item,proxy=false){
       else if(s.type==='pump')drawPump(s,by,proxy)
       else if(s.type==='rock')drawRockOutcrop(s,by,proxy)
     }
-    if(proxy&&cfg.terrain&&macroElev(cfg,0,0)>3.5){
-      // Lightweight 3D shrub tufts on distant proxy mountain flanks (~50 tris total) so hills stay bumpy & lush.
+    if(proxy&&cfg.terrain&&macroElev(cfg,0,0)>2.8){
+      // Organic faceted 3D shrub mounds on distant proxy mountain flanks (~110 tris) so hillsides stay lush & bumpy.
       const pr=stream(key(cfg.seed,'countryside/proxy-scrub'))
-      for(let k=0;k<7;k++){
-        const px=pr(-14,14), pz=pr(-14,14)
+      for(let k=0;k<11;k++){
+        const px=pr(-13.5,13.5), pz=pr(-13.5,13.5)
         if(roadDist(cfg,px,pz)<2.5)continue
         const py=terrainHeight(px,pz)
-        if(py===null||py<3.0)continue
-        const bw=pr(1.6,2.8), bh=pr(.85,1.55)
-        box(px,py+bh*.25,pz,bw,bh,bw*.85,pr.pick([0x415b2b,0x4f6834,0x385025]),M.moss)
+        if(py===null||py<2.4)continue
+        const bw=pr(1.6,2.8), bh=pr(.9,1.7), col=pr.pick([0x415e2c,0x4f6b34,0x375124,0x5a733a])
+        const apex=[px+pr(-.3,.3),py+bh,pz+pr(-.3,.3)], ring=[]
+        for(let s=0;s<5;s++){
+          const a=s*TAU/5+pr(-.2,.2), rad=bw*pr(.42,.62)
+          ring.push([px+Math.cos(a)*rad,py-.22,pz+Math.sin(a)*rad])
+        }
+        for(let s=0;s<5;s++)triangle(ring[(s+1)%5],ring[s],apex,vary(col,pr(.9,1.12)),M.moss)
       }
     }
     if(!proxy)populateCrops(cfg,terrainHeight)
