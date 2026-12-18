@@ -35,11 +35,15 @@ export function geoClimateNode(root,kx,kz){
 }
 
 const ROCK_TYPES=Object.freeze(['sandstone','shale','granite','alluvium'])
+const knotCache=new Map()
 
 function knotProps(root,kx,kz){
+  const ck=`${root.id}/${kx}/${kz}`
+  const hit=knotCache.get(ck)
+  if(hit){knotCache.delete(ck);knotCache.set(ck,hit);return hit}
   const n=geoClimateNode(root,kx,kz)
   const strike=unit(n,'strike',0)*Math.PI
-  return {
+  const res=Object.freeze({
     kx,kz,
     strike,
     ca:Math.cos(strike),
@@ -50,7 +54,10 @@ function knotProps(root,kx,kz){
     agSuit:unit(n,'ag',0),
     rangeAmp:22+19*unit(n,'amp',0), // 22..41 m
     rockIdx:bits(n,'rockType',0)&3,
-  }
+  })
+  if(knotCache.size>=128)knotCache.delete(knotCache.keys().next().value)
+  knotCache.set(ck,res)
+  return res
 }
 
 export function geologyAt(root,U,V){

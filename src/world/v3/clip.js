@@ -61,6 +61,27 @@ function clipAxisRational(poly,axis,limit,keepGreater){
 // Clip a single 3D structural triangle [a, b, c] (each [xQ, yQ, zQ]) to tile bounds {x0, x1, z0, z1}.
 // Carries exact BigInt rationals for ALL THREE coordinates (X, Y, Z) through all 4 tile borders and
 // quantizes ONCE at the end — guaranteeing bit-identical (xQ, yQ, zQ) on every shared 3D edge!
+// Exact 3D rational clip of ANY convex polygon (e.g. a 4-vertex road ribbon quad) to tile bounds,
+// returning the clipped quantized polygon vertices (preserving all exact shared boundary vertices!).
+export function clipConvexPolyToTile(poly,bounds){
+  let cur=poly.map(([x,y,z])=>({xn:BigInt(x),xd:1n,yn:BigInt(y),yd:1n,zn:BigInt(z),zd:1n}))
+  cur=clipAxisRational(cur,'x',BigInt(bounds.x0),true)
+  cur=clipAxisRational(cur,'x',BigInt(bounds.x1),false)
+  cur=clipAxisRational(cur,'z',BigInt(bounds.z0),true)
+  cur=clipAxisRational(cur,'z',BigInt(bounds.z1),false)
+  const pts=[]
+  for(const p of cur){
+    const q=[Number(roundDivBig(p.xn,p.xd)),Number(roundDivBig(p.yn,p.yd)),Number(roundDivBig(p.zn,p.zd))]
+    const prev=pts[pts.length-1]
+    if(!prev||prev[0]!==q[0]||prev[1]!==q[1]||prev[2]!==q[2])pts.push(q)
+  }
+  if(pts.length>1){
+    const first=pts[0], last=pts[pts.length-1]
+    if(first[0]===last[0]&&first[1]===last[1]&&first[2]===last[2])pts.pop()
+  }
+  return pts.length>=3?pts:[]
+}
+
 export function clipTriToTile(tri,bounds){
   const {x0,x1,z0,z1}=bounds
   let poly=tri.map(([x,y,z])=>({xn:BigInt(x),xd:1n,yn:BigInt(y),yd:1n,zn:BigInt(z),zd:1n}))

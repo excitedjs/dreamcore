@@ -8,7 +8,7 @@ import {townMaps} from '../resources/town-light.js'
 import {resources} from '../resources/loader.js'
 import {makeWorld} from '../world/create-world.js'
 import {Walker,landmarks as authoredLandmarks} from '../simulation/navigation.js'
-import {neighborhood,edge,townSeed} from '../world/neighborhood.js'
+import {neighborhood,edge,townSeed,townGen} from '../world/neighborhood.js'
 import {mapFootprint} from '../world/footprints.js'
 import {Atmosphere,weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
 import {Soundscape} from '../simulation/sound.js'
@@ -223,7 +223,7 @@ function closest(){
 function seedControls(){
   const input=$('seedInput'),reset=$('seedReset')
   if(townSeed!==null){
-    const name='世界种子 '+townSeed
+    const name='世界种子 '+townSeed+(townGen==='v3'?' · v3':'')
     input.value=String(townSeed)
     reset.hidden=false
     body.classList.add('seeded')
@@ -234,7 +234,7 @@ function seedControls(){
   function visit(seed){
     // Replace the fragment so Back cannot silently change the seed of a running scene.
     const url=new URL(location.href)
-    url.hash=seed===null?(__WORLD__?'dongfeng':''):'seed='+seed
+    url.hash=seed===null?(__WORLD__?'dongfeng':''):'seed='+seed+(townGen==='v3'?'&gen=v3':'')
     try{history.replaceState(history.state,'',url)}catch{location.hash=url.hash}
     location.reload()
   }
@@ -302,8 +302,13 @@ function drawMap(){
       if(p.type==='waterTower')add('circle',{cx:p.x,cy:p.z,r:3.8,fill:'#906654'})
     }
     // Draw all kerbs first to keep intersecting roads continuous.
-    for(const pad of [.56,0])for(const {x,z,width,length} of roads){
-      add('rect',{x:x-width/2-pad,y:z-length/2-pad,width:width+pad*2,height:length+pad*2,fill:pad?'#ac956f':'#fff5dc'})
+    for(const pad of [.56,0])for(const {x,z,width,length,yaw} of roads){
+      if(yaw){
+        add('rect',{x:-width/2-pad,y:-length/2-pad,width:width+pad*2,height:length+pad*2,
+          fill:pad?'#ac956f':'#fff5dc',transform:`translate(${x} ${z}) rotate(${-yaw*180/Math.PI})`})
+      }else{
+        add('rect',{x:x-width/2-pad,y:z-length/2-pad,width:width+pad*2,height:length+pad*2,fill:pad?'#ac956f':'#fff5dc'})
+      }
     }
   }else{
     add('rect',{x:-38,y:-38,width:76,height:76,fill:'#b6c19c'})
@@ -694,7 +699,7 @@ async function start(){
   const maps=resources(touch||navigator.deviceMemory<=4,townSeed===null)
   if(townSeed!==null){
     status.textContent='正在生成附近的街巷…'
-    stream=new TownStream(townSeed,startQ>0)
+    stream=new TownStream(townSeed,startQ>0,townGen)
   }
   const [data,tex]=await Promise.all([stream?stream.start():makeWorld(),maps])
   walker=new Walker(data)

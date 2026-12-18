@@ -9,12 +9,23 @@ import {smooth,mix,geoClimateNode} from './geology.js'
 const P=BASIN_PITCH // 1152 m
 const HALF_SPAN=P/2 // 576 m
 
+// Bounded pure memoization caches for 576 m / 1152 m knot constants (bit-identical output, 0 semantic change!).
+const kRow=new Map(), kDiv=new Map(), kHalfW=new Map(), kDepth=new Map(), kBasin=new Map(), kSaddle=new Map()
+function memo(map,ck,fn){
+  const hit=map.get(ck)
+  if(hit!==undefined){map.delete(ck);map.set(ck,hit);return hit}
+  const v=fn()
+  if(map.size>=512)map.delete(map.keys().next().value)
+  map.set(ck,v)
+  return v
+}
+
 export function basinNode(root,k,j){
   return child(geoClimateNode(root,k,j),'basin',k,j)
 }
 
 function rowKnot(root,j,idx){
-  return (unit(root,'rowAxis',j,idx)*2-1)*40 // [-40, +40] m every 576 m
+  return memo(kRow,`${root.id}/${j}/${idx}`,()=>(unit(root,'rowAxis',j,idx)*2-1)*40) // [-40, +40] m every 576 m
 }
 
 // Smooth meandering valley centerline C_j(U) = j*P + f_j(U), |f'| < 0.209, rows >= 1072 m apart.
@@ -26,23 +37,32 @@ export function valleyAxisV(root,j,U){
 }
 
 function divideStage(root,j,k){
-  return 2.1+0.4*unit(root,'divideStage',j,k) // [2.1, 2.5] m
+  return memo(kDiv,`${root.id}/${j}/${k}`,()=>2.1+0.4*unit(root,'divideStage',j,k)) // [2.1, 2.5] m
 }
 
 function channelHalfWidthAtKnot(root,j,idx){
-  return 5.0+4.0*unit(root,'chanHalfW',j,idx) // [5, 9] m
+  return memo(kHalfW,`${root.id}/${j}/${idx}`,()=>5.0+4.0*unit(root,'chanHalfW',j,idx)) // [5, 9] m
 }
 
 function channelDepthAtKnot(root,j,idx){
-  return 0.7+1.2*unit(root,'chanDepth',j,idx) // [0.7, 1.9] m
+  return memo(kDepth,`${root.id}/${j}/${idx}`,()=>0.7+1.2*unit(root,'chanDepth',j,idx)) // [0.7, 1.9] m
+}
+
+function basinMeta(root,k,j){
+  return memo(kBasin,`${root.id}/${k}/${j}`,()=>{
+    const bn=basinNode(root,k,j)
+    return {
+      lakeU:k*P+HALF_SPAN+(unit(bn,'lakeOffset',0)*2-1)*48,
+      lakeStage:0.8+0.5*unit(bn,'lakeStage',0),
+      wLeft:divideStage(root,j,k),
+      wRight:divideStage(root,j,k+1),
+    }
+  })
 }
 
 // Evaluate one basin (k, j) at longitudinal coordinate U in [k*P, (k+1)*P].
 export function basinProfileAt(root,k,j,U){
-  const bn=basinNode(root,k,j)
-  const lakeU=k*P+HALF_SPAN+(unit(bn,'lakeOffset',0)*2-1)*48
-  const lakeStage=0.8+0.5*unit(bn,'lakeStage',0) // [0.8, 1.3] m
-  const wLeft=divideStage(root,j,k), wRight=divideStage(root,j,k+1)
+  const {lakeU,lakeStage,wLeft,wRight}=basinMeta(root,k,j)
   const onLeft=U<=lakeU
   const r=Math.abs(U-lakeU)
   const D=onLeft?(lakeU-k*P):((k+1)*P-lakeU)
@@ -62,7 +82,7 @@ export function basinProfileAt(root,k,j,U){
 
 // Saddle longitudinal station U_s in gap between valley row j and row j+1, span k.
 export function gapSaddleU(root,k,j){
-  return k*P+220+100*unit(root,'gapSaddle',k,j) // k*P + [220, 320]
+  return memo(kSaddle,`${root.id}/${k}/${j}`,()=>k*P+220+100*unit(root,'gapSaddle',k,j)) // k*P + [220, 320]
 }
 
 // Inspect bounded nearby valley rows (at most 3 rows) to find nearest drainage axis and gap.

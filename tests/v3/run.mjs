@@ -12,6 +12,12 @@ const phases={
     'tests/v3/openings.mjs',
     'tests/v3/walker.mjs',
   ],
+  2:[
+    'tests/v3/terrain.mjs',
+    'tests/v3/roads.mjs',
+    'tests/v3/window.mjs',
+    'tests/v3/cost.mjs',
+  ],
 }
 
 for(let p=1;p<=through;p++){

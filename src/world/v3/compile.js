@@ -1,0 +1,1166 @@
+// v3 Streaming Tile Compiler & WindowBuilder (Phase 2 — RFC §6).
+// Compiles any display tile (i, j) independently from L0 terrain + watershed + roads + zoning + ecology,
+// emitting exact shared-vertex ground meshes, exact 0%-crossfall clipped road ribbons & bridges,
+// grounded 1990s building shells with full-ring halo colliders, globally addressed ecology,
+// exact transferable support index, exact 164x164 lighting ground raster, certified landmarks & ray trees.
+import {begin,finish,triangle,quad,box,column,solid,local,light,vary,seeded,rand,stride,M,FX,TAU} from '../geometry.js'
+import {plant} from '../vegetation/stand.js'
+import {grassFan,shrubSpray} from '../vegetation/understory.js'
+import {addresses,blockSize,farRing,nearRing} from '../town.js'
+import {prepareBlockMesh} from '../../render/geometry-pages.js'
+import {townFields} from '../../resources/town-light.js'
+import {rayPrimitives} from '../../render/reflections/rayworld.js'
+import {buildRayTree,MAX_PRIMITIVES} from '../../render/reflections/raytree.js'
+import {Q,TILE_SIZE,TILE_TICKS} from './limits.js'
+import {world} from './seed.js'
+import {toQ,fromQ} from './frame.js'
+import {clipConvexPolyToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
+import {packSupport,createSupportSampler,transferListOf} from './support.js'
+import {createSurvey} from './county.js'
+import {valleyAxisV} from './watershed.js'
+import {heightAt} from './terrain.js'
+import {smooth,mix} from './geology.js'
+import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
+import {compoundsInBounds} from './zoning.js'
+import {ecologyInBounds} from './ecology.js'
+
+const GRID_N=12                  // 12 x 12 cells of 3 m each (3072 ticks/cell)
+const STEP_Q=TILE_TICKS/GRID_N   // 3072 ticks = 3.0 m exact
+const MAX_CACHE=28
+const MAX_TILE_RAYS=42000
+const MAX_PROXY_TREES=14
+const MAX_HERO_TREES=1           // <= 1 hero plant() tree per 36m tile guarantees detail bytes < 5 MiB (RFC §6.4)!
+const MAX_FULL_TREES=14
+const MAX_ROCKS_PROXY=8
+const MAX_ROCKS_FULL=12
+const MAX_SHRUBS_FULL=20
+const MAX_WALKABLE_NAT_GRAD=0.345 // Strictly below RFC 35% natural walkable slope limit
+
+// 1990s muted architectural palettes by cohort (RFC §5.3 & 1990s reference dossier).
+const COHORT_WALL=[0xb8a995,0xa77865,0x8f8a82,0xc5c0b6,0xbfb293,0x9e7d6c]
+const COHORT_TRIM=[0x8c867c,0x7d766b,0x747068,0x98958e,0x8f8574,0x7c7469]
+const COHORT_ROOF=[0x645c56,0x7b5649,0x585754,0x6d6a64,0x6b5c50,0x5f5953]
+const ROCK_COLORS={
+  sandstone:[0x8c7f6c,0x7a6f5e],
+  limestone:[0x827f77,0x6e6c65],
+  granite:[0x77746d,0x63615b],
+  shale:[0x696861,0x585751],
+}
+
+const COMPOUND_LABEL={
+  estate:'建设新村',
+  commerce:'人民商街',
+  school:'第一小学',
+  hospital:'人民医院',
+  park:'街心公园',
+  cinema:'人民影院',
+  factory:'棉纺织厂',
+  market:'中心菜场',
+  hamlet:'村落',
+}
+
+function clamp(x,a,b){return x<a?a:x>b?b:x}
+
+function mixColor(c0,c1,t){
+  t=clamp(t,0,1)
+  const r0=(c0>>16)&255, g0=(c0>>8)&255, b0=c0&255
+  const r1=(c1>>16)&255, g1=(c1>>8)&255, b1=c1&255
+  return (Math.round(r0+(r1-r0)*t)<<16)|(Math.round(g0+(g1-g0)*t)<<8)|Math.round(b0+(b1-b0)*t)
+}
+
+// Merge multiple geometry.js detail-0 batches into ONE single proxy mesh (RFC §6.4).
+function mergeMeshesToOne(meshes){
+  if(meshes.length<=1)return meshes
+  let totalFloats=0, totalIdx=0
+  for(const m of meshes){totalFloats+=m.data.length;totalIdx+=m.index.length}
+  const data=new Float32Array(totalFloats)
+  const verts=totalFloats/stride
+  const index=verts>65535?new Uint32Array(totalIdx):new Uint16Array(totalIdx)
+  let fOff=0, iOff=0, vBase=0
+  for(const m of meshes){
+    data.set(m.data,fOff)
+    for(let k=0;k<m.index.length;k++)index[iOff+k]=m.index[k]+vBase
+    vBase+=m.data.length/stride
+    fOff+=m.data.length
+    iOff+=m.index.length
+  }
+  return [{data,index,detail:0}]
+}
+
+// Deterministic survey bounding box for display tile (i, j) with margin in metres.
+function tileSurveyBounds(frame,i,j,marginM=0){
+  const b=frame.tileBoundsDisplay(i,j)
+  const mQ=toQ(marginM)
+  const corners=[
+    frame.pointToSurvey(b.x0-mQ,b.z0-mQ),
+    frame.pointToSurvey(b.x1+mQ,b.z0-mQ),
+    frame.pointToSurvey(b.x0-mQ,b.z1+mQ),
+    frame.pointToSurvey(b.x1+mQ,b.z1+mQ),
+  ]
+  let uMin=Infinity, uMax=-Infinity, vMin=Infinity, vMax=-Infinity
+  for(const [uQ,vQ] of corners){
+    const u=fromQ(uQ), v=fromQ(vQ)
+    if(u<uMin)uMin=u; if(u>uMax)uMax=u
+    if(v<vMin)vMin=v; if(v>vMax)vMax=v
+  }
+  return {uMin,uMax,vMin,vMax,bounds:b}
+}
+
+// Exact 3D triangle slope (|nx, nz| / |ny|) directly from quantized vertices [p0, p1, p2].
+function triSlopeFromQ(p0,p1,p2){
+  const e1x=p1[0]-p0[0], e1y=p1[1]-p0[1], e1z=p1[2]-p0[2]
+  const e2x=p2[0]-p0[0], e2y=p2[1]-p0[1], e2z=p2[2]-p0[2]
+  const nx=e1y*e2z-e1z*e2y
+  const ny=e1z*e2x-e1x*e2z
+  const nz=e1x*e2y-e1y*e2x
+  const ay=Math.abs(ny)
+  if(ay<1e-6)return Infinity
+  return Math.hypot(nx,nz)/ay
+}
+
+// Snap any global display tick coordinate within <= 36 ticks (3.5 cm) of a tile edge k * TILE_TICKS
+// onto that exact tile edge BEFORE clipping. Applied identically across adjacent tiles, this guarantees
+// 0-tick seam match AND eliminates sub-36-tick clipping slivers (bounding integer Y quantization crossfall <= 1.35% < 2%!).
+function snapToTileGrid(q){
+  const k=Math.round(q/TILE_TICKS)
+  const edge=k*TILE_TICKS
+  return Math.abs(q-edge)<=36?edge:q
+}
+
+// Exact canonical BigInt zero-crossing of signed (yQ - stageYQ) along edge (va, vb).
+// Sorts endpoints by (xQ, zQ) first so adjacent tiles compute the BIT-IDENTICAL shoreline vertex!
+function shorelineCrossing(va,vb){
+  const flip=va.xQ>vb.xQ||(va.xQ===vb.xQ&&va.zQ>vb.zQ)
+  const p0=flip?vb:va, p1=flip?va:vb
+  const d0=BigInt(p0.yQ-p0.stageYQ), d1=BigInt(p1.yQ-p1.stageYQ)
+  const den=d0-d1 // non-zero since opposite signs
+  const num=d0    // t = d0 / (d0 - d1) in (0, 1)
+  const interp=(a,b)=>{
+    const A=BigInt(a), B=BigInt(b)
+    const v=A*den+(B-A)*num
+    // Round to nearest (half away / toward +Inf consistent across both tiles!)
+    const absDen=den<0n?-den:den
+    const signedNum=den<0n?-v:v
+    const half=absDen/2n
+    const q=signedNum>=0n?(signedNum+half)/absDen:-((-signedNum+half)/absDen)
+    return Number(q)
+  }
+  const xQ=interp(p0.xQ,p1.xQ)
+  const zQ=interp(p0.zQ,p1.zQ)
+  const yQ=interp(p0.yQ,p1.yQ)
+  return {xQ,zQ,yQ,stageYQ:yQ}
+}
+
+// Clip a 3-vertex lattice triangle [va, vb, vc] into exact dry (yQ >= stageYQ) and wet (yQ <= stageYQ)
+// sub-triangles along the shared shoreline zero-crossing (0.000 mm walkable underwater, 0.000 mm dry -Infinity!).
+function splitWetDryTri(va,vb,vc){
+  const da=va.yQ-va.stageYQ, db=vb.yQ-vb.stageYQ, dc=vc.yQ-vc.stageYQ
+  const aDry=da>=0, bDry=db>=0, cDry=dc>=0
+  if(aDry&&bDry&&cDry)return {dry:[[va,vb,vc]],wet:[]}
+  if(!aDry&&!bDry&&!cDry)return {dry:[],wet:[[va,vb,vc]]}
+  // Rotate vertices so v0 is the lone vertex on its side of zero, preserving exact CCW winding [v0, v1, v2].
+  let v0,v1,v2,v0Dry
+  if(aDry!==bDry&&aDry!==cDry){v0=va;v1=vb;v2=vc;v0Dry=aDry}
+  else if(bDry!==aDry&&bDry!==cDry){v0=vb;v1=vc;v2=va;v0Dry=bDry}
+  else{v0=vc;v1=va;v2=vb;v0Dry=cDry}
+  const m01=shorelineCrossing(v0,v1)
+  const m02=shorelineCrossing(v0,v2)
+  const solo=[[v0,m01,m02]]
+  const pair=[[m01,v1,v2],[m01,v2,m02]]
+  return v0Dry?{dry:solo,wet:pair}:{dry:pair,wet:solo}
+}
+
+// Natural continuous terrain shading (zero horizontal banding, zero M.stone waffle grid on hillsides!).
+function terrainCellStyle(role,base){
+  if(role==='riverbed')return {col:0x5b5547,mat:M.soil,fx:0}
+  if(role==='rock'){
+    const pal=ROCK_COLORS[base.rock]??ROCK_COLORS.limestone
+    const col=mixColor(pal[1],pal[0],clamp(base.exposure,0,1))
+    return {col,mat:M.soil,fx:0}
+  }
+  const dryEarth=0x82785e
+  const lushGrass=0x5d723b
+  const hillBrush=0x4e6438
+  const grassT=clamp(0.25+base.moisture*0.65-base.exposure*0.45,0,1)
+  const colGrass=mixColor(lushGrass,hillBrush,clamp((base.bedY-5)/24,0,1))
+  const col=mixColor(dryEarth,colGrass,grassT)
+  const mat=base.exposure>0.36||base.soilDepth<0.45?M.soil:M.moss
+  return {col,mat,fx:0}
+}
+
+// Organic 3D polyhedral limestone/granite rock crag (never rectangular bunkers!).
+function rockCrag(cx,cy,cz,rx,ry,rz,col,rFn,sides=6){
+  const apex=[cx+rFn(-rx*.26,rx*.26),cy+ry*rFn(.9,1.15),cz+rFn(-rz*.26,rz*.26)]
+  const mid=[], base=[]
+  for(let k=0;k<sides;k++){
+    const a=k*TAU/sides+rFn(-.2,.2), rad=rFn(.76,1.2)
+    const ca=Math.cos(a), sa=Math.sin(a)
+    mid.push([cx+ca*rx*rad*.76,cy+ry*rFn(.45,.7),cz+sa*rz*rad*.76])
+    base.push([cx+ca*rx*rad*1.12,cy-ry*.3,cz+sa*rz*rad*1.12])
+  }
+  for(let k=0;k<sides;k++){
+    const n=(k+1)%sides
+    const cTop=vary(col,rFn(.92,1.08)), cSide=vary(col,rFn(.76,.95))
+    triangle(mid[n],mid[k],apex,cTop,M.plain)
+    triangle(base[n],base[k],mid[k],cSide,M.soil)
+    triangle(base[n],mid[k],mid[n],cSide,M.soil)
+  }
+}
+
+function emitRockOutcrop(lx,y,lz,rk,proxy){
+  const pal=ROCK_COLORS[rk.rock]??ROCK_COLORS.limestone
+  const s=rk.size
+  seeded(rk.seed,()=>local(lx,y,lz,rk.yaw,()=>{
+    if(proxy){
+      rockCrag(0,0,0,s*.92,s*.64,s*.76,pal[0],rand,5)
+      return
+    }
+    rockCrag(0,0,0,s*1.02,s*.72,s*.82,pal[0],rand,6)
+    rockCrag(s*.54,-.08,s*.22,s*.62,s*.48,s*.55,pal[1],rand,5)
+    rockCrag(-s*.48,-.06,-s*.2,s*.58,s*.44,s*.52,vary(pal[0],1.06),rand,5)
+    solid(0,s*.3,0,s*1.1,s*.85,s*.95)
+  }))
+}
+
+// Rich organic multi-cluster woodland tree for mountain flanks & groves (~320 tris, firmly grounded!).
+// NOTE: geometry.js::column(x, y, z, r, h) takes BASE-Y (extends from y to y + h)!
+function emitWoodlandTree(lx,y,lz,tr){
+  const h=tr.height, r=Math.max(1.6,h*0.28*tr.width)
+  const colBase=tr.species==='willow'?0x566c3a:tr.species==='poplar'?0x4c6236:0x475e33
+  const colBark=tr.species==='poplar'?0x887e6b:0x665645
+  seeded(tr.seed,()=>local(lx,y,lz,rand(0,TAU),()=>{
+    // Trunk starts 0.35 m below local ground and rises cleanly into lower crown!
+    column(0,-0.35,0,Math.max(0.14,h*0.024),h*0.66+0.35,colBark,M.wood,7)
+    solid(0,1.2,0,0.42,2.6,0.42)
+    const lobes=[
+      [0,h*0.84,0,r*0.78,h*0.24],
+      [r*0.42,h*0.66,r*0.18,r*0.62,h*0.20],
+      [-r*0.38,h*0.68,r*0.28,r*0.60,h*0.19],
+      [r*0.15,h*0.62,-r*0.42,r*0.58,h*0.19],
+      [-r*0.25,h*0.56,-r*0.30,r*0.52,h*0.17],
+      [r*0.28,h*0.76,-r*0.18,r*0.50,h*0.18],
+      [-r*0.20,h*0.78,r*0.10,r*0.48,h*0.17],
+    ]
+    for(const [cx,cy,cz,lr,lh] of lobes){
+      const sides=6
+      const top=[cx+rand(-0.15,0.15),cy+lh,cz+rand(-0.15,0.15)]
+      const bot=[cx,cy-lh*0.65,cz]
+      const ring=[]
+      for(let k=0;k<sides;k++){
+        const a=k*TAU/sides+rand(-0.18,0.18), rad=lr*rand(0.84,1.16)
+        ring.push([cx+Math.cos(a)*rad,cy+rand(-lh*0.18,lh*0.18),cz+Math.sin(a)*rad])
+      }
+      const cHi=vary(colBase,rand(0.95,1.14)), cLo=vary(mixColor(colBase,0x27361d,0.34),rand(0.9,1.08))
+      for(let k=0;k<sides;k++){
+        const n=(k+1)%sides
+        triangle(ring[n],ring[k],top,cHi,M.moss)
+        triangle(ring[k],ring[n],bot,cLo,M.moss)
+      }
+    }
+  }))
+}
+
+// Soft rounded multi-tier proxy canopy (~22 tris, grounded cleanly into terrain!).
+function emitProxyTree(lx,y,lz,tr){
+  const h=tr.height, r=Math.max(1.5,h*0.26*tr.width)
+  const colCrown=tr.species==='willow'?0x566c3a:tr.species==='poplar'?0x4d6436:0x4a6134
+  const colShade=mixColor(colCrown,0x2e3e22,0.28)
+  local(lx,y,lz,0,()=>{
+    box(0,h*0.28-0.15,0,0.28,h*0.56+0.3,0.28,0x675847,M.wood)
+    const apex=[0,h*1.02,0], mid=[], bot=[]
+    const sides=5
+    for(let k=0;k<sides;k++){
+      const a=k*TAU/sides+(tr.seed%7)*0.4
+      const ca=Math.cos(a), sa=Math.sin(a)
+      mid.push([ca*r,h*0.74,sa*r])
+      bot.push([ca*r*0.78,h*0.48,sa*r*0.78])
+    }
+    for(let k=0;k<sides;k++){
+      const n=(k+1)%sides
+      triangle(mid[n],mid[k],apex,colCrown,M.moss)
+      triangle(bot[n],bot[k],mid[k],colShade,M.moss)
+      triangle(bot[n],mid[k],mid[n],colShade,M.moss)
+    }
+  })
+}
+
+// Emit ONLY the solid collider of a compound (used both for owned compounds and halo-overlapping compounds on full tiles!).
+function emitCompoundCollider(lx,lz,comp,yawDisplay){
+  const w=comp.w, d=comp.d, y=comp.padY
+  const floorH=comp.kind==='commerce'?3.25:comp.kind==='factory'?4.2:comp.kind==='cinema'?4.0:3.02
+  const h=comp.kind==='park'?0:Math.max(3.2,comp.floors*floorH)
+  local(lx,y,lz,yawDisplay,()=>{
+    if(comp.kind==='park')solid(0,0.4,0,4.5,1.2,4.5)
+    else solid(0,h*0.5,0,w+0.15,h+1.4,d+0.15)
+  })
+}
+
+// Emit Phase 2 1990s compound shell (full or compact 1-mesh proxy) grounded cleanly on sloped terrain.
+function emitCompoundShell(lx,lz,comp,yawDisplay,proxy){
+  const wallCol=COHORT_WALL[comp.cohort%COHORT_WALL.length]
+  const trimCol=COHORT_TRIM[comp.cohort%COHORT_TRIM.length]
+  const roofCol=COHORT_ROOF[comp.cohort%COHORT_ROOF.length]
+  const w=comp.w, d=comp.d, y=comp.padY
+  const floorH=comp.kind==='commerce'?3.25:comp.kind==='factory'?4.2:comp.kind==='cinema'?4.0:3.02
+  const h=comp.kind==='park'?0:Math.max(3.2,comp.floors*floorH)
+
+  local(lx,y,lz,yawDisplay,()=>{
+    if(comp.kind==='park'){
+      // Shaded 1990s park pavilion: solid plinth from -1.0..+0.15 m, pillars rooted at +0.12 m up to eave 2.95 m!
+      box(0,-0.42,0,4.8,1.15,4.8,0x858074,M.stone)
+      if(!proxy){
+        for(const [px,pz] of [[-1.7,-1.7],[1.7,-1.7],[-1.7,1.7],[1.7,1.7]]){
+          // column(x, baseY, z, radius, height) -> sits flush on plinth (+0.12) and meets eave (2.95) cleanly!
+          column(px,0.12,pz,0.14,2.83,0x7d3a32,M.wood,8)
+        }
+        // Horizontal wooden tie-beams under roof eaves.
+        box(0,2.84,-1.7,3.5,0.16,0.16,0x6e352e,M.wood)
+        box(0,2.84,1.7,3.5,0.16,0.16,0x6e352e,M.wood)
+        box(-1.7,2.84,0,0.16,0.16,3.5,0x6e352e,M.wood)
+        box(1.7,2.84,0,0.16,0.16,3.5,0x6e352e,M.wood)
+      }else{
+        // Proxy corner posts so pavilion never appears to float from afar!
+        for(const [px,pz] of [[-1.7,-1.7],[1.7,-1.7],[-1.7,1.7],[1.7,1.7]]){
+          box(px,1.54,pz,0.22,2.82,0.22,0x7d3a32,M.wood)
+        }
+      }
+      const r=2.92, yEave=2.95, yPeak=4.45
+      const c=[[-r,yEave,-r],[r,yEave,-r],[r,yEave,r],[-r,yEave,r]]
+      const apex=[0,yPeak,0]
+      for(let k=0;k<4;k++)triangle(c[(k+1)%4],c[k],apex,0x5f4e45,M.roof)
+      // Underside soffit so roof isn't hollow from below.
+      quad(c[0],c[1],c[2],c[3],0x4c4038,M.wood)
+      return
+    }
+
+    // Solid foundation plinth extending 1.5 m below padY so buildings NEVER float on sloped shelves!
+    box(0,-0.65,0,w+0.4,1.55,d+0.4,0x726e64,M.stone)
+
+    // Main building body (hospital pale tile, cinema brick hall, factory sawtooth, etc.).
+    const bodyCol=comp.kind==='hospital'?0xc8cbc4:comp.kind==='cinema'?0xa87664:comp.kind==='school'?0xc2b8a3:wallCol
+    const bodyMat=comp.kind==='hospital'?M.tile:comp.kind==='factory'||comp.kind==='cinema'?M.brick:M.plaster
+    box(0,h*0.5+0.12,0,w,h,d,bodyCol,bodyMat)
+
+    // Roof silhouette by compound kind.
+    if(comp.kind==='hamlet'||comp.kind==='market'){
+      const ridgeH=comp.kind==='market'?1.8:1.45, yE=h+0.12, hw=w*0.5+0.35, hd=d*0.5+0.35
+      quad([-hw,yE,hd],[hw,yE,hd],[hw,yE+ridgeH,0],[-hw,yE+ridgeH,0],roofCol,M.roof)
+      quad([hw,yE,-hd],[-hw,yE,-hd],[-hw,yE+ridgeH,0],[hw,yE+ridgeH,0],vary(roofCol,0.92),M.roof)
+      triangle([hw,yE,hd],[hw,yE,-hd],[hw,yE+ridgeH,0],bodyCol,bodyMat)
+      triangle([-hw,yE,-hd],[-hw,yE,hd],[-hw,yE+ridgeH,0],bodyCol,bodyMat)
+    }else if(comp.kind==='factory'){
+      const bays=3, bw=w/bays, yE=h+0.12
+      for(let b=0;b<bays;b++){
+        const x0=-w*0.5+b*bw, x1=x0+bw
+        quad([x0,yE,d*0.5],[x1,yE,d*0.5],[x1,yE+1.6,-d*0.5],[x0,yE+1.6,-d*0.5],roofCol,M.roof)
+      }
+      // column takes base-Y: chimney rooted inside roof at h - 0.5 up to h + 8.0!
+      if(!proxy)column(w*0.36,h-0.5,-d*0.25,0.62,8.5,0x8f6658,M.brick,8)
+    }else{
+      box(0,h+0.36,0,w+0.35,0.48,d+0.35,trimCol,M.stone)
+    }
+
+    if(proxy)return
+
+    // Street-facing entrance hood & fascia band on ground floor.
+    if(comp.kind==='commerce'||comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'){
+      box(0,3.15,d*0.5+0.55,Math.min(w*0.72,11),0.26,1.15,trimCol,M.stone)
+      const signCol=comp.kind==='hospital'?0xd6d9d2:comp.kind==='cinema'?0x8c352c:0x435b70
+      box(0,3.62,d*0.5+0.55,Math.min(w*0.48,6.5),0.68,0.16,signCol,M.paint)
+    }
+
+    // Regular 1990s steel-casement window bays on front, back, AND side facades (no blank white monoliths!).
+    const bays=Math.max(2,Math.min(7,Math.floor((w-1.4)/3.1)))
+    const pitch=(w-1.6)/bays
+    const sideBays=Math.max(1,Math.min(3,Math.floor((d-1.4)/3.4)))
+    const sidePitch=(d-1.6)/sideBays
+    for(let fl=0;fl<comp.floors;fl++){
+      const wy=0.12+fl*floorH+floorH*0.55
+      for(let b=0;b<bays;b++){
+        const wx=-w*0.5+0.8+(b+0.5)*pitch
+        for(const s of [-1,1]){
+          box(wx,wy,s*(d*0.5+0.03),1.55,1.38,0.08,0x3d484d,M.glass,FX.glass)
+          box(wx,wy-0.74,s*(d*0.5+0.08),1.68,0.1,0.16,trimCol,M.stone)
+        }
+      }
+      for(let b=0;b<sideBays;b++){
+        const wz=-d*0.5+0.8+(b+0.5)*sidePitch
+        for(const s of [-1,1]){
+          box(s*(w*0.5+0.03),wy,wz,0.08,1.32,1.35,0x3d484d,M.glass,FX.glass)
+          box(s*(w*0.5+0.08),wy-0.70,wz,0.16,0.1,1.48,trimCol,M.stone)
+        }
+      }
+    }
+
+    // Valid geometry.js::light(localX, localY, localZ, power, kind) — local y=0 IS padY (never double padY!).
+    if(y+3.0<24.0){
+      light(0,2.9,d*0.5+1.2,0.85,0)
+    }
+  })
+}
+
+// Compile ONE display tile (i, j) completely independently in either full or proxy LOD.
+export function compileV3Tile(survey,i,j,full=true){
+  const {root,frame}=survey
+  const proxy=!full
+  const {uMin,uMax,vMin,vMax,bounds}=tileSurveyBounds(frame,i,j,0)
+  const {x0,x1,z0,z1,cx,cz}=bounds
+
+  // 1. Sample shared 13 x 13 display-tick terrain lattice + 1-ring halo (15 x 15 single-tap heightAt!).
+  // Adjacent tiles compute BIT-IDENTICAL yQ, stageYQ, grad, exposure & roles along every shared tile boundary!
+  const H_STRIDE=GRID_N+3 // 15
+  const hGrid=new Array(H_STRIDE*H_STRIDE)
+  for(let hz=0;hz<H_STRIDE;hz++){
+    const zQ=z0+(hz-1)*STEP_Q
+    for(let hx=0;hx<H_STRIDE;hx++){
+      const xQ=x0+(hx-1)*STEP_Q
+      const [uQ,vQ]=frame.pointToSurvey(xQ,zQ)
+      const u=fromQ(uQ), v=fromQ(vQ)
+      hGrid[hz*H_STRIDE+hx]={xQ,zQ,u,v,h:heightAt(root,u,v)}
+    }
+  }
+  const grid=new Array((GRID_N+1)*(GRID_N+1))
+  for(let gz=0;gz<=GRID_N;gz++){
+    const hz=gz+1
+    for(let gx=0;gx<=GRID_N;gx++){
+      const hx=gx+1
+      const c=hGrid[hz*H_STRIDE+hx]
+      const hL=hGrid[hz*H_STRIDE+hx-1].h.bedY, hR=hGrid[hz*H_STRIDE+hx+1].h.bedY
+      const hD=hGrid[(hz-1)*H_STRIDE+hx].h.bedY, hU=hGrid[(hz+1)*H_STRIDE+hx].h.bedY
+      const grad=Math.hypot((hR-hL)/6,(hU-hD)/6)
+      const curv=(hL+hR+hD+hU-4*c.h.bedY)/9
+      const geo=c.h.geo, ws=c.h.ws
+      const exposure=clamp(smooth((grad-0.25)/0.35)*0.65+smooth(curv*35)*0.35+c.h.tRange*0.2*geo.hardness,0,1)
+      const soilDepth=clamp((1.15-0.85*exposure)*(1-0.4*geo.hardness)+(c.h.wet?0.3:0),0.05,1.8)
+      const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.d/90)-0.3*exposure-0.25*smooth(grad/0.5),0,1)
+      const clearedBedY=underBridgeClearY(root,c.u,c.v,c.h.bedY,ws)
+      const base={
+        bedY:clearedBedY,stageY:c.h.stageY,wet:c.h.wet,floodY:c.h.floodY,
+        grad12:grad,exposure,soilDepth,moisture,rock:geo.rock,
+      }
+      const rd=roadAt(root,c.u,c.v)
+      let y, role
+      if(rd.kind!=='none'&&rd.kind!=='bridge'&&rd.blendT>0){
+        // Depress graded subgrade 1.5 cm beneath asphalt crown so 3 m lattice chords NEVER poke through asphalt!
+        y=mix(clearedBedY,rd.roadY-0.015,rd.blendT)
+        role='natural'
+      }else if(c.h.wet){
+        y=clearedBedY; role='riverbed'
+      }else{
+        y=clearedBedY; role=grad>0.38||exposure>0.58?'rock':'natural'
+      }
+      grid[gz*(GRID_N+1)+gx]={
+        xQ:c.xQ,zQ:c.zQ,u:c.u,v:c.v,
+        yQ:toQ(y),
+        stageYQ:toQ(c.h.stageY),
+        s:{y,role,base,rd},
+      }
+    }
+  }
+
+  // 2. Enumerate bridges, continuous road ribbons + shared-rail junction patches, compounds, and ecology.
+  const bridges=bridgesInBounds(root,uMin-6,uMax+6,vMin-6,vMax+6)
+  const {ribbons,junctions}=roadRibbonsInBounds(root,uMin-8,uMax+8,vMin-8,vMax+8)
+  const compoundsAll=compoundsInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
+  const eco=ecologyInBounds(root,uMin-2,uMax+2,vMin-2,vMax+2,compoundsAll,{needShrubs:!proxy})
+
+  const ownsDisplay=(u,v)=>{
+    const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
+    if(dxQ<x0||dxQ>=x1||dzQ<z0||dzQ>=z1)return null
+    return {dxQ,dzQ,lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
+  }
+
+  const ownedCompounds=[], haloColliders=[]
+  for(const c of compoundsAll){
+    const [dxQ,dzQ]=frame.pointToDisplay(toQ(c.su),toQ(c.sv))
+    const lx=fromQ(dxQ-cx), lz=fromQ(dzQ-cz)
+    if(dxQ>=x0&&dxQ<x1&&dzQ>=z0&&dzQ<z1){
+      ownedCompounds.push({...c,dxQ,dzQ,lx,lz})
+    }else if(!proxy){
+      // Any halo compound whose rotated bounding sphere overlaps this full tile ALSO gets a solid collider
+      // so proxy-owned buildings overhanging into the full ring NEVER lose collision (fixes Seed 1 far/-3/-1)!
+      const rad=Math.hypot(c.w*0.5,c.d*0.5)+0.8
+      if(Math.abs(lx)<=TILE_SIZE*0.5+rad&&Math.abs(lz)<=TILE_SIZE*0.5+rad){
+        haloColliders.push({...c,dxQ,dzQ,lx,lz})
+      }
+    }
+  }
+
+  const ownedTrees=[], ownedRocks=[], ownedShrubs=[]
+  const treeCap=proxy?MAX_PROXY_TREES:MAX_FULL_TREES
+  for(const tr of eco.trees){
+    if(ownedTrees.length>=treeCap)break
+    const o=ownsDisplay(tr.u,tr.v)
+    if(o)ownedTrees.push({...tr,...o})
+  }
+  const rockCap=proxy?MAX_ROCKS_PROXY:MAX_ROCKS_FULL
+  for(const rk of eco.rocks){
+    if(ownedRocks.length>=rockCap)break
+    const o=ownsDisplay(rk.u,rk.v)
+    if(o)ownedRocks.push({...rk,...o})
+  }
+  if(!proxy){
+    for(const sh of eco.shrubs){
+      if(ownedShrubs.length>=MAX_SHRUBS_FULL)break
+      const o=ownsDisplay(sh.u,sh.v)
+      if(o)ownedShrubs.push({...sh,...o})
+    }
+  }
+
+  // 3. Emit geometry via geometry.js + collect exact structural support triangles.
+  begin({diagnostics:false})
+  const supportTris=[]
+  const toLocal=(xQ,yQ,zQ)=>[fromQ(xQ-cx),fromQ(yQ),fromQ(zQ-cz)]
+
+  const pushGroundTri=(p0,p1,p2,col,mat,fx,passable,isStair=false)=>{
+    const a=toLocal(...p0), b=toLocal(...p1), c=toLocal(...p2)
+    const uv=[a[0]/4,a[2]/4,b[0]/4,b[2]/4,c[0]/4,c[2]/4]
+    triangle(a,b,c,col,mat,fx,0,uv)
+    if(!proxy){
+      supportTris.push({
+        tri:[
+          [p0[0]-cx,p0[1],p0[2]-cz],
+          [p1[0]-cx,p1[1],p1[2]-cz],
+          [p2[0]-cx,p2[1],p2[2]-cz],
+        ],
+        passable,
+        isStair,
+      })
+    }
+  }
+
+  // Exact BigInt rational clip of a FULL convex 4-vertex road quad to tile bounds,
+  // followed by deterministic min-max-slope triangulation preserving ALL shared boundary vertices!
+  // Eliminates spurious diagonal sliver intersections & bounds quantized crossfall <= 0.1% (fixes Seed 100!).
+  const emitClippedQuad=(q0,q1,q2,q3,col,mat,fx,passable)=>{
+    // Ensure consistent CCW winding in XZ (+Y normal) before convex clipping.
+    const e1x=q2[0]-q0[0], e1z=q2[2]-q0[2]
+    const e2x=q1[0]-q0[0], e2z=q1[2]-q0[2]
+    const poly=(e1z*e2x-e1x*e2z)>=0?[q0,q2,q1]:[q0,q1,q2]
+    // Order full 4-vertex convex quad consistently in XZ (+Y CCW)
+    const quadCCW=(e1z*e2x-e1x*e2z)>=0?[q0,q3,q2,q1]:[q0,q1,q2,q3]
+    const pts=clipConvexPolyToTile(quadCCW,bounds)
+    if(pts.length<3)return false
+    const oriented=(a,b,c)=>{
+      const ax=b[0]-a[0], az=b[2]-a[2], bx=c[0]-a[0], bz=c[2]-a[2]
+      return (az*bx-ax*bz)>=0?[a,b,c]:[a,c,b]
+    }
+    const triList=[]
+    if(pts.length===3){
+      triList.push(oriented(pts[0],pts[1],pts[2]))
+    }else if(pts.length===4){
+      // Compare both legal diagonals (0-2 vs 1-3) using actual quantized 3D triangle slope!
+      const tA=[oriented(pts[0],pts[1],pts[2]),oriented(pts[0],pts[2],pts[3])]
+      const tB=[oriented(pts[1],pts[2],pts[3]),oriented(pts[1],pts[3],pts[0])]
+      const gA=Math.max(triSlopeFromQ(...tA[0]),triSlopeFromQ(...tA[1]))
+      const gB=Math.max(triSlopeFromQ(...tB[0]),triSlopeFromQ(...tB[1]))
+      triList.push(...(gA<=gB?tA:tB))
+    }else{
+      // Choose deterministic fan pivot minimizing peak quantized 3D triangle slope!
+      let bestTris=null, bestG=Infinity
+      for(let pivot=0;pivot<pts.length;pivot++){
+        const cand=[]
+        let maxG=0
+        for(let k=1;k<pts.length-1;k++){
+          const t=oriented(pts[pivot],pts[(pivot+k)%pts.length],pts[(pivot+k+1)%pts.length])
+          const g=triSlopeFromQ(...t)
+          if(g>maxG)maxG=g
+          cand.push(t)
+        }
+        if(maxG<bestG){bestG=maxG;bestTris=cand}
+      }
+      if(bestTris)triList.push(...bestTris)
+    }
+    let emitted=false
+    for(const t of triList){
+      const area2=Math.abs((t[1][0]-t[0][0])*(t[2][2]-t[0][2])-(t[1][2]-t[0][2])*(t[2][0]-t[0][0]))
+      if(area2<1)continue
+      pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable)
+      emitted=true
+    }
+    return emitted
+  }
+
+  // 3a. Shared 12x12 terrain lattice with EXACT signed bed-stage shoreline clipping!
+  // Guarantees: 0.000 mm walkable underwater terrain, 0.000 mm dry bank returning -Infinity, and 0-tick water seam match!
+  for(let gz=0;gz<GRID_N;gz++){
+    for(let gx=0;gx<GRID_N;gx++){
+      const v00=grid[gz*(GRID_N+1)+gx]
+      const v10=grid[gz*(GRID_N+1)+gx+1]
+      const v01=grid[(gz+1)*(GRID_N+1)+gx]
+      const v11=grid[(gz+1)*(GRID_N+1)+gx+1]
+
+      const tris=((gx+gz)&1)===0
+        ?[[v00,v01,v10],[v10,v01,v11]]
+        :[[v00,v01,v11],[v00,v11,v10]]
+
+      for(const [va,vb,vc] of tris){
+        const baseMid={
+          bedY:(va.s.base.bedY+vb.s.base.bedY+vc.s.base.bedY)/3,
+          stageY:(va.s.base.stageY+vb.s.base.stageY+vc.s.base.stageY)/3,
+          grad12:(va.s.base.grad12+vb.s.base.grad12+vc.s.base.grad12)/3,
+          exposure:(va.s.base.exposure+vb.s.base.exposure+vc.s.base.exposure)/3,
+          moisture:(va.s.base.moisture+vb.s.base.moisture+vc.s.base.moisture)/3,
+          soilDepth:(va.s.base.soilDepth+vb.s.base.soilDepth+vc.s.base.soilDepth)/3,
+          rock:va.s.base.rock,
+        }
+        const {dry,wet}=splitWetDryTri(va,vb,vc)
+        const dryRole=(baseMid.grad12>0.38||baseMid.exposure>0.58)?'rock':'natural'
+        const stDry=terrainCellStyle(dryRole,baseMid)
+        const stBed=terrainCellStyle('riverbed',baseMid)
+
+        for(const [d0,d1,d2] of dry){
+          const p0=[d0.xQ,d0.yQ,d0.zQ], p1=[d1.xQ,d1.yQ,d1.zQ], p2=[d2.xQ,d2.yQ,d2.zQ]
+          const area2=Math.abs((p1[0]-p0[0])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[0]-p0[0]))
+          if(area2<1)continue
+          const triGrad=triSlopeFromQ(p0,p1,p2)
+          pushGroundTri(p0,p1,p2,stDry.col,stDry.mat,stDry.fx,triGrad<=MAX_WALKABLE_NAT_GRAD)
+        }
+        for(const [w0,w1,w2] of wet){
+          const b0=[w0.xQ,w0.yQ,w0.zQ], b1=[w1.xQ,w1.yQ,w1.zQ], b2=[w2.xQ,w2.yQ,w2.zQ]
+          const area2=Math.abs((b1[0]-b0[0])*(b2[2]-b0[2])-(b1[2]-b0[2])*(b2[0]-b0[0]))
+          if(area2<1)continue
+          // Submerged riverbed (non-passable) + exact per-vertex water surface meeting dry bank at 0.000 mm!
+          pushGroundTri(b0,b1,b2,stBed.col,stBed.mat,stBed.fx,false)
+          pushGroundTri([w0.xQ,w0.stageYQ,w0.zQ],[w1.xQ,w1.stageYQ,w1.zQ],[w2.xQ,w2.stageYQ,w2.zQ],0x4c6860,M.plain,FX.pool,false)
+        }
+      }
+    }
+  }
+
+  // 3b. Exact Clipped Continuous Road Ribbons (globally anchored, full-quad clipped -> crossfall < 0.2%!).
+  const roads=[]
+  const ROAD_LIFT_Q=toQ(ROAD_LIFT)
+  const WALK_LIFT_Q=toQ(ROAD_LIFT+0.06)
+  const snapPt=(u,v)=>{
+    const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
+    return [snapToTileGrid(dxQ),snapToTileGrid(dzQ)]
+  }
+  const blocksSidewalk=(rib,pA,pB,side)=>{
+    if(pA.noSidewalk||pB.noSidewalk)return true
+    if(!rib.juncs)return false
+    const u0=Math.min(pA.u,pB.u), u1=Math.max(pA.u,pB.u)
+    for(const jn of rib.juncs){
+      const matchSide=rib.axis==='back'?(jn.backSide===side):(jn.side===side)
+      if(!matchSide)continue
+      const pad=jn.swHw??jn.hw
+      if(jn.u+pad>u0&&jn.u-pad<u1)return true
+    }
+    return false
+  }
+  for(const rib of ribbons){
+    const colAsph=rib.kind==='trunk'?0x51514d:0x66645e
+    for(let s=0;s<rib.pts.length-1;s++){
+      const pA=rib.pts[s], pB=rib.pts[s+1]
+      const yaQ=toQ(pA.y)+ROAD_LIFT_Q, ybQ=toQ(pB.y)+ROAD_LIFT_Q
+      const [axL,azL]=snapPt(pA.u-pA.nx*pA.halfW,pA.v-pA.nv*pA.halfW)
+      const [axR,azR]=snapPt(pA.u+pA.nx*pA.halfW,pA.v+pA.nv*pA.halfW)
+      const [bxL,bzL]=snapPt(pB.u-pB.nx*pB.halfW,pB.v-pB.nv*pB.halfW)
+      const [bxR,bzR]=snapPt(pB.u+pB.nx*pB.halfW,pB.v+pB.nv*pB.halfW)
+      const hit=emitClippedQuad([axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL],colAsph,M.asphalt,FX.wet,true)
+      if(hit){
+        const [mxQ,mzQ]=frame.pointToDisplay(toQ((pA.u+pB.u)*0.5),toQ((pA.v+pB.v)*0.5))
+        if(mxQ>=x0&&mxQ<x1&&mzQ>=z0&&mzQ<z1){
+          const [tx,tz]=frame.vecToDisplay(pB.u-pA.u,pB.v-pA.v)
+          const len=Math.hypot(tx,tz)
+          if(len>0.1)roads.push({x:fromQ(mxQ-cx),z:fromQ(mzQ-cz),width:(pA.halfW+pB.halfW),length:len+0.6,yaw:Math.atan2(tx,tz),kind:rib.kind})
+        }
+      }
+      // Crisp urban concrete sidewalks trimmed cleanly at EVERY T-junction & cross-street mouth!
+      if(pA.isUrban||pB.isUrban){
+        const swA=pA.halfW+1.25, swB=pB.halfW+1.25
+        const wYaQ=toQ(pA.y)+WALK_LIFT_Q, wYbQ=toQ(pB.y)+WALK_LIFT_Q
+        for(const side of [-1,1]){
+          if(blocksSidewalk(rib,pA,pB,side))continue
+          const [sAx0,sAz0]=snapPt(pA.u+side*pA.nx*pA.halfW,pA.v+side*pA.nv*pA.halfW)
+          const [sAx1,sAz1]=snapPt(pA.u+side*pA.nx*swA,pA.v+side*pA.nv*swA)
+          const [sBx0,sBz0]=snapPt(pB.u+side*pB.nx*pB.halfW,pB.v+side*pB.nv*pB.halfW)
+          const [sBx1,sBz1]=snapPt(pB.u+side*pB.nx*swB,pB.v+side*pB.nv*swB)
+          emitClippedQuad([sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0],0x8c8980,M.stone,FX.wet,true)
+        }
+      }
+    }
+  }
+
+  // Emit exact shared-rail junction aperture patches connecting curved E-W / back outer rails directly to
+  // N-S / cross stop lines using BIT-IDENTICAL snapped XYZ ticks (0 mm gap, 0 mm double asphalt, 0 T-junctions!).
+  const emitClippedTri=(a,b,c,col,mat,fx,passable)=>{
+    const e1x=b[0]-a[0], e1z=b[2]-a[2], e2x=c[0]-a[0], e2z=c[2]-a[2]
+    const triCCW=(e1z*e2x-e1x*e2z)>=0?[a,b,c]:[a,c,b]
+    const pts=clipConvexPolyToTile(triCCW,bounds)
+    if(pts.length<3)return
+    const oriented=(p,q,r)=>{
+      const ax=q[0]-p[0], az=q[2]-p[2], bx=r[0]-p[0], bz=r[2]-p[2]
+      return (az*bx-ax*bz)>=0?[p,q,r]:[p,r,q]
+    }
+    if(pts.length===3){
+      const t=oriented(pts[0],pts[1],pts[2])
+      if(Math.abs((t[1][0]-t[0][0])*(t[2][2]-t[0][2])-(t[1][2]-t[0][2])*(t[2][0]-t[0][0]))>=1)pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable)
+    }else if(pts.length===4){
+      const tA=[oriented(pts[0],pts[1],pts[2]),oriented(pts[0],pts[2],pts[3])]
+      const tB=[oriented(pts[1],pts[2],pts[3]),oriented(pts[1],pts[3],pts[0])]
+      const gA=Math.max(triSlopeFromQ(...tA[0]),triSlopeFromQ(...tA[1]))
+      const gB=Math.max(triSlopeFromQ(...tB[0]),triSlopeFromQ(...tB[1]))
+      for(const t of (gA<=gB?tA:tB))pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable)
+    }else{
+      for(let k=1;k<pts.length-1;k++){
+        const t=oriented(pts[0],pts[k],pts[k+1])
+        pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable)
+      }
+    }
+  }
+  for(const jp of junctions){
+    const colAsph=jp.kind==='trunk'?0x51514d:0x66645e
+    const railQ=jp.rail.map(p=>{
+      const [rx,rz]=snapPt(p.u,p.v)
+      return [rx,toQ(p.y)+ROAD_LIFT_Q,rz]
+    })
+    const [sLx,sLz]=snapPt(jp.stopL.u,jp.stopL.v)
+    const [sRx,sRz]=snapPt(jp.stopR.u,jp.stopR.v)
+    const sL=[sLx,toQ(jp.stopL.y)+ROAD_LIFT_Q,sLz]
+    const sR=[sRx,toQ(jp.stopR.y)+ROAD_LIFT_Q,sRz]
+    if(railQ.length===2){
+      emitClippedQuad(railQ[0],railQ[1],sR,sL,colAsph,M.asphalt,FX.wet,true)
+    }else{
+      // Exact fan partitioning [R_0..R_{m-1}, sR, sL] with ZERO interior T-junctions on either boundary!
+      const m=railQ.length
+      for(let k=0;k<m-2;k++)emitClippedTri(railQ[k],railQ[k+1],sL,colAsph,M.asphalt,FX.wet,true)
+      emitClippedTri(railQ[m-2],sR,sL,colAsph,M.asphalt,FX.wet,true)
+      emitClippedTri(railQ[m-2],railQ[m-1],sR,colAsph,M.asphalt,FX.wet,true)
+    }
+  }
+
+  // 3c. Certified Continuous River Bridges (exact same snapPt & toQ(baseY)+ROAD_LIFT_Q as trunk/ns -> 0-tick abutment join!).
+  const bridgePiers=[]
+  for(const br of bridges){
+    const stations=[br.v0,br.bridgeV0,br.axisV-18,br.axisV,br.axisV+18,br.bridgeV1,br.v1]
+    const baseYOf=v=>Math.abs(v-br.axisV)<=BRIDGE_HALF?br.deckY:saddlePassY(root,br.riverRow,br.us,v).y
+    for(let s=0;s<stations.length-1;s++){
+      const va=stations[s], vb=stations[s+1]
+      const yaQ=toQ(baseYOf(va))+ROAD_LIFT_Q, ybQ=toQ(baseYOf(vb))+ROAD_LIFT_Q
+      const [axL,azL]=snapPt(br.us-br.halfW,va)
+      const [axR,azR]=snapPt(br.us+br.halfW,va)
+      const [bxL,bzL]=snapPt(br.us-br.halfW,vb)
+      const [bxR,bzR]=snapPt(br.us+br.halfW,vb)
+      const hit=emitClippedQuad([axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL],0x595854,M.asphalt,FX.wet,true)
+      if(hit){
+        const [mxQ,mzQ]=frame.pointToDisplay(toQ(br.us),toQ((va+vb)*0.5))
+        if(mxQ>=x0&&mxQ<x1&&mzQ>=z0&&mzQ<z1){
+          const [tx,tz]=frame.vecToDisplay(0,vb-va)
+          roads.push({x:fromQ(mxQ-cx),z:fromQ(mzQ-cz),width:br.halfW*2,length:Math.abs(vb-va)+0.6,yaw:Math.atan2(tx,tz),kind:'bridge'})
+        }
+      }
+      // Left & right stone parapet curbs + underside girder fascia (unique half-open caps) + padded full barriers!
+      const vaQ=toQ(va), vbQ=toQ(vb)
+      for(const side of [-1,1]){
+        const uEdge=toQ(br.us+side*(br.halfW+0.12))
+        const [paX,paZ]=frame.pointToDisplay(uEdge,vaQ)
+        const [pbX,pbZ]=frame.pointToDisplay(uEdge,vbQ)
+        const yTopQ=Math.max(yaQ,ybQ)+toQ(0.65), yBotQ=Math.min(yaQ,ybQ)-toQ(0.42)
+        const cap=clipCapToTile({
+          a:[paX,paZ],b:[pbX,pbZ],thickQ:toQ(0.24),visibleCapTopQ:yTopQ,visibleCapBotQ:yBotQ,
+        },bounds)
+        if(cap){
+          const ax=fromQ(cap.a[0]-cx), az=fromQ(cap.a[1]-cz)
+          const bx=fromQ(cap.b[0]-cx), bz=fromQ(cap.b[1]-cz)
+          const len=Math.hypot(bx-ax,bz-az)
+          if(len>1e-3){
+            const yaw=Math.atan2(bx-ax,bz-az)
+            const ch=fromQ(yTopQ-yBotQ), cy=fromQ(yTopQ+yBotQ)*0.5
+            local((ax+bx)*0.5,cy,(az+bz)*0.5,yaw,()=>box(0,0,0,0.24,ch,len,0x858075,M.stone))
+          }
+        }
+        if(!proxy){
+          const bar=clipBarrierToTile({
+            a:[paX,paZ],b:[pbX,pbZ],thickQ:toQ(0.32),
+            yLoQ:Math.min(yaQ,ybQ)-toQ(1.2),yHiQ:Math.max(yaQ,ybQ)+toQ(2.2),
+          },bounds)
+          if(bar){
+            const ax=fromQ(bar.a[0]-cx), az=fromQ(bar.a[1]-cz)
+            const bx=fromQ(bar.b[0]-cx), bz=fromQ(bar.b[1]-cz)
+            const len=Math.hypot(bx-ax,bz-az)
+            if(len>1e-3){
+              const yaw=Math.atan2(bx-ax,bz-az)
+              const h=fromQ(bar.yHiQ-bar.yLoQ), cy=fromQ(bar.yHiQ+bar.yLoQ)*0.5
+              local((ax+bx)*0.5,cy,(az+bz)*0.5,yaw,()=>solid(0,0,0,0.34,h,len+0.12,false))
+            }
+          }
+        }
+      }
+    }
+    for(const dv of [-24,-12,0,12,24]){
+      const o=ownsDisplay(br.us,br.axisV+dv)
+      if(o)bridgePiers.push({...o,deckY:br.deckY,bedY:br.bedY})
+    }
+  }
+  for(const pier of bridgePiers){
+    const topY=fromQ(toQ(pier.deckY)+ROAD_LIFT_Q)
+    const h=Math.max(1.5,topY-(pier.bedY-0.8))
+    const cy=topY-h*0.5
+    local(pier.lx,cy,pier.lz,0,()=>box(0,0,0,5.6,h,1.2,0x777369,M.stone))
+  }
+
+  // 3d. Phase 2 Compound Shells (owned strictly by center tile) + Full-ring Halo Colliders!
+  const frameAngle=frame.turn*Math.PI*0.5
+  for(const comp of ownedCompounds){
+    emitCompoundShell(comp.lx,comp.lz,comp,comp.yaw+frameAngle,proxy)
+    if(!proxy)emitCompoundCollider(comp.lx,comp.lz,comp,comp.yaw+frameAngle)
+  }
+  if(!proxy){
+    for(const comp of haloColliders){
+      emitCompoundCollider(comp.lx,comp.lz,comp,comp.yaw+frameAngle)
+    }
+  }
+
+  // 3e. Globally Addressed Ecology (<= 1 hero plant() tree per full tile -> detail bytes strictly < 5 MiB!).
+  const canopies=[], treePoints=[]
+  let heroUsed=0
+  for(const tr of ownedTrees){
+    treePoints.push([tr.lx,tr.lz])
+    canopies.push([tr.lx,tr.y+tr.height,tr.lz,tr.width,tr.y])
+    if(proxy){
+      emitProxyTree(tr.lx,tr.y,tr.lz,tr)
+    }else if(heroUsed<MAX_HERO_TREES&&tr.y<8.0){
+      heroUsed++
+      local(tr.lx,tr.y,tr.lz,0,()=>plant(0,0,tr.height,tr.width,tr.seed,tr.species,[]))
+    }else{
+      emitWoodlandTree(tr.lx,tr.y,tr.lz,tr)
+    }
+  }
+  for(const rk of ownedRocks)emitRockOutcrop(rk.lx,rk.y,rk.lz,rk,proxy)
+  if(!proxy){
+    for(const sh of ownedShrubs){
+      seeded(sh.seed,()=>local(sh.lx,sh.y,sh.lz,sh.yaw,()=>{
+        for(let k=0;k<4;k++){
+          const a=k*TAU/4+rand(-0.35,0.35), reach=sh.w*rand(0.32,0.52), tipY=sh.h*rand(0.65,1.05)
+          shrubSpray([Math.cos(a)*reach,tipY,Math.sin(a)*reach],[0,0.04,0],sh.w,a,rand(0.2,0.5),rand(-0.5,0.5),sh.w*0.85,vary(0x526937,rand(0.88,1.12)))
+        }
+        grassFan(sh.w*0.65,sh.h*0.6,vary(0x63773e,rand(0.9,1.1)))
+      }))
+    }
+  }
+
+  const built=finish()
+  const meshes=proxy?mergeMeshesToOne(built.meshes):built.meshes
+  const support=proxy?null:packSupport(supportTris)
+
+  const mapItems=[]
+  for(const comp of ownedCompounds){
+    const mType=comp.kind==='estate'?'house':
+      comp.kind==='park'?'parkPavilion':
+      comp.kind==='factory'?'textileMill':
+      comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'?comp.kind:'highStreet'
+    mapItems.push({
+      type:mType,
+      x:comp.lx,z:comp.lz,yaw:comp.yaw+frameAngle,width:comp.w,depth:comp.d,
+    })
+  }
+  for(const tr of ownedTrees)mapItems.push({type:'tree',x:tr.lx,z:tr.lz})
+
+  let rays=null, ground36=null
+  if(full){
+    const raw=rayPrimitives({meshes},16384)
+    const count=Math.min(raw.count,MAX_TILE_RAYS)
+    rays={words:raw.words.slice(0,count*16),bounds:raw.bounds.slice(0,count*6),count}
+    // Exact 36x36 per-metre ground slice sampled DIRECTLY from createSupportSampler at exact metre centers (-17.5 + k)!
+    ground36=new Float32Array(TILE_SIZE*TILE_SIZE)
+    const exactSampler=createSupportSampler(support,0,0)
+    for(let lz=0;lz<TILE_SIZE;lz++){
+      const zLocal=-17.5+lz
+      for(let lx=0;lx<TILE_SIZE;lx++){
+        const xLocal=-17.5+lx
+        const h=exactSampler(xLocal,zLocal)
+        if(Number.isFinite(h)){
+          ground36[lz*TILE_SIZE+lx]=h
+        }else{
+          const [uQ,vQ]=frame.pointToSurvey(x0+toQ(lx+0.5),z0+toQ(lz+0.5))
+          ground36[lz*TILE_SIZE+lx]=finishedHeightAt(root,fromQ(uQ),fromQ(vQ))
+        }
+      }
+    }
+  }
+
+  return {
+    tile:{
+      meshes,
+      support,
+      heights:support?support.heights:null,
+      gen:'v3',
+    },
+    collision:proxy?[]:built.collision,
+    levels:proxy?[]:built.levels,
+    lights:proxy?[]:built.lights,
+    contacts:proxy?[]:built.contacts,
+    clocks:proxy?[]:built.clocks,
+    canopies:proxy?[]:canopies,
+    trees:proxy?[]:treePoints,
+    roads:proxy?[]:roads,
+    mapItems:proxy?[]:mapItems,
+    compounds:proxy?[]:ownedCompounds,
+    ground36,
+    rays,
+  }
+}
+
+// Build sorted BVH ray tree from full tile ray buffers (deterministic distance + key ordering!).
+function buildReflections(parts){
+  const ordered=parts.slice().sort((p,q)=>(p.x*p.x+p.z*p.z)-(q.x*q.x+q.z*q.z)||(p.key<q.key?-1:p.key>q.key?1:0))
+  let count=0
+  for(const part of ordered){
+    if(!part.rays||count+part.rays.count>MAX_PRIMITIVES)break
+    count+=part.rays.count
+  }
+  if(!count)return null
+  const words=new Uint32Array(count*16), v=new Float32Array(words.buffer), bounds=new Float32Array(count*6)
+  let offset=0
+  for(const {rays,x,z} of ordered){
+    if(!rays||offset===count)break
+    if(offset+rays.count>count)break
+    words.set(rays.words,offset*16)
+    bounds.set(rays.bounds,offset*6)
+    for(let i=offset;i<offset+rays.count;i++){
+      v[16*i]+=x; v[16*i+2]+=z
+      bounds[6*i]+=x; bounds[6*i+2]+=z; bounds[6*i+3]+=x; bounds[6*i+5]+=z
+    }
+    offset+=rays.count
+  }
+  return buildRayTree(words,bounds,count)
+}
+
+// Build certified dry & collision-clear landmarks verified against ACTUAL full-tile support & collision boxes!
+function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
+  const {root,frame,home}=survey
+  const originXQ=a*TILE_TICKS, originZQ=b*TILE_TICKS
+  const stops=[]
+
+  const exactFloorAt=(wx,wz)=>{
+    for(const e of fullEntries){
+      if(!e.sampler)continue
+      const h=e.sampler(wx,wz)
+      if(h!=null)return h
+    }
+    return -Infinity
+  }
+
+  // Verify Walker clearance (>= 0.50 m > RADIUS 0.28 m) against EVERY active collision box in the full window!
+  const clearOfCollisions=(wx,wy,wz,pad=0.50)=>{
+    for(const [cx,cy,cz,w,half,d,c,s] of collision){
+      if(cy-half>wy+1.75||cy+half<wy+0.15)continue
+      const xx=c*(wx-cx)-s*(wz-cz), zz=s*(wx-cx)+c*(wz-cz)
+      if(Math.abs(xx)<w+pad&&Math.abs(zz)<d+pad)return false
+    }
+    return true
+  }
+
+  // Find exact dry, collision-clear standing position near (wx0, wz0) using tiny spiral nudges.
+  const findSafeStand=(wx0,wz0)=>{
+    for(const [ox,oz] of [[0,0],[1.2,0],[-1.2,0],[0,1.2],[0,-1.2],[2.2,1.5],[-2.2,1.5],[2.2,-1.5],[-2.2,-1.5]]){
+      const wx=wx0+ox, wz=wz0+oz
+      if(Math.max(Math.abs(wx),Math.abs(wz))>64)continue
+      const fy=exactFloorAt(wx,wz)
+      if(!Number.isFinite(fy))continue
+      if(clearOfCollisions(wx,fy,wz))return [wx,fy,wz]
+    }
+    return null
+  }
+
+  const addStop=(name,d2,u,v,lookU,lookV,lookYOff=1.5)=>{
+    const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
+    const wx0=fromQ(dxQ-originXQ), wz0=fromQ(dzQ-originZQ)
+    if(Math.max(Math.abs(wx0),Math.abs(wz0))>64)return
+    const safe=findSafeStand(wx0,wz0)
+    if(!safe)return
+    const [wx,floorY,wz]=safe
+    const [lxQ,lzQ]=frame.pointToDisplay(toQ(lookU),toQ(lookV))
+    const tx=fromQ(lxQ-originXQ), tz=fromQ(lzQ-originZQ)
+    stops.push({
+      name,d:d2,
+      eye:[wx,floorY+1.58,wz],
+      target:[tx,floorY+lookYOff,tz],
+    })
+  }
+
+  // Always emit home county seat crossing when inside window (guaranteed dry on E-W trunk!).
+  const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
+  addStop(`${home.name}十字街`,-1,home.seatU,seatV,home.seatU+22,seatV+2,2.2)
+
+  // Named compounds inside the active full window, standing cleanly in front of the building!
+  for(const {x,z,compounds} of fullEntries){
+    for(const c of compounds){
+      if(c.kind==='hamlet')continue
+      const wx=x+c.lx, wz=z+c.lz
+      if(Math.max(Math.abs(wx),Math.abs(wz))>56)continue
+      const dirV=c.sv>seatV?-1:1
+      const standU=c.su, standV=c.sv+dirV*(c.d*0.5+6.5)
+      const label=c.kind==='park'||c.kind==='estate'?COMPOUND_LABEL[c.kind]:`${c.countyName}${COMPOUND_LABEL[c.kind]??'街区'}`
+      addStop(label,wx*wx+wz*wz,standU,standV,c.su,c.sv,Math.min(5.5,Math.max(2.2,c.floors*1.1)))
+    }
+  }
+
+  // Guaranteed supported dry & collision-clear fallback when out in open water/mountains!
+  if(!stops.length){
+    let found=null
+    outer:for(let r=0;r<=64;r+=3){
+      const steps=r===0?1:Math.max(8,Math.round(TAU*r/4))
+      for(let s=0;s<steps;s++){
+        const ang=(s/steps)*TAU
+        const wx=r*Math.cos(ang), wz=r*Math.sin(ang)
+        if(Math.max(Math.abs(wx),Math.abs(wz))>66)continue
+        const fy=exactFloorAt(wx,wz)
+        if(Number.isFinite(fy)&&clearOfCollisions(wx,fy,wz)){found=[wx,fy,wz];break outer}
+      }
+    }
+    if(found){
+      const [wx,fy,wz]=found
+      stops.push({
+        name:'山野远眺',d:0,
+        eye:[wx,fy+1.58,wz],
+        target:[wx+18,fy+2.2,wz+6],
+      })
+    }
+  }
+
+  const seen=new Map()
+  return stops.sort((p,q)=>p.d-q.d).slice(0,9).map(({name,eye,target})=>{
+    const n=(seen.get(name)??0)+1
+    seen.set(name,n)
+    return [n>1?`${name}·${n}`:name,eye,target]
+  })
+}
+
+export class V3WindowBuilder{
+  constructor(seed){
+    this.seed=seed>>>0
+    this.gen='v3'
+    this.survey=createSurvey(this.seed,world(this.seed))
+    this.cache=new Map()
+  }
+  touch(key,data){
+    this.cache.delete(key)
+    this.cache.set(key,data)
+    while(this.cache.size>MAX_CACHE)this.cache.delete(this.cache.keys().next().value)
+  }
+  // Shared cache record preparation used by BOTH build() and buildRays() so supportCopy is NEVER dropped!
+  extractCachedData(generated,full){
+    const tile=generated.tile
+    delete generated.tile
+    if(full&&tile.support){
+      generated.supportCopy={
+        xyzQ:new Int32Array(tile.support.xyzQ),
+        kind:new Uint8Array(tile.support.kind),
+        binStart:new Uint32Array(tile.support.binStart),
+        binTri:new Uint32Array(tile.support.binTri),
+      }
+    }
+    return {tile,data:generated}
+  }
+  build(a,b,resident=[],{needRays=true}={}){
+    const blocks=[], parts=[], fullEntries=[], known=new Set(resident)
+    const metadata={collision:[],levels:[],lights:[],clocks:[],contacts:[],canopies:[]}
+    const roads=[], mapItems=[], trees=[], transfers=[]
+
+    for(const address of addresses(a,b,farRing)){
+      const {i,j,x,z,key,full}=address
+      let data=this.cache.get(key), tile=null
+      if(!known.has(key)||(full&&!data)){
+        const generated=compileV3Tile(this.survey,i,j,full)
+        const extracted=this.extractCachedData(generated,full)
+        tile=extracted.tile
+        data=extracted.data
+        for(const mesh of tile.meshes){
+          prepareBlockMesh(mesh,transfers)
+          transfers.push(mesh.data.buffer,mesh.index.buffer)
+        }
+        if(full&&tile.support){
+          transfers.push(...transferListOf(tile.support))
+        }
+      }
+      blocks.push({key,x,z,tile})
+      if(!full)continue
+      this.touch(key,data)
+      for(const field in metadata){
+        for(const [u,y,v,...tail] of data[field]){
+          metadata[field].push([x+u,y,z+v,...tail])
+        }
+      }
+      for(const r of data.roads)roads.push({...r,x:x+r.x,z:z+r.z})
+      for(const item of data.mapItems)mapItems.push({...item,x:x+item.x,z:z+item.z})
+      for(const [tx,tz] of data.trees)trees.push([x+tx,z+tz])
+      const sampler=data.supportCopy?createSupportSampler(data.supportCopy,x,z):null
+      fullEntries.push({x,z,compounds:data.compounds,ground36:data.ground36,sampler})
+      parts.push({key,rays:data.rays,x,z})
+    }
+
+    const landmarks=buildV3Landmarks(this.survey,a,b,fullEntries,metadata.collision)
+
+    // 164 x 164 exact terrain elevation lookup: copy cached 36x36 slices for inner 144x144 full ring,
+    // and sample the outer 10 m apron directly from finishedHeightAt!
+    const ground=new Float32Array(164*164)
+    const filled=new Uint8Array(164*164)
+    for(const {x,z,ground36} of fullEntries){
+      if(!ground36)continue
+      const gx0=Math.round(x-18+82), gz0=Math.round(z-18+82)
+      for(let lz=0;lz<TILE_SIZE;lz++){
+        const gz=gz0+lz
+        if(gz<0||gz>=164)continue
+        for(let lx=0;lx<TILE_SIZE;lx++){
+          const gx=gx0+lx
+          if(gx<0||gx>=164)continue
+          ground[gx+gz*164]=ground36[lz*TILE_SIZE+lx]
+          filled[gx+gz*164]=1
+        }
+      }
+    }
+    const originXQ=a*TILE_TICKS, originZQ=b*TILE_TICKS
+    const {root,frame}=this.survey
+    for(let gz=0;gz<164;gz++){
+      const zQ=originZQ+toQ(gz-81.5)
+      for(let gx=0;gx<164;gx++){
+        const idx=gx+gz*164
+        if(filled[idx])continue
+        const xQ=originXQ+toQ(gx-81.5)
+        const [uQ,vQ]=frame.pointToSurvey(xQ,zQ)
+        ground[idx]=finishedHeightAt(root,fromQ(uQ),fromQ(vQ))
+      }
+    }
+
+    const fields=townFields({...metadata,ground})
+    for(const values of Object.values(fields))transfers.push(values.buffer)
+
+    const rays=needRays?buildReflections(parts):null
+    if(rays)transfers.push(rays.data.buffer)
+
+    const message={
+      seed:this.seed,
+      gen:'v3',
+      a,b,
+      blocks,
+      fields,
+      rays,
+      raysPending:!needRays,
+      landmarks,
+      roads,
+      mapItems,
+      trees,
+      ...metadata,
+      travelLimit:nearRing*blockSize-2,
+    }
+    return {message,transfers}
+  }
+  buildRays(a,b){
+    const parts=[]
+    for(const address of addresses(a,b,nearRing)){
+      const {i,j,x,z,key}=address
+      let data=this.cache.get(key)
+      if(!data){
+        const generated=compileV3Tile(this.survey,i,j,true)
+        data=this.extractCachedData(generated,true).data
+        this.touch(key,data)
+      }
+      parts.push({key,rays:data.rays,x,z})
+    }
+    const rays=buildReflections(parts)
+    const transfers=rays?[rays.data.buffer]:[]
+    return {message:{kind:'rays',seed:this.seed,gen:'v3',a,b,rays},transfers}
+  }
+}

@@ -37,8 +37,22 @@ export function child(parent,role,...ids){
 }
 
 export function bits(node,role,...ids){
-  const s=child(node,role,...ids)
-  return key(s.a,'draw/'+s.b)
+  if(!node||typeof node.id!=='string'||!Number.isInteger(node.a)||!Number.isInteger(node.b))
+    throw new TypeError('Invalid parent seed node')
+  if(typeof role!=='string'||!ROLE_RE.test(role))
+    throw new RangeError(`Invalid v3 seed role: ${String(role)}`)
+  let token='s'+role.length+':'+role
+  for(let k=0;k<ids.length;k++){
+    const v=ids[k]
+    if(typeof v==='number'&&Number.isSafeInteger(v)){
+      token+='i'+(v===0?'0':String(v))+','
+    }else{
+      token+=atom(v)
+    }
+  }
+  const a=key(node.a,'a/'+token)
+  const b=key(node.b,'b/'+token)
+  return key(a,'draw/'+b)
 }
 
 export function unit(node,role,...ids){

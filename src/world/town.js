@@ -53,6 +53,9 @@ export function parseTownSeed(hash){
   const value=new URLSearchParams(hash.replace(/^#/, '')).get('seed')
   return /^\d{1,10}$/.test(value)&&Number(value)<=0xffffffff?Number(value):null
 }
+export function parseTownGen(hash){
+  return new URLSearchParams(hash.replace(/^#/, '')).get('gen')==='v3'?'v3':null
+}
 
 export function orientation(seed){
   if(!Number.isInteger(seed)||seed<0||seed>0xffffffff)throw RangeError('Expected an unsigned 32-bit town seed')

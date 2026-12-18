@@ -1,6 +1,7 @@
 import workerCode from 'virtual:town-worker'
 import {townMaps} from '../resources/town-light.js'
 import {blockSize as size} from '../world/town.js'
+import {createSupportSampler} from '../world/v3/support.js'
 
 function footing(x,z,heights){
   const step=Math.round(Math.sqrt(heights.length)),scale=step/size
@@ -14,8 +15,9 @@ function footing(x,z,heights){
 // One active window and at most one speculative request. A late result can
 // never replace a newer position or send a walker into proxy geometry.
 export class TownStream{
-  constructor(seed,needRays=true){
+  constructor(seed,needRays=true,gen=null){
     this.seed=seed
+    this.gen=gen==='v3'?'v3':null
     this.a=this.b=this.moves=0
     this.needRays=needRays
     this.requestId=0
@@ -53,25 +55,31 @@ export class TownStream{
       this.worker.onmessage=({data})=>{
         cleanup()
         if(!data||data.error)reject(Error(data?.error||'街区生成失败'))
-        else resolve(data)
+        else if(data.requestId!==requestId||data.seed!==this.seed||(data.gen??null)!==this.gen||
+          (payload.a!==undefined&&data.a!==payload.a)||(payload.b!==undefined&&data.b!==payload.b)){
+          reject(Error(`Mismatched town worker response (req ${data.requestId}/${requestId})`))
+        }else resolve(data)
       }
       this.worker.postMessage({...payload,requestId})
     })
   }
   request(a,b){
-    return this.post({kind:'build',seed:this.seed,a,b,resident:[...this.active.keys()],needRays:this.needRays})
+    return this.post({kind:'build',seed:this.seed,gen:this.gen,a,b,resident:[...this.active.keys()],needRays:this.needRays})
   }
   requestRays(view){
     if(!this.raysPending||this.busy||!this.worker)return
     const a=this.a,b=this.b
-    this.post({kind:'rays',seed:this.seed,a,b}).then(result=>{
-      if(result.a===this.a&&result.b===this.b){
+    this.post({kind:'rays',seed:this.seed,gen:this.gen,a,b}).then(result=>{
+      if(result.seed===this.seed&&(result.gen??null)===this.gen&&result.a===this.a&&result.b===this.b){
         this.raysPending=false
         view.setRays(result.rays)
       }
     },error=>{this.error=error})
   }
   accept(data){
+    if(data.seed!==this.seed||(data.gen??null)!==this.gen){
+      throw Error(`Stale or mismatched town stream response (${data.seed}/${data.gen})`)
+    }
     const next=new Map()
     data.surfaces=[]
     data.meshes=[]
@@ -81,7 +89,8 @@ export class TownStream{
       if(!tile)throw Error('Missing town block '+key)
       block.tile=tile
       next.set(key,tile)
-      if(tile.heights)data.surfaces.push(footing(x,z,tile.heights))
+      if(tile.support)data.surfaces.push(createSupportSampler(tile.support,x,z))
+      else if(tile.heights)data.surfaces.push(footing(x,z,tile.heights))
     }
     this.active=next
     this.a=data.a;this.b=data.b
@@ -105,11 +114,25 @@ export class TownStream{
     this.destination=null
     this.home=false
     if(stop?.yaw!=null){
-      walker.stop();walker.flying=false
-      walker.x=stop.x;walker.z=stop.z
-      walker.yaw=stop.yaw;walker.pitch=stop.pitch
-      walker.floorY=walker.floor(stop.x,stop.z,Infinity)
-      walker.y=walker.floorY+1.58
+      const fy=walker.floor(stop.x,stop.z,Infinity)
+      if(Number.isFinite(fy)){
+        const [rx,ry,rz]=walker.resolve(stop.x,stop.z,fy)
+        if(Number.isFinite(ry)){
+          walker.stop();walker.flying=false
+          walker.x=rx;walker.z=rz
+          walker.yaw=stop.yaw;walker.pitch=stop.pitch
+          walker.floorY=ry
+          walker.y=walker.floorY+1.58
+        }else if(this.landmarks.length){
+          walker.go(0)
+        }else{
+          walker.stop();walker.flying=false
+        }
+      }else if(this.landmarks.length){
+        walker.go(0)
+      }else{
+        walker.stop();walker.flying=false
+      }
     }else if(this.landmarks.length){
       walker.go(0)
     }else{

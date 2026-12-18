@@ -35,18 +35,48 @@ function evalScalarHeight(root,U,V,geo,ws){
     valleyY=B
   }
 
-  // Broad sweeping mountain ranges: smoothly blend scalar ridge fields of the 4 fixed-orientation knots!
-  const p=smooth((ws.minSaddleDist-30)/180)
-  let ridgeH=0
-  for(const knot of geo.knots){
-    if(knot.w>0)ridgeH+=knot.w*knot.rangeAmp*knotRidgeF(root,U,V,knot)
-  }
-  const R=7.5+eta+p*ridgeH
-
   // Seamless blend across gap (at equidistant boundary d >= 536, S((d-208)/222) === 1 exactly).
   const tRange=smooth((ws.d-208)/222)
-  const bedY=mix(valleyY,R,tRange)
+  const p=tRange>0?smooth((ws.minSaddleDist-30)/180):0
+  let ridgeH=0
+  if(tRange>0&&p>0){
+    for(const knot of geo.knots){
+      if(knot.w>0)ridgeH+=knot.w*knot.rangeAmp*knotRidgeF(root,U,V,knot)
+    }
+  }
+  const R=7.5+eta+p*ridgeH
+  const bedY=tRange===0?valleyY:tRange===1?R:mix(valleyY,R,tRange)
   return {bedY,valleyY,rangeY:R,tRange}
+}
+
+// Fast single-point L0 scalar height & wetness query (bit-identical to baseAt().bedY, 9x fewer evaluations!).
+export function heightAt(root,U,V){
+  const geo=geologyAt(root,U,V)
+  const ws=watershedAt(root,U,V)
+  const {bedY,tRange}=evalScalarHeight(root,U,V,geo,ws)
+  const wet=bedY<=ws.stageY+1e-4&&ws.d<=ws.halfW+0.5
+  return {bedY,stageY:ws.stageY,wet,floodY:ws.stageY+0.65,tRange,geo,ws}
+}
+
+// Fast 5-tap L0 terrain & ecology query (skips grad2 when callers only need grad12/exposure/soilDepth).
+export function slopeAt(root,U,V){
+  const geo=geologyAt(root,U,V)
+  const ws=watershedAt(root,U,V)
+  const {bedY,tRange}=evalScalarHeight(root,U,V,geo,ws)
+  const hAt=(u,v)=>{
+    const g=geologyAt(root,u,v), w=watershedAt(root,u,v)
+    return evalScalarHeight(root,u,v,g,w).bedY
+  }
+  const hxP12=hAt(U+12,V), hxM12=hAt(U-12,V), hzP12=hAt(U,V+12), hzM12=hAt(U,V-12)
+  const gx12=(hxP12-hxM12)/24, gz12=(hzP12-hzM12)/24
+  const grad12=Math.hypot(gx12,gz12)
+  const curvature=(hxP12+hxM12+hzP12+hzM12-4*bedY)/144
+  const wet=bedY<=ws.stageY+1e-4&&ws.d<=ws.halfW+0.5
+  const floodY=ws.stageY+0.65
+  const exposure=clamp(smooth((grad12-0.25)/0.35)*0.65+smooth(curvature*35)*0.35+tRange*0.2*geo.hardness,0,1)
+  const soilDepth=clamp((1.15-0.85*exposure)*(1-0.4*geo.hardness)+(wet?0.3:0),0.05,1.8)
+  const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.d/90)-0.3*exposure-0.25*smooth(grad12/0.5),0,1)
+  return {bedY,stageY:ws.stageY,wet,reachId:ws.reachId,floodY,grad12,curvature,hardness:geo.hardness,soilDepth,moisture,exposure,rock:geo.rock,tRange}
 }
 
 export function baseAt(root,U,V){
