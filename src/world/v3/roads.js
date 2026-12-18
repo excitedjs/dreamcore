@@ -102,8 +102,18 @@ export function bridgesInBounds(root,uMin,uMax,vMin,vMax){
   return out
 }
 
+// Shared suppression test: suppress any urban cross street whose carriageway+sidewalk envelope collides with
+// a nearby N-S saddle pass trunk (|su - us| < 12 m). Used identically by ribbons, junctions, & roadAt()!
+function isCrossSuppressedByTrunk(root,j,su){
+  const k=floorDiv(Math.floor(su),P)
+  for(let kk=k-1;kk<=k+1;kk++){
+    if(Math.abs(su-gapSaddleU(root,kk,j))<12.0)return true
+  }
+  return false
+}
+
 // Enumerate exact continuous road ribbons + shared-rail junction patches intersecting [uMin, uMax] x [vMin, vMax].
-// Every junction shares BIT-IDENTICAL outer-rail vertices with trunk/ew & urban/back -> 0 mm gap, 0 mm overlap!
+// Every junction shares BIT-IDENTICAL outer-rail vertices with trunk/ew, trunk/ns & urban/back -> 0 mm gap, 0 mm overlap, 0 T-junctions!
 export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
   const ribbons=[], junctions=[]
   const k0=floorDiv(Math.floor(uMin),P)-1, k1=floorDiv(Math.floor(uMax),P)+1
@@ -119,6 +129,7 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       const c=countyPlan(root,kk,j)
       const spanU=Math.max(72,Math.floor((c.coreRadiusU-12)/72)*72)
       for(let su=c.seatU-spanU;su<=c.seatU+spanU;su+=72){
+        if(isCrossSuppressedByTrunk(root,j,su))continue
         juncs.push({u:su,side:1,hw:2.8,swHw:4.2,backSide:-1})
       }
     }
@@ -199,7 +210,8 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
     }
   }
 
-  // 2. N-S Saddle Pass Trunks: exact shared-rail junction patches at BOTH E-W trunk ends + exact bridge abutment endpoints!
+  // 2. N-S Saddle Pass Trunks: exact shared-rail junction patches at BOTH E-W trunk ends + exact shared knots at crossing back streets!
+  const nsNorthByKey=new Map()
   for(let gRow=j0-1;gRow<=j1;gRow++){
     for(let kk=k0;kk<=k1;kk++){
       const us=gapSaddleU(root,kk,gRow)
@@ -227,6 +239,16 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
         return jDist<12?mix(trunkShelfY(root,ws.j,us),sp.y,smooth(jDist/12)):sp.y
       }
 
+      // Insert mandatory V knots where ANY crossing county back street meets west (uL) or east (uR) trunk rails -> 0 T-junctions!
+      const nsNorthExtraV=[]
+      for(let kkC=k0;kkC<=k1;kkC++){
+        const cc=countyPlan(root,kkC,gRow)
+        const spU=Math.max(72,Math.floor((cc.coreRadiusU-12)/72)*72)
+        if(us<cc.seatU-spU-12||us>cc.seatU+spU+12)continue
+        const vW=valleyAxisV(root,gRow,uL)+BACK_V, vE=valleyAxisV(root,gRow,uR)+BACK_V
+        nsNorthExtraV.push(vW-2.6,vW+2.6,vE-2.6,vE+2.6)
+      }
+
       // Emit exact shared-rail junction patches at BOTH ends!
       if(railLo.length>=2&&vStopLo>=vMin-12&&Math.min(...railLo.map(p=>p.v))<=vMax+12){
         junctions.push({kind:'trunk',rail:railLo,stopL:{u:uL,v:vStopLo,y:nsYAt(vStopLo)},stopR:{u:uR,v:vStopLo,y:nsYAt(vStopLo)}})
@@ -236,15 +258,16 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       }
 
       for(const [segId,segA,segB] of [['north',vStopLo,br0],['south',br1,vStopHi]]){
-        const vs=globalStations(segA,segB,STEP,vMin-12,vMax+12)
+        const vs=globalStations(segA,segB,STEP,vMin-12,vMax+12,segId==='north'?nsNorthExtraV:[])
         if(vs.length<2)continue
         const pts=vs.map(v=>({u:us,v,y:nsYAt(v),nx:1,nv:0,halfW:3.4,isUrban:false}))
         ribbons.push({id:`trunk/ns/${kk}/${gRow}/${segId}`,kind:'trunk',axis:'ns',pts})
+        if(segId==='north')nsNorthByKey.set(`${kk},${gRow}`,pts)
       }
     }
   }
 
-  // 3. County Urban Streets: back street (extended +/-2.8m to cover terminal elbows!) + cross streets with exact shared-rail junction patches!
+  // 3. County Urban Streets: back street (split cleanly at saddle trunks with bit-exact shared trunk vertices!) + cross streets!
   for(let j=j0;j<=j1;j++){
     const juncs=crossJunctionsForRow(j)
     const ewRib=ewRibbonsByRow.get(j)
@@ -256,22 +279,91 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       const vRef=valleyAxisV(root,j,c.seatU)
       if(vRef+BACK_V+50<vMin||vRef+SHELF_V-50>vMax)continue
 
-      // Insert exact junction rail knots on urban/back & extend +/-3.2 m to cover both terminal elbows cleanly!
+      // Collect any N-S saddle pass trunks cutting across this county's back street so back-street asphalt & sidewalks
+      // split cleanly at the trunk's exact west/east rails (0 mm overlap, 0 mm sidewalk crossing, 0 T-junctions!).
+      const bMinU=solveUForRailX(backStation,j,-1,u0-2.8)-0.4
+      const bMaxU=solveUForRailX(backStation,j,-1,u1+2.8)+0.4
+      const backJuncs=[...juncs]
+      const trunkCuts=[]
+      for(let kkT=k0;kkT<=k1;kkT++){
+        const usT=gapSaddleU(root,kkT,j)
+        if(usT+5<bMinU||usT-5>bMaxU)continue
+        const uEndW=Math.min(solveUForRailX(backStation,j,-1,usT-3.4),solveUForRailX(backStation,j,1,usT-3.4))-0.8
+        const uStartE=Math.max(solveUForRailX(backStation,j,-1,usT+3.4),solveUForRailX(backStation,j,1,usT+3.4))+0.8
+        trunkCuts.push({kkT,us:usT,uEndW,uStartE})
+        backJuncs.push({u:usT,hw:3.4,swHw:4.8,side:0,backSide:0})
+      }
+      trunkCuts.sort((a,b)=>a.us-b.us)
+
+      // Helper building the EXACT shared-station rail chain along trunk edge uEdge in [vN, vS] -> 0 T-junctions!
+      const collectTrunkRail=(kkT,usT,uEdge,vN,vS)=>{
+        const nsPts=nsNorthByKey.get(`${kkT},${j}`)
+        if(nsPts){
+          const chain=[]
+          for(const p of nsPts){
+            if(p.v>=vN-0.01&&p.v<=vS+0.01)chain.push({u:uEdge,v:p.v,y:p.y})
+          }
+          if(chain.length>=2)return chain
+        }
+        const yAt=v=>{
+          const ws=watershedAt(root,usT,v), sp=saddlePassY(root,ws.j,usT,v)
+          return sp.y
+        }
+        return [{u:uEdge,v:vN,y:yAt(vN)},{u:uEdge,v:vS,y:yAt(vS)}]
+      }
+
+      // Split urban/back into disjoint segments strictly outside [uEndW, uStartE] of any crossing saddle trunk!
+      const segs=[]
+      let curA=bMinU
+      for(const tc of trunkCuts){
+        if(tc.uEndW>curA+1.5)segs.push([curA,tc.uEndW])
+        // Emit exact shared-rail aperture patches bridging west/east back-street ends to the N-S trunk rails!
+        if(tc.uEndW>=bMinU+0.5&&tc.us-3.4>=uMin-12&&tc.uEndW<=uMax+12){
+          const stW=backStation(j,tc.uEndW)
+          const vN=valleyAxisV(root,j,tc.us-3.4)+BACK_V-2.6, vS=valleyAxisV(root,j,tc.us-3.4)+BACK_V+2.6
+          junctions.push({
+            kind:'lane',
+            rail:collectTrunkRail(tc.kkT,tc.us,tc.us-3.4,vN,vS),
+            stopL:{u:stW.u-stW.nx*2.6,v:stW.v-stW.nv*2.6,y:stW.y},
+            stopR:{u:stW.u+stW.nx*2.6,v:stW.v+stW.nv*2.6,y:stW.y},
+          })
+        }
+        if(tc.uStartE<=bMaxU-0.5&&tc.uStartE>=uMin-12&&tc.us+3.4<=uMax+12){
+          const stE=backStation(j,tc.uStartE)
+          const vN=valleyAxisV(root,j,tc.us+3.4)+BACK_V-2.6, vS=valleyAxisV(root,j,tc.us+3.4)+BACK_V+2.6
+          junctions.push({
+            kind:'lane',
+            rail:collectTrunkRail(tc.kkT,tc.us,tc.us+3.4,vN,vS),
+            stopL:{u:stE.u-stE.nx*2.6,v:stE.v-stE.nv*2.6,y:stE.y},
+            stopR:{u:stE.u+stE.nx*2.6,v:stE.v+stE.nv*2.6,y:stE.y},
+          })
+        }
+        curA=Math.max(curA,tc.uStartE)
+      }
+      if(bMaxU>curA+1.5)segs.push([curA,bMaxU])
+
+      // Insert exact junction rail knots on each urban/back segment (excluding suppressed cross streets)!
       const backExtraU=[]
       for(let su=u0;su<=u1;su+=72){
+        if(isCrossSuppressedByTrunk(root,j,su))continue
         backExtraU.push(solveUForRailX(backStation,j,-1,su-2.8))
         backExtraU.push(solveUForRailX(backStation,j,-1,su+2.8))
       }
-      const bMinU=solveUForRailX(backStation,j,-1,u0-2.8)-0.4
-      const bMaxU=solveUForRailX(backStation,j,-1,u1+2.8)+0.4
-      const usList=globalStations(bMinU,bMaxU,STEP,uMin-14,uMax+14,backExtraU)
-      const backPts=usList.map(u=>backStation(j,u))
-      if(backPts.length>=2){
-        ribbons.push({id:`urban/back/${kk}/${j}`,kind:'lane',axis:'back',juncs,pts:backPts})
+      const allBackPts=[]
+      for(let si=0;si<segs.length;si++){
+        const [sA,sB]=segs[si]
+        const usList=globalStations(sA,sB,STEP,uMin-14,uMax+14,backExtraU)
+        const segPts=usList.map(u=>backStation(j,u))
+        if(segPts.length>=2){
+          ribbons.push({id:`urban/back/${kk}/${j}${si?`/${si}`:''}`,kind:'lane',axis:'back',juncs:backJuncs,pts:segPts})
+          allBackPts.push(...segPts)
+        }
       }
+      const backPts=allBackPts
 
-      // Cross streets with exact shared-rail aperture patches at BOTH E-W trunk and back street!
+      // Cross streets with exact shared-rail aperture patches at BOTH E-W trunk and back street (suppressed near saddle trunks)!
       for(let su=u0;su<=u1;su+=72){
+        if(isCrossSuppressedByTrunk(root,j,su))continue
         if(su+6<uMin||su-6>uMax)continue
         const uL=su-2.8, uR=su+2.8
         const railLo=ewRib?collectRailChain(ewStation,j,1,uL,uR,ewRib.pts):[]
@@ -381,7 +473,7 @@ export function roadAt(root,U,V){
       if(Math.abs(m*72)<=spanU){
         const streetU=c.seatU+m*72
         const dS=Math.abs(U-streetU)
-        if(dS<11){
+        if(dS<11&&!isCrossSuppressedByTrunk(root,j,streetU)){
           const yS=ws.stageY+1.8+0.006*vFromRiver
           consider({
             kind:'lane',dist:dS,halfW:2.8,shoulderW:8.8,roadY:yS,

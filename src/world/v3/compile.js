@@ -21,13 +21,13 @@ import {valleyAxisV} from './watershed.js'
 import {heightAt} from './terrain.js'
 import {smooth,mix} from './geology.js'
 import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
-import {compoundsInBounds} from './zoning.js'
+import {compoundsInBounds,isUrbanPavedAt} from './zoning.js'
 import {ecologyInBounds} from './ecology.js'
 import {buildCompoundSpec} from './programs/spec.js'
 import {emitEstateCompound} from './programs/estate.js'
-import {emitCommerceCompound} from './programs/commerce.js'
-import {emitCivicCompound} from './programs/civic.js'
-import {emitUrbanStreetlife} from './streetlife.js'
+import {emitCommerceCompound,commerceShopLayouts} from './programs/commerce.js'
+import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
+import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
 
 const GRID_N=12                  // 12 x 12 cells of 3 m each (3072 ticks/cell)
 const STEP_Q=TILE_TICKS/GRID_N   // 3072 ticks = 3.0 m exact
@@ -176,12 +176,15 @@ function splitWetDryTri(va,vb,vc){
 }
 
 // Natural continuous terrain shading (zero horizontal banding, zero M.stone waffle grid on hillsides!).
-function terrainCellStyle(role,base){
+function terrainCellStyle(role,base,urbanPaved=false){
   if(role==='riverbed')return {col:0x5b5547,mat:M.soil,fx:0}
   if(role==='rock'){
     const pal=ROCK_COLORS[base.rock]??ROCK_COLORS.limestone
     const col=mixColor(pal[1],pal[0],clamp(base.exposure,0,1))
     return {col,mat:M.soil,fx:0}
+  }
+  if(urbanPaved&&base.grad12<=0.14){
+    return {col:0x838077,mat:M.paving,fx:FX.wet}
   }
   const dryEarth=0x82785e
   const lushGrass=0x5d723b
@@ -227,66 +230,12 @@ function emitRockOutcrop(lx,y,lz,rk,proxy){
   }))
 }
 
-// Rich organic multi-cluster woodland tree for mountain flanks & groves (~320 tris, firmly grounded!).
-// NOTE: geometry.js::column(x, y, z, r, h) takes BASE-Y (extends from y to y + h)!
+// Real organic forked-limb + bladeLeaf() woodland & proxy trees (ZERO polygonal "Red Alert" cones!!).
 function emitWoodlandTree(lx,y,lz,tr){
-  const h=tr.height, r=Math.max(1.6,h*0.28*tr.width)
-  const colBase=tr.species==='willow'?0x566c3a:tr.species==='poplar'?0x4c6236:0x475e33
-  const colBark=tr.species==='poplar'?0x887e6b:0x665645
-  seeded(tr.seed,()=>local(lx,y,lz,rand(0,TAU),()=>{
-    // Trunk starts 0.35 m below local ground and rises cleanly into lower crown!
-    column(0,-0.35,0,Math.max(0.14,h*0.024),h*0.66+0.35,colBark,M.wood,7)
-    solid(0,1.2,0,0.42,2.6,0.42)
-    const lobes=[
-      [0,h*0.84,0,r*0.78,h*0.24],
-      [r*0.42,h*0.66,r*0.18,r*0.62,h*0.20],
-      [-r*0.38,h*0.68,r*0.28,r*0.60,h*0.19],
-      [r*0.15,h*0.62,-r*0.42,r*0.58,h*0.19],
-      [-r*0.25,h*0.56,-r*0.30,r*0.52,h*0.17],
-      [r*0.28,h*0.76,-r*0.18,r*0.50,h*0.18],
-      [-r*0.20,h*0.78,r*0.10,r*0.48,h*0.17],
-    ]
-    for(const [cx,cy,cz,lr,lh] of lobes){
-      const sides=6
-      const top=[cx+rand(-0.15,0.15),cy+lh,cz+rand(-0.15,0.15)]
-      const bot=[cx,cy-lh*0.65,cz]
-      const ring=[]
-      for(let k=0;k<sides;k++){
-        const a=k*TAU/sides+rand(-0.18,0.18), rad=lr*rand(0.84,1.16)
-        ring.push([cx+Math.cos(a)*rad,cy+rand(-lh*0.18,lh*0.18),cz+Math.sin(a)*rad])
-      }
-      const cHi=vary(colBase,rand(0.95,1.14)), cLo=vary(mixColor(colBase,0x27361d,0.34),rand(0.9,1.08))
-      for(let k=0;k<sides;k++){
-        const n=(k+1)%sides
-        triangle(ring[n],ring[k],top,cHi,M.moss)
-        triangle(ring[k],ring[n],bot,cLo,M.moss)
-      }
-    }
-  }))
+  emitOrganicTree(lx,y,lz,tr.seed,true,{species:tr.species,height:tr.height,spread:tr.width})
 }
-
-// Soft rounded multi-tier proxy canopy (~22 tris, grounded cleanly into terrain!).
 function emitProxyTree(lx,y,lz,tr){
-  const h=tr.height, r=Math.max(1.5,h*0.26*tr.width)
-  const colCrown=tr.species==='willow'?0x566c3a:tr.species==='poplar'?0x4d6436:0x4a6134
-  const colShade=mixColor(colCrown,0x2e3e22,0.28)
-  local(lx,y,lz,0,()=>{
-    box(0,h*0.28-0.15,0,0.28,h*0.56+0.3,0.28,0x675847,M.wood)
-    const apex=[0,h*1.02,0], mid=[], bot=[]
-    const sides=5
-    for(let k=0;k<sides;k++){
-      const a=k*TAU/sides+(tr.seed%7)*0.4
-      const ca=Math.cos(a), sa=Math.sin(a)
-      mid.push([ca*r,h*0.74,sa*r])
-      bot.push([ca*r*0.78,h*0.48,sa*r*0.78])
-    }
-    for(let k=0;k<sides;k++){
-      const n=(k+1)%sides
-      triangle(mid[n],mid[k],apex,colCrown,M.moss)
-      triangle(bot[n],bot[k],mid[k],colShade,M.moss)
-      triangle(bot[n],mid[k],mid[n],colShade,M.moss)
-    }
-  })
+  emitOrganicTree(lx,y,lz,tr.seed,false,{species:tr.species,height:tr.height,spread:tr.width})
 }
 
 // Extract the EXACT structural collision & walkable level descriptors for a PROXY-owned compound overhanging
@@ -414,18 +363,48 @@ function extractProxyPropSolids(comp,spec){
   const {collision}=extractCompoundPhysics(comp,spec,0)
   const out=[]
   const k=spec.kind
-  const slabX=k==='estate'?(spec.layout==='staggeredYard'?1.4:spec.layout==='workUnitCourt'?-1.2:0):0
+  const padW=comp.w??24.0, padD=comp.d??20.4
+  const slabX=k==='estate'?(padW<21.5?0:(spec.layout==='staggeredYard'?1.4:spec.layout==='workUnitCourt'?-1.2:0)):0
   const slabHalfW=k==='estate'?spec.building.slots*1.8:0
   const slabHalfD=k==='estate'?spec.building.depth*0.5:0
+  const estSlabZ=padD<19.0?-2.3:-3.2
+  const shopLayouts=(k==='commerce'||k==='market')?commerceShopLayouts(comp,spec).layouts:null
+  const cottageLayouts=k==='hamlet'?hamletCottageLayouts(comp,spec):null
+  // Transform a compound-local OBB [sx,sz,hx,hz,c,s] into a sub-building local frame (ox,oz,yaw) and return its local AABB half-extents.
+  const inLocalFrame=(sx,sz,hx,hz,c,s,ox,oz,yaw)=>{
+    const cy=Math.cos(yaw), sy=Math.sin(yaw)
+    const dx=sx-ox, dz=sz-oz
+    const lx=dx*cy-dz*sy, lz=dx*sy+dz*cy
+    const rc=c*cy+s*sy, rs=s*cy-c*sy
+    return {lx,lz,ex:Math.abs(rc)*hx+Math.abs(rs)*hz,ez:Math.abs(rs)*hx+Math.abs(rc)*hz}
+  }
   for(const boxArr of collision){
     const [sx,sy,sz,hx,hy,hz,c,s]=boxArr
     const ex=Math.abs(c)*hx+Math.abs(s)*hz
     const ez=Math.abs(s)*hx+Math.abs(c)*hz
+    // Skip organic courtyard tree trunks (hx=0.21, hy=1.2, hz=0.21) already rendered identically by emitOrganicTree!
+    if(Math.abs(hx-0.21)<0.02&&Math.abs(hy-1.2)<0.05&&Math.abs(hz-0.21)<0.02)continue
     if(k==='estate'){
-      const insideSlab=(sx-ex>=slabX-slabHalfW-0.02)&&(sx+ex<=slabX+slabHalfW+0.02)&&(sz-ez>=-3.4-slabHalfD-0.02)&&(sz+ez<=-3.4+slabHalfD+0.02)
-      if(insideSlab)continue
-    }else if(k==='commerce'||k==='market'){
-      if(sz+ez<=-0.16)continue
+      const insideSlab=(sx-ex>=slabX-slabHalfW-0.02)&&(sx+ex<=slabX+slabHalfW+0.02)&&(sz-ez>=estSlabZ-slabHalfD-0.02)&&(sz+ez<=estSlabZ+slabHalfD+0.02)
+      const onPerimWall=(Math.abs(Math.abs(sx)-(padW*0.5-0.18))<0.15&&ex<0.35)||(Math.abs(sz-(-padD*0.5+0.18))<0.15&&ez<0.35)
+      if(insideSlab||onPerimWall)continue
+    }else if(k==='market'||k==='commerce'){
+      // Check upper-floor shop volume in EACH shop's exact rotated (sx, sz, syaw) frame!
+      // NEVER skip ground-floor shop solids (sy-hy < padY+2.74) because proxy omits ground-floor cores so open shop bays & walls match 1:1!
+      let covered=false
+      if(sy-hy>=comp.padY+2.72){
+        for(const sh of shopLayouts){
+          const lf=inLocalFrame(sx,sz,hx,hz,c,s,sh.sx,sh.sz,sh.syaw)
+          if(Math.abs(lf.lx)+lf.ex<=sh.w*0.5+0.02&&Math.abs(lf.lz)+lf.ez<=3.54){covered=true;break}
+        }
+      }
+      // Commerce rear pitched-roof annex (-4.4,-5.2, 8.2x4.6) & rear brickStores (4.8,-5.26, 8.62x3.88) are rendered in proxy!
+      if(!covered&&k==='commerce'){
+        const inAnnex=(sx-ex>=-8.55&&sx+ex<=-0.25&&sz-ez>=-7.55&&sz+ez<=-2.85&&sy+hy<=comp.padY+3.1)
+        const inStore=(sx-ex>=0.40&&sx+ex<=9.20&&sz-ez>=-7.25&&sz+ez<=-3.28&&sy+hy<=comp.padY+2.35)
+        if(inAnnex||inStore)covered=true
+      }
+      if(covered)continue
     }else if(k==='hospital'){
       if(sz+ez<=-1.8+5.52&&Math.abs(sx)+ex<=10.52)continue
     }else if(k==='cinema'){
@@ -441,16 +420,24 @@ function extractProxyPropSolids(comp,spec){
     }else if(k==='civicShop'){
       if(sz+ez<=-1.2+4.82&&Math.abs(sx)+ex<=10.82)continue
     }else if(k==='park'){
-      const inWall=(sz-ez>=9.2)
-      const inBed1=(Math.abs(sx+6.2)+ex<=2.3&&Math.abs(sz-4.8)+ez<=1.4)
-      const inBed2=(Math.abs(sx-6.2)+ex<=2.3&&Math.abs(sz+4.6)+ez<=1.4)
-      // Skip only the 4 pavilion corner columns already rendered by parkPavilion({},true); KEEP the 2 side benches!
+      const wallZ=padD*0.5-0.4
+      const inWall=(sz-ez>=wallZ-0.4)
+      const fz1=padD<19.0?3.8:4.8
+      const inBed1=(Math.abs(sx+6.2)+ex<=2.3&&Math.abs(sz-fz1)+ez<=1.35)
+      const inBed2=(Math.abs(sx-6.2)+ex<=2.3&&Math.abs(sz+4.2)+ez<=1.35)
       const inPavCol=(ex<=0.25&&ez<=0.25&&Math.abs(sx)<2.2&&sz>-4.0&&sz<0.4)
       if(inWall||inBed1||inBed2||inPavCol)continue
     }else if(k==='factory'){
-      if(sz+ez<=-2.0+6.22&&Math.abs(sx)+ex<=10.65)continue
+      if(sz+ez<=-2.0+6.35&&Math.abs(sx)+ex<=10.75)continue
     }else if(k==='hamlet'){
-      if(sz+ez<=-1.6+2.82&&Math.abs(sx)+ex<=spec.width*0.5+0.05)continue
+      let covered=false
+      for(const ct of cottageLayouts){
+        const lf=inLocalFrame(sx,sz,hx,hz,c,s,ct.cx,ct.cz,ct.cyaw)
+        const inLower=(Math.abs(lf.lx)+lf.ex<=ct.w*0.5+0.04&&Math.abs(lf.lz)+lf.ez<=2.79&&sy+hy<=comp.padY+ct.h+0.06)
+        const inUpper=ct.tall&&(lf.lx-lf.ex>=ct.offset-ct.upper*0.5-0.04&&lf.lx+lf.ex<=ct.offset+ct.upper*0.5+0.04&&Math.abs(lf.lz)+lf.ez<=2.79&&sy-hy>=comp.padY+ct.h-0.08&&sy+hy<=comp.padY+ct.eaves+0.08)
+        if(inLower||inUpper){covered=true;break}
+      }
+      if(covered)continue
     }
     out.push(boxArr)
   }
@@ -666,7 +653,8 @@ export function compileV3Tile(survey,i,j,full=true){
         }
         const {dry,wet}=splitWetDryTri(va,vb,vc)
         const dryRole=(baseMid.grad12>0.38||baseMid.exposure>0.58)?'rock':'natural'
-        const stDry=terrainCellStyle(dryRole,baseMid)
+        const midU=(va.u+vb.u+vc.u)/3, midV=(va.v+vb.v+vc.v)/3
+        const stDry=terrainCellStyle(dryRole,baseMid,isUrbanPavedAt(root,midU,midV))
         const stBed=terrainCellStyle('riverbed',baseMid)
 
         for(const [d0,d1,d2] of dry){
@@ -701,7 +689,7 @@ export function compileV3Tile(survey,i,j,full=true){
     if(!rib.juncs)return false
     const u0=Math.min(pA.u,pB.u), u1=Math.max(pA.u,pB.u)
     for(const jn of rib.juncs){
-      const matchSide=rib.axis==='back'?(jn.backSide===side):(jn.side===side)
+      const matchSide=rib.axis==='back'?(jn.backSide===0||jn.backSide===side):(jn.side===0||jn.side===side)
       if(!matchSide)continue
       const pad=jn.swHw??jn.hw
       if(jn.u+pad>u0&&jn.u-pad<u1)return true
@@ -932,8 +920,8 @@ export function compileV3Tile(survey,i,j,full=true){
       }
     }
   }
-  // Emit urban streetscape (full detail + matching proxy utility poles so overhead wires never dangle!).
-  emitUrbanStreetlife(survey,bounds,ribbons,full)
+  // Emit urban streetscape (full detail + matching proxy utility poles & sightline-clear street trees!).
+  emitUrbanStreetlife(survey,bounds,ribbons,full,compoundsAll)
 
   // 3e. Globally Addressed Ecology with hard detail-byte reservation (<= 5 MiB including 65*verts+indexBytes!).
   // Tiles hosting rich Dongfeng compounds reserve their detail budget for buildings & streetlife first.
@@ -986,9 +974,33 @@ export function compileV3Tile(survey,i,j,full=true){
 
   let rays=null, ground36=null
   if(full){
-    const raw=rayPrimitives({meshes},16384)
-    const count=Math.min(raw.count,MAX_TILE_RAYS)
-    rays={words:raw.words.slice(0,count*16),bounds:raw.bounds.slice(0,count*6),count}
+    // Prioritize structural non-foliage base meshes FIRST; if raw primitives exceed MAX_TILE_RAYS,
+    // select the MAX_TILE_RAYS largest-area primitives so NO large wall/roof/facade is EVER dropped by tiny trim fittings!
+    const structMeshes=meshes.filter(m=>!m.detail&&m.data[12]!==FX.foliage)
+    const extraMeshes=[...meshes.filter(m=>!m.detail&&m.data[12]===FX.foliage),...meshes.filter(m=>m.detail)]
+    const rawS=rayPrimitives({meshes:structMeshes},16384)
+    if(rawS.count>MAX_TILE_RAYS){
+      const idxs=new Int32Array(rawS.count)
+      const areas=new Float32Array(rawS.count)
+      const b=rawS.bounds
+      for(let p=0;p<rawS.count;p++){
+        idxs[p]=p
+        const dx=b[p*6+3]-b[p*6], dy=b[p*6+4]-b[p*6+1], dz=b[p*6+5]-b[p*6+2]
+        areas[p]=dx*dy+dy*dz+dz*dx
+      }
+      idxs.sort((a,b)=>areas[b]-areas[a])
+      const words=new Uint32Array(MAX_TILE_RAYS*16), bounds=new Float32Array(MAX_TILE_RAYS*6)
+      for(let k=0;k<MAX_TILE_RAYS;k++){
+        const src=idxs[k]
+        words.set(rawS.words.subarray(src*16,src*16+16),k*16)
+        bounds.set(rawS.bounds.subarray(src*6,src*6+6),k*6)
+      }
+      rays={words,bounds,count:MAX_TILE_RAYS}
+    }else{
+      const raw=rayPrimitives({meshes:[...structMeshes,...extraMeshes]},16384)
+      const count=Math.min(raw.count,MAX_TILE_RAYS)
+      rays={words:raw.words.slice(0,count*16),bounds:raw.bounds.slice(0,count*6),count}
+    }
     // Exact 36x36 per-metre ground slice sampled DIRECTLY from createSupportSampler at exact metre centers (-17.5 + k)!
     ground36=new Float32Array(TILE_SIZE*TILE_SIZE)
     const exactSampler=createSupportSampler(support,0,0)

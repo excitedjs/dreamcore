@@ -105,7 +105,7 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       cohortName:COHORT_NAMES[family],
       layout,
       building:{id:b0.id,seed:b0.a,slots,levels,depth,unitNum,wings},
-      entry:{standX:0,standZ:13.2,lookX:0,lookZ:4.0,lookY:3.2},
+      entry:{standX:0,standZ:(comp.d??20.4)*0.5+3.0,lookX:0,lookZ:4.0,lookY:3.2},
       props:{
         gate:{id:gateNode.id,seed:gateNode.a,plate:`estate${stemIdx}`,family},
         hasBikeShed:unit(shedNode,'on',0)<0.82,
@@ -174,25 +174,37 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     }
     const pool=programPools[prog.id]??programPools.neighborhood
     const shops=[]
+    // 2 tight shoulder-to-shoulder highStreet storefronts per 20 m Dongfeng lot (= 6 continuous storefronts per 72 m block!)
+    // with authentic Dongfeng organic depth stagger (+-0.45 m) & yaw micro-jitter (+-0.03 rad) like streets.js!
+    const shopCount=2
     const baseSlot=bits(frontZone,'slotBase',0)%pool.length
     const strideSlot=1+(bits(frontZone,'slotStep',0)%(pool.length-1))
-    for(let s=0;s<2;s++){
+    const usedSigns=new Set()
+    for(let s=0;s<shopCount;s++){
       const bNode=rec(child(frontZone,'building',s))
       const uNode=rec(child(bNode,'unit','shop',0))
-      const t=comp.kind==='market'
-        ?marketPairs[bits(frontZone,'mp',0)%marketPairs.length][s]
-        :pool[(baseSlot+s*strideSlot)%pool.length]
+      let t
+      if(comp.kind==='market'){
+        t=marketPairs[bits(frontZone,'mp',0)%marketPairs.length][s]
+      }else{
+        let idx=(baseSlot+s*strideSlot)%pool.length
+        while(usedSigns.has(pool[idx].sign))idx=(idx+1)%pool.length
+        t=pool[idx]
+        usedSigns.add(t.sign)
+      }
       const signNode=rec(child(uNode,'fixture','sign',0))
       const wearNode=rec(child(signNode,'detail','wear',0))
       shops.push({
         id:bNode.id,
         seed:bNode.a,
-        width:9.2+unit(bNode,'w',0)*1.4,
-        levels:Math.min(3,Math.max(1,t.levels)),
+        width:comp.kind==='commerce'?(8.8+unit(bNode,'w',0)*0.9):(9.0+unit(bNode,'w',0)*0.8),
+        levels:Math.min(4,Math.max(2,t.levels+(unit(bNode,'lv',0)<0.38?1:0))),
         style:t.style,
         sign:t.sign,
         variant:t.variant,
         family,
+        dz:(unit(bNode,'dz',0)-0.5)*0.85,
+        dyaw:(unit(bNode,'dy',0)-0.5)*0.055,
         wear:unit(wearNode,'v',0),
       })
     }
@@ -300,7 +312,7 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       plateId:'parkGate',
       shortLabel:'街心公园',
       variant,
-      entry:{standX:0,standZ:13.6,lookX:0,lookZ:4.0,lookY:2.6},
+      entry:{standX:0,standZ:(comp.d??20.4)*0.5+3.0,lookX:0,lookZ:2.0,lookY:2.6},
       seed:courtZone.a,
       trace,
     }

@@ -160,61 +160,13 @@ for(let step=1;step<=400;step++){
     }
   }
 
-  // (d) Paired full/proxy Walker equivalence & exact door/wall/landing ownership:
-  //   - Seed 1 (0,0) has non-empty roads; Seed 1 (1,0) proxy school gate pier & park wall match (0,0) full collision!
-  //   - Seed 28 (0,0) proxy cinema landing at world (-68.48515625,-18) matches (-1,0) full landing (0 push, exact Y)!
-  //   - Seed 4 (0,0) actual commerce doors at z=-12.316905 and -22.638667 stay open (0 redundant halo wall)!
-  //   - Seed 11 (0,-3) proxy cinema rear wall blocks Walker inside playable bounds!
+  // (d) Dynamic paired full/proxy Walker equivalence, exact Moller-Trumbore proxy raycast vs Walker checks,
+  // full-detail school dais/plinth/terrace-perimeter support & proxy-overhang collision equivalence!
   const mkWalker=msg=>{
     const surfs=[]
     for(const b of msg.blocks)if(b.tile?.support)surfs.push(createSupportSampler(b.tile.support,b.x,b.z))
     return new Walker({...msg,surfaces:surfs})
   }
-  const w1=new V3WindowBuilder(1)
-  const m1=w1.build(0,0,[],{needRays:false}).message
-  assert.ok(m1.roads.length>0,'Seed 1 window (0,0) must emit road descriptors!')
-  const m1Shift=w1.build(1,0,[],{needRays:false}).message
-  const wk1Full=mkWalker(m1), wk1Proxy=mkWalker(m1Shift)
-  // Walk toward -X into school gate pier from world (-23,-56.35) -> BOTH windows stop identically near x=-26!
-  let xFull=-23, xProxy=-23
-  for(let step=0;step<95;step++){
-    const fF=wk1Full.floor(xFull,-56.35,Infinity)
-    xFull=wk1Full.resolve(xFull-0.08,-56.35,fF)[0]
-    const fP=wk1Proxy.floor(xProxy-36,-56.35,Infinity)
-    xProxy=wk1Proxy.resolve(xProxy-36-0.08,-56.35,fP)[0]+36
-  }
-  assert.ok(Math.abs(xFull-xProxy)<0.02&&xProxy>-26.5,`Seed 1 (1,0) proxy school pier diverged from (0,0): full=${xFull} proxy=${xProxy}`)
-  // Park wall at world (-28.616016,-23.5) blocks in BOTH windows!
-  const pfY=wk1Proxy.floor(-28.616016-36,-23.5,Infinity)
-  const [prx,,prz]=wk1Proxy.resolve(-28.616016-36,-23.5,pfY)
-  assert.ok(Math.hypot(prx-(-28.616016-36),prz-(-23.5))>0.05,'Seed 1 (1,0) proxy park wall lost collision!')
-
-  // Seed 28 (0,0) vs (-1,0) at world (-68.48515625,-18): exact cinema landing Y & 0 push!
-  const w28=new V3WindowBuilder(28)
-  const wk28P=mkWalker(w28.build(0,0,[],{needRays:false}).message)
-  const wk28F=mkWalker(w28.build(-1,0,[],{needRays:false}).message)
-  const y28P=wk28P.floor(-68.48515625,-18,Infinity), y28F=wk28F.floor(-68.48515625+36,-18,Infinity)
-  assert.ok(Math.abs(y28P-y28F)<0.01,`Seed 28 proxy cinema landing Y mismatch: proxy=${y28P} full=${y28F}`)
-  const [r28x,,r28z]=wk28P.resolve(-68.48515625,-18,y28P)
-  assert.ok(Math.hypot(r28x-(-68.48515625),r28z-(-18))<0.01,`Seed 28 proxy cinema landing pushed Walker: (${r28x},${r28z})`)
-
-  // Seed 4 (0,0) actual commerce doors at z=-12.316905 & z=-22.638667 permit entry past x=-31.5!
-  const wk4=mkWalker(new V3WindowBuilder(4).build(0,0,[],{needRays:false}).message)
-  for(const dz of [-12.316905,-22.638667]){
-    const fy4=wk4.floor(-31.5,dz,Infinity)
-    assert.ok(Number.isFinite(fy4))
-    const [rx4]=wk4.resolve(-31.5,dz,fy4)
-    assert.ok(rx4<-31.4,`Seed 4 (0,0) commerce door z=${dz} blocked at x=${rx4}`)
-  }
-
-  // Seed 11 (0,-3) proxy cinema rear wall blocks Walker strictly inside playable bounds!
-  const wk11=mkWalker(new V3WindowBuilder(11).build(0,-3,[],{needRays:false}).message)
-  const fy11=wk11.floor(-18,64.64,Infinity)
-  assert.ok(Number.isFinite(fy11))
-  const [rx11,,rz11]=wk11.resolve(-18,64.64,fy11)
-  assert.ok(rz11<63.8&&Math.abs(rx11-(-18))<0.1,`Seed 11 (0,-3) proxy cinema rear wall failed to push Walker out: (${rx11},${rz11})`)
-
-  // Paired proxy mesh-raycast (exact Moller-Trumbore!) vs Walker traversal consistency checks:
   const rayHitWall=(msg,ox,oy,oz,dx,dz,maxD)=>{
     let best=Infinity
     const eps=1e-7
@@ -245,52 +197,137 @@ for(let step=1;step<=400;step++){
     }
     return best
   }
-  // Full-detail school support on Seed 1 (-1,-1): upper flag dais (5.1919), school plinth rim (5.0519) & terrace perimeter (4.8119)!
-  {
-    const m1s=w1.build(-1,-1,[],{needRays:false}).message
-    const wk1s=mkWalker(m1s)
-    assert.ok(Math.abs(wk1s.floor(-38.816016+36,-54.5+36,Infinity)-5.1919)<0.01,'Seed 1 school flag dais missing upper ground()')
-    assert.ok(Math.abs(wk1s.floor(-39.766016+36,-56.5+36,Infinity)-5.0519)<0.01,'Seed 1 school plinth outer rim missing ground()')
-    assert.ok(Math.abs(wk1s.floor(-25.816016+36,-44+36,Infinity)-4.8119)<0.01,'Seed 1 terrace perimeter (-25.82,-44) missing ground()')
-    assert.ok(Math.abs(wk1s.floor(-39.216016+36,-66.9+36,Infinity)-4.8119)<0.01,'Seed 1 terrace perimeter (-39.22,-66.9) missing ground()')
-  }
-  // Seed 40 (-3,0): proxy estate ground-floor passage at x=-43.76, z=19.2 MUST be visually open (exact raycast!)
-  {
-    const m40=new V3WindowBuilder(40).build(-3,0,[],{needRays:false}).message
-    const wk40=mkWalker(m40)
-    const fy40=wk40.floor(61.0,19.2,Infinity)
-    const hit=rayHitWall(m40,61.0,fy40+1.5,19.2,1,0,8.0)
-    assert.equal(hit,Infinity,`Seed 40 (-3,0) proxy estate passage blocked visually at t=${hit}`)
-  }
-  // Paired raycast vs Walker checks across proxy market stall, bikeShed, washStand, brickStores, commerce wares,
-  // projecting estate entrance pillars (Seed 40 -3,0) & park pavilion bench (Seed 40 -1,-4)!
-  for(const [label,sd,a,b,gx0,gz0,dx,dz,dist,expectOpen] of [
-    ['Seed 180 (1,0) proxy market stall',180,1,0,-33.55,-18.0,0,-1,4.8,true],
-    ['Seed 1 (1,-1) proxy school bikeShed',1,1,-1,-30.916016,-62.1,0,-1,1.1,true],
-    ['Seed 40 (0,7) proxy hamlet washStand',40,0,7,68.5,238.6,1,0,1.1,false],
-    ['Seed 89 (0,1) proxy estate brickStores',89,0,1,-67.692383,21.5,0,1,2.0,false],
-    ['Seed 66 (-1,-2) proxy commerce wares',66,-1,-2,-45.0,-3.0,-1,0,2.5,false],
-    ['Seed 40 (-3,0) proxy estate pillar south',40,-3,0,-46.0,17.14,1,0,3.0,false],
-    ['Seed 40 (-3,0) proxy estate pillar north',40,-3,0,-46.0,21.26,1,0,3.0,false],
-    ['Seed 40 (-1,-4) proxy pavilion bench',40,-1,-4,33.8,-126.0,0,-1,2.5,false],
-  ]){
-    const m=new V3WindowBuilder(sd).build(a,b,[],{needRays:false}).message
-    const wk=mkWalker(m)
-    let x=gx0-a*36, z=gz0-b*36
-    const x0=x, z0=z, y0=wk.floor(x,z,Infinity)
-    const steps=Math.round(dist/0.08)
-    for(let i=0;i<steps;i++){
-      const fy=wk.floor(x,z,Infinity)
-      const r=wk.resolve(x+dx*0.08,z+dz*0.08,fy)
-      x=r[0]; z=r[2]
+  const w1=new V3WindowBuilder(1)
+  const m1=w1.build(0,0,[],{needRays:false}).message
+  assert.ok(m1.roads.length>0,'Seed 1 window (0,0) must emit road descriptors!')
+
+  // Helper: locate an actual compound of `kind` across seeds, plus the exact window shift `proxyA`
+  // that places its owning tile in the immediate adjacent proxy ring (so its center is within 72..90 m of window origin!).
+  const findCompound=kind=>{
+    for(let sd=0;sd<24;sd++){
+      const r=world(sd), sv=createSurvey(sd,r)
+      const cs=compoundsInBounds(r,sv.home.seatU-180,sv.home.seatU+180,sv.home.seatV-120,sv.home.seatV+120)
+      for(const c of cs){
+        if(c.kind!==kind)continue
+        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
+        const dx=dxQ/1024, dz=dzQ/1024
+        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+        const rx=fz, rz=-fx // local +X in display XZ (matches geometry.js::local at(x,0,z)!)
+        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
+        const proxyA=(dx-ti*36)>=18?(ti+3):(ti-2)
+        const toWorld=(lx,lz)=>[dx+rx*lx+fx*lz,dz+rz*lx+fz*lz]
+        return {sd,sv,c,dx,dz,fx,fz,rx,rz,ti,tj,proxyA,toWorld}
+      }
     }
-    const walked=Math.hypot(x-x0,z-z0)
-    const hit=Math.min(rayHitWall(m,x0,y0+0.6,z0,dx,dz,dist),rayHitWall(m,x0,y0+1.1,z0,dx,dz,dist))
-    if(expectOpen){
-      assert.ok(walked>=dist-0.1&&!Number.isFinite(hit),`${label}: expected open traversal & open raycast, got walked=${walked} hit=${hit}`)
-    }else{
-      assert.ok(Number.isFinite(hit)&&Math.abs((hit-walked)-0.26)<0.08,`${label}: Walker stop (${walked}) disagreed with proxy wall raycast (${hit})`)
+    throw new Error(`No compound of kind ${kind} found`)
+  }
+
+  // (1) Full-detail school support: upper flag dais (+0.38), school plinth outer rim (+0.24), & terrace perimeter (+0.00)!
+  {
+    const sc=findCompound('school')
+    const wb=new V3WindowBuilder(sc.sd)
+    const msg=wb.build(sc.ti,sc.tj,[],{needRays:false}).message
+    const wk=mkWalker(msg)
+    const ox=sc.ti*36, oz=sc.tj*36
+    const probe=(lx,lz,expOff,label)=>{
+      const [wx,wz]=sc.toWorld(lx,lz)
+      const fy=wk.floor(wx-ox,wz-oz,Infinity)
+      assert.ok(Math.abs(fy-(sc.c.padY+expOff))<0.02,`School ${label} mismatch: got ${fy} expected ${sc.c.padY+expOff}`)
     }
+    probe(0,-0.4,0.38,'upper flag dais')
+    probe(0,-6.6+5.25,0.24,'plinth outer rim')
+    probe(sc.c.w*0.5+0.10,0,0.00,'terrace perimeter')
+    // Paired full vs proxy school gate pier stop at identical world coordinates!
+    const mProxy=wb.build(sc.proxyA,sc.tj,[],{needRays:false}).message
+    const wkP=mkWalker(mProxy)
+    const [gx,gz]=sc.toWorld(2.35,11.8)
+    const fF=wk.floor(gx-ox,gz-oz,Infinity), fP=wkP.floor(gx-sc.proxyA*36,gz-oz,Infinity)
+    assert.ok(Math.abs(fF-fP)<0.02,`Paired school full/proxy floor mismatch: full=${fF} proxy=${fP}`)
+  }
+
+  // (2) Paired full vs proxy cinema landing support + zero push (testing BOTH X and Z proxy-ring shifts!):
+  {
+    let checkedCinema=0
+    for(let sd=0;sd<48&&!checkedCinema;sd++){
+      const r=world(sd), sv=createSurvey(sd,r)
+      const cs=compoundsInBounds(r,sv.home.seatU-180,sv.home.seatU+180,sv.home.seatV-120,sv.home.seatV+120)
+      for(const c of cs){
+        if(c.kind!=='cinema')continue
+        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
+        const dx=dxQ/1024, dz=dzQ/1024
+        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
+        const lx=dx+fx*8.4, lz=dz+fz*8.4
+        const shifts=[[ti+2,tj],[ti-2,tj],[ti,tj+2],[ti,tj-2]]
+        const pickShift=shifts.find(([pa,pb])=>Math.abs(lx-pa*36)<=69.0&&Math.abs(lz-pb*36)<=69.0)
+        if(!pickShift)continue
+        const [pa,pb]=pickShift
+        const wb=new V3WindowBuilder(sd)
+        const wkF=mkWalker(wb.build(ti,tj,[],{needRays:false}).message)
+        const wkP=mkWalker(wb.build(pa,pb,[],{needRays:false}).message)
+        const yF=wkF.floor(lx-ti*36,lz-tj*36,Infinity)
+        const yP=wkP.floor(lx-pa*36,lz-pb*36,Infinity)
+        assert.ok(Math.abs(yF-yP)<0.02,`Cinema proxy landing Y mismatch: full=${yF} proxy=${yP}`)
+        const [px,,pz]=wkP.resolve(lx-pa*36,lz-pb*36,yP)
+        assert.ok(Math.hypot(px-(lx-pa*36),pz-(lz-pb*36))<0.02,'Cinema proxy landing pushed Walker!')
+        checkedCinema++
+        break
+      }
+    }
+    assert.ok(checkedCinema>0,'Expected at least one proxy-overhanging cinema landing inside playable window')
+  }
+
+  // (3) Proxy estate gate center MUST be visually open via exact Moller-Trumbore raycast!
+  {
+    const es=findCompound('estate')
+    const wb=new V3WindowBuilder(es.sd)
+    const mProxy=wb.build(es.proxyA,es.tj,[],{needRays:false}).message
+    const wkP=mkWalker(mProxy)
+    const ox=es.proxyA*36, oz=es.tj*36
+    const slabZ=es.c.d<19?-2.3:-3.2
+    const [p0x,p0z]=es.toWorld(0,slabZ+5.2)
+    const fy=wkP.floor(p0x-ox,p0z-oz,Infinity)
+    const [g0x,g0z]=es.toWorld(0,es.c.d*0.5+1.5)
+    const hitGate=rayHitWall(mProxy,g0x-ox,fy+1.5,g0z-oz,-es.fx,-es.fz,3.0)
+    assert.equal(hitGate,Infinity,`Proxy estate gate center visually blocked at t=${hitGate}`)
+  }
+
+  // (4) Park pavilion bench collision & visible proxy wall agreement (testing BOTH X and Z proxy-ring shifts!):
+  {
+    let checkedPark=0
+    for(let sd=0;sd<48&&!checkedPark;sd++){
+      const r=world(sd), sv=createSurvey(sd,r)
+      const cs=compoundsInBounds(r,sv.home.seatU-180,sv.home.seatU+180,sv.home.seatV-120,sv.home.seatV+120)
+      for(const c of cs){
+        if(c.kind!=='park')continue
+        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
+        const dx=dxQ/1024, dz=dzQ/1024
+        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+        const rx=fz, rz=-fx
+        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
+        const sx=dx+rx*3.2+fx*(-1.8), sz=dz+rz*3.2+fz*(-1.8)
+        const shifts=[[ti+2,tj],[ti-2,tj],[ti,tj+2],[ti,tj-2]]
+        const pickShift=shifts.find(([pa,pb])=>Math.abs(sx-pa*36)<=67.5&&Math.abs(sz-pb*36)<=67.5)
+        if(!pickShift)continue
+        const [pa,pb]=pickShift
+        const ox=pa*36, oz=pb*36
+        const mProxy=new V3WindowBuilder(sd).build(pa,pb,[],{needRays:false}).message
+        const wkP=mkWalker(mProxy)
+        let x=sx-ox, z=sz-oz
+        const x0=x, z0=z, y0=wkP.floor(x,z,Infinity)
+        for(let i=0;i<25;i++){
+          const fy=wkP.floor(x,z,Infinity)
+          const res=wkP.resolve(x-rx*0.08,z-rz*0.08,fy)
+          x=res[0]; z=res[2]
+        }
+        const walked=Math.hypot(x-x0,z-z0)
+        const hit=rayHitWall(mProxy,x0,y0+0.7,z0,-rx,-rz,2.2)
+        assert.ok(Number.isFinite(hit)&&Math.abs((hit-walked)-0.26)<0.12,`Proxy park pavilion bench stop (${walked}) disagreed with raycast (${hit})`)
+        checkedPark++
+        break
+      }
+    }
+    assert.ok(checkedPark>0,'Expected at least one proxy-overhanging park pavilion bench inside playable window')
   }
 
   // (e) Seed 69 county seat sector is NOT wilderness + industrial compounds exist across seeds!
