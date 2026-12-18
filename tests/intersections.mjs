@@ -57,10 +57,11 @@ function extract(item,id,gust=0) {
       d[i+2]+=.52*power
     }
     let used=0
+    const gTop=item.lots?.[0]?.corners?Math.max(item.y??0,...item.lots[0].corners):(item.y??0)
     for(let i=0;i<ix.length;i+=3) {
       const p=ix[i]*stride,q=ix[i+1]*stride,r=ix[i+2]*stride
       const maxY=Math.max(d[p+1],d[q+1],d[r+1])
-      if(ground.has(item.type)&&maxY<=(item.y??0)+0.17)continue
+      if(ground.has(item.type)&&maxY<=gTop+0.17)continue
       for(const offset of [p,q,r]) for(let axis=0;axis<3;axis++) {
         const value=d[offset+axis]; triangles[used++]=value
         bounds[axis]=Math.min(bounds[axis],value); bounds[axis+3]=Math.max(bounds[axis+3],value)
@@ -117,7 +118,8 @@ function cross(a,b) {
     }
   }
   const seen=new Int32Array(bb.length); let hits=0, first=null
-  const minY=[a,b].some(o=>ground.has(o.item.type))?Math.max(a.item.y??0,b.item.y??0)+0.24:-Infinity
+  const topOf=o=>o.item.lots?.[0]?.corners?Math.max(o.item.y??0,...o.item.lots[0].corners):(o.item.y??0)
+  const minY=[a,b].some(o=>ground.has(o.item.type))?Math.max(topOf(a),topOf(b))+0.24:-Infinity
   for(let i=0;i<aa.length;i++) {
     const t=aa[i],id=i+1
     for(let x=floor(Math.max(t.lo[0],box[0])/CELL);x<=floor(Math.min(t.hi[0],box[3])/CELL);x++)

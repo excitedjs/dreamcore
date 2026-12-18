@@ -1,7 +1,7 @@
 // Continuous 3D macro-terrain elevation & county topography field.
-// Produces genuine forested mountains (+8..+26 m), contoured terraced hillsides (+1.5..+9 m),
-// wide fertile valleys (~0 m), hilltop plateau towns (+4.6..+6.4 m), and stepped
-// mountainside towns (+0..+7.2 m) while keeping rivers & lakes naturally at valley level (0 m).
+// Produces genuine towering ridged mountains (+38..+72 m), deep fertile valleys (~0 m),
+// contoured terraced hillsides (梯田), hilltop ridge-dome towns, and continuous rolling
+// mountainside towns where EVERY urban street slopes organically with the hills.
 import {key,stream} from './world-seed.js'
 
 const TAU=Math.PI*2
@@ -10,48 +10,77 @@ const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)}
 
 const topoCache=new Map()
 export function countyTopography(city){
-  if(!city)return {type:'lowland',baseElev:0,stepY:0,dirZ:1}
+  if(!city)return {type:'foothills',peak:0,grade:0,angle:.6,phase:0}
   const hit=topoCache.get(city.id)
   if(hit)return hit
-  const r=stream(key(city.id,'topography'))
+  const r=stream(key(city.id,'topography/v2'))
   const roll=r()
-  // 35% Hilltop Mountain Town, 30% Stepped Hillside Town, 25% Valley Basin Town, 10% Rolling Lowland
+  // Always orient hillside/ridge axes obliquely off-axis (never pure 0°/90°) so BOTH E-W and N-S streets slope!
+  const quad=Math.floor(r(0,4))
+  const angle=quad*(Math.PI*.5)+r(.32,1.25)
+  const phase=r(0,TAU)
   let out
   if(roll<.35){
-    out={type:'hilltop',baseElev:r(7.2,9.2),stepY:0,dirZ:1}
-  }else if(roll<.65){
-    out={type:'hillside',baseElev:0,stepY:r(3.4,4.2),dirZ:r()<.5?-1:1}
+    // 35% Hilltop Mountain-Ridge Town: sculpted ridge dome crowning +12..+16 m and sloping down on all sides.
+    out={type:'hilltop',peak:r(12.0,16.0),grade:0,angle,phase}
+  }else if(roll<.70){
+    // 35% Mountainside Sloped Town: continuous diagonal hillside grade (1.7..2.4 m per block) across the whole town!
+    out={type:'hillside',peak:0,grade:r(1.7,2.4),angle,phase}
   }else if(roll<.90){
-    out={type:'valley',baseElev:0,stepY:0,dirZ:1}
+    // 20% Mountain-Ringed Valley Basin Town: concave rolling basin framed by +42..+72 m mountain peaks.
+    out={type:'valley',peak:0,grade:0,angle,phase}
   }else{
-    out={type:'lowland',baseElev:0,stepY:0,dirZ:1}
+    // 10% Rolling Foothills Town: gentle rolling streets (0..+9 m) amid terraced hills & valleys.
+    out={type:'foothills',peak:0,grade:0,angle,phase}
   }
   if(topoCache.size>512)topoCache.clear()
   topoCache.set(city.id,out)
   return out
 }
 
-// Deterministic elevation (in metres) for an urban district terrace.
-// All cells within one district [left..right) × [top..bottom) share one exact elevation
-// so multi-cell estates, 2×1 civic compounds, and street props sit flush at 0.000 mm.
-export function urbanTileElev(worldSeed,site){
+// Exact continuous elevation (in metres) at 36 m urban lattice intersection (i, j)
+// (the NW corner x=-18, z=-18 of block (i, j)). Smoothly tapers to 0 m approaching rivers.
+export function urbanCornerElev(worldSeed,city,i,j){
+  if(worldSeed==null||!city)return 0
+  const ch=city.channel
+  const rDist=ch-i
+  if(rDist<=0)return 0
+  const rDamp=smooth(rDist/2.8)
+  const topo=countyTopography(city)
+  const ca=Math.cos(topo.angle), sa=Math.sin(topo.angle)
+  let h=0
+  if(topo.type==='hilltop'){
+    const dx=(i-city.i)/Math.max(4.5,city.rx*.95)
+    const dz=(j-city.j)/Math.max(4.2,city.rz*.95)
+    const u=(dx*ca+dz*sa)*.72, v=(-dx*sa+dz*ca)*1.12
+    const dome=Math.max(0,1-(u*u+v*v)*.62)
+    const spur=1.7*Math.sin(i*.62+j*.46+topo.phase)*Math.cos(i*.36-j*.68+topo.phase)
+    h=clamp(topo.peak*Math.pow(dome,.82)+spur*dome,0,18.5)
+  }else if(topo.type==='hillside'){
+    const along=(i-city.i)*ca+(j-city.j)*sa
+    const base=7.8+along*topo.grade
+    const roll=1.65*Math.sin(i*.56-j*.42+topo.phase)+.9*Math.cos(i*.39+j*.65+topo.phase)
+    h=clamp(base+roll,0,18.5)
+  }else if(topo.type==='valley'){
+    const r=Math.hypot((i-city.i)/city.rx,(j-city.j)/city.rz)
+    const bowl=Math.pow(clamp(r,0,1.25),1.75)*5.4
+    const roll=.9*Math.sin(i*.60+j*.49+topo.phase)*(.35+.65*clamp(r,0,1))
+    h=clamp(bowl+roll,0,9.5)
+  }else{
+    const roll=3.4+2.6*Math.sin(i*.50+j*.44+topo.phase)+1.3*Math.cos(i*.36-j*.59+topo.phase)
+    h=clamp(roll,0,10.0)
+  }
+  return Math.round(h*rDamp*100)/100
+}
+
+// Representative elevation for a block (average of its 4 urban lattice corners; 0 for river/lake/rural).
+export function urbanTileElev(worldSeed,site,i,j){
   if(worldSeed==null||!site||!site.city)return 0
   if(site.kind==='river'||site.kind==='lake'||site.kind==='fields'||site.kind==='village')return 0
-  const topo=countyTopography(site.city)
-  const ch=site.city.channel
-  if(topo.type==='hilltop'){
-    if(site.left>ch)return 0
-    if(site.right===ch)return Math.round(topo.baseElev*.5*100)/100
-    return Math.round(topo.baseElev*100)/100
-  }
-  if(topo.type==='hillside'){
-    if(site.left>ch)return 0
-    const dBand=Math.round((site.top-site.city.j)/3.5)*topo.dirZ
-    const maxTier=site.right===ch?1:2
-    const tier=clamp(dBand,0,maxTier)
-    return Math.round(tier*topo.stepY*100)/100
-  }
-  return 0
+  const ci=i??site.left, cj=j??site.top
+  const h=(urbanCornerElev(worldSeed,site.city,ci,cj)+urbanCornerElev(worldSeed,site.city,ci+1,cj)+
+    urbanCornerElev(worldSeed,site.city,ci,cj+1)+urbanCornerElev(worldSeed,site.city,ci+1,cj+1))*.25
+  return Math.round(h*100)/100
 }
 
 const phaseCache=new Map()
@@ -59,8 +88,10 @@ function worldPhases(worldSeed){
   const k=worldSeed>>>0
   const hit=phaseCache.get(k)
   if(hit)return hit
-  const r=stream(key(k,'terrain/macro-phases'))
+  const r=stream(key(k,'terrain/mountain-v2'))
+  const rot=r(.38,1.18) // Oblique mountain-chain orientation, never aligned to N/S/E/W!
   const p={
+    cR:Math.cos(rot),sR:Math.sin(rot),
     a1:r(0,TAU),a2:r(0,TAU),a3:r(0,TAU),a4:r(0,TAU),
     b1:r(0,TAU),b2:r(0,TAU),b3:r(0,TAU),b4:r(0,TAU),
     w1:r(0,TAU),w2:r(0,TAU)
@@ -70,40 +101,45 @@ function worldPhases(worldSeed){
   return p
 }
 
-// Smooth, globally continuous multi-octave warped mountain & valley field in unrotated world metres (X, Z).
-// Tuned to the streaming visibility window (~80-115 m valley-to-peak span) so dramatic forested mountains
-// (+14..+26 m), contoured terraced hillsides (+2..+10 m), and fertile valleys (~0 m) are clearly visible together.
-export function mountainField(worldSeed,X,Z,roadDamp=0){
+// Globally continuous sharp-ridged 3D mountain & deep-valley geomorphology field in world metres (X, Z).
+// Wide fertile valley floors sit gently near 0 m (rivers, lakes, canals, rice paddies), while steep
+// oblique mountain chains rise dramatically to +38..+72 m with sharp rocky crests, spurs, and ravines.
+// Along infinite intercity highway corridors (highwayDamp > 0), peaks ease into scenic +10..+20 m passes
+// flanked by towering +50..+72 m mountain walls right beside the road.
+export function mountainField(worldSeed,X,Z,highwayDamp=0){
   if(worldSeed==null)return 0
   const p=worldPhases(worldSeed)
-  // Smooth regional mountain range amplitude (16..26 m), 100% continuous across county borders.
-  const amp=16.5+9.5*(.5+.5*Math.sin(X/260+p.w1)*Math.cos(Z/280+p.w2))
+  // Rotate world space obliquely so mountain chains & valleys slash diagonally across the grid.
+  const rx0=X*p.cR+Z*p.sR, rz0=-X*p.sR+Z*p.cR
 
-  // Domain warp curves mountain ranges & valleys organically off the orthogonal grid.
-  const wx=X+24*Math.sin(Z/68+p.w1)+11*Math.cos((X+Z)/52+p.w2)
-  const wz=Z+24*Math.cos(X/72+p.w2)+11*Math.sin((X-Z)/56+p.w1)
+  // Strong organic domain warp bends ridges and carves winding valleys.
+  const wx=rx0+38*Math.sin(rz0/86+p.w1)+18*Math.cos((rx0+rz0)/62+p.w2)
+  const wz=rz0+38*Math.cos(rx0/92+p.w2)+18*Math.sin((rx0-rz0)/66+p.w1)
 
-  // Macro range wave (~160-220 m wavelength => 80-110 m from valley floor to mountain crest!).
-  const m1=Math.sin(wx/46+p.a1)*Math.cos(wz/50+p.a2)
-  const m2=Math.sin((wx*.72+wz*.69)/36+p.a3)*Math.cos((wx*.69-wz*.72)/40+p.a4)
-  const macro=.58*m1+.42*m2
+  // Regional range stature: +42 m foothills to +72 m high mountain ranges.
+  const amp=42+30*(.5+.5*Math.sin(X/310+p.w1)*Math.cos(Z/330+p.w2))
 
-  // Ridged mountain peaks & spurs.
-  const ridge1=1-Math.abs(Math.sin(wx/34+p.b1)*Math.cos(wz/38+p.b2))
-  const ridge2=1-Math.abs(Math.sin((wx*.6-wz*.8)/25+p.b3))
-  const ridgeShape=Math.pow(clamp(.62*ridge1+.38*ridge2,0,1),1.38)
+  // Macro range vs valley envelope (~180-250 m across: clear valley floors beside towering ranges).
+  const m1=Math.sin(wx/58+p.a1)*Math.cos(wz/72+p.a2)
+  const m2=Math.sin((wx*.76+wz*.65)/44+p.a3)*Math.cos((wx*.65-wz*.76)/54+p.a4)
+  const macro=.60*m1+.40*m2
 
-  // Medium hillside spurs & gullies.
-  const detail=.55*Math.sin(wx/22+p.b4)*Math.cos(wz/24+p.b1)+.45*Math.sin((wx+wz)/17+p.b2)
+  // 3-octave ridged multifractal: sharp mountain spines + tributary spurs + erosion gullies!
+  const r1=Math.pow(clamp(1-Math.abs(Math.sin(wx/42+p.b1)*Math.cos(wz/52+p.b2)),0,1),1.75)
+  const r2=Math.pow(clamp(1-Math.abs(Math.sin((wx*.62-wz*.78)/26+p.b3)),0,1),1.55)
+  const r3=1-Math.abs(Math.sin((wx*.8+wz*.6)/15+p.b4+Math.cos(wz/19+p.a1)*.6))
+  const ridge=.54*r1+.32*r2+.14*r3
 
-  // Clear separation: fertile flat valley floors (~0 m) beside steeply rising terraced foothills & forested peaks (+12..+26 m).
-  const hillMask=smooth((macro+.06)/.54)
-  const gentleDip=smooth((-.08-macro)/.48)
-  let h=hillMask*(amp*(.42+.58*ridgeShape)+1.35*detail)-gentleDip*.06*(.5+.5*detail)
+  // Sharp rise from flat fertile valleys (~0 m) into dramatic mountain flanks & ridges (+38..+72 m).
+  const mountMask=smooth((macro+.04)/.46)
+  const valleyMask=smooth((-.08-macro)/.42)
+  let h=mountMask*(amp*(.24+.76*ridge))-valleyMask*.06
 
-  if(roadDamp>0){
-    const damped=clamp(h,-.06,9.5)
-    h=h*(1-roadDamp)+damped*roadDamp
+  // Smoothly carve walkable scenic mountain passes (+10..+20 m) along infinite intercity highways
+  // while leaving +50..+72 m cliffs towering just 50-70 m off either side of the road!
+  if(highwayDamp>0){
+    const passH=Math.min(h,18.5)*(1-highwayDamp*.38)+Math.min(h,11.5)*(highwayDamp*.38)
+    h=h*(1-highwayDamp)+passH*highwayDamp
   }
   return h
 }

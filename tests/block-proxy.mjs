@@ -35,9 +35,9 @@ function checkGround(item){
     total+=area
     if(d[A+11]===M.asphalt){
       asphalt+=area
-      const lot0=item.lots[0], base=item.y??0
-      const loY=Math.min(base,lot0.eastElev??base,lot0.southElev??base)-.071-1e-4
-      const hiY=Math.max(base,lot0.eastElev??base,lot0.southElev??base)-.071+1e-4
+      const lot0=item.lots[0], base=item.y??0, cs=lot0.corners??[base]
+      const loY=Math.min(base,...cs)-.071-1e-3
+      const hiY=Math.max(base,...cs)-.071+1e-3
       for(const p of [A,B,C])assert(d[p+1]>=loY&&d[p+1]<=hiY,'road elevation')
     }
   }

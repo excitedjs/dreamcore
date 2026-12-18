@@ -116,8 +116,9 @@ for(const seed of [0,1,3,4])for(let i=-1;i<=0;i++)for(let row=-1;row<=0;row++){
   const elev=lot.elev??0
   for(const p of plan.slice(1))if(p.type!=='tree')
     assert(Math.abs(height(p.x,p.z)-(p.y??elev))<.03,p.type+' footing')
-  if(!lot.north)assert.equal(height(0,-18),elev,'legacy missing north road')
-  if(!lot.west)assert.equal(height(-18,0),elev,'legacy missing west road')
+  const inRange=(v)=>lot.corners?v>=Math.min(elev,...lot.corners)-.01&&v<=Math.max(elev,...lot.corners)+.01:v===elev
+  if(!lot.north)assert(inRange(height(0,-18)),'legacy missing north road')
+  if(!lot.west)assert(inRange(height(-18,0)),'legacy missing west road')
   checked++
 }
 assert(checked>0)

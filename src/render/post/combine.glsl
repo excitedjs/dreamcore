@@ -122,18 +122,20 @@ vec3 resolveRay(vec3 color,vec2 uv,float z,float amount){
   return color+light*amount;
 }
 vec3 grade(vec3 c){
-  // Soft highlight shoulder, warm black point and a restrained cyan shadow grade.
+  // 1990s natural Chinese summer documentary film print: restrained saturation,
+  // gentle shadow lift, soft midtone contrast, subtle warm paper highlights & cool-slate shadows.
   float y=dot(c,vec3(.22,.694,.086));
-  c=mix(vec3(y),c,1.09);
+  c=mix(vec3(y),c,mix(.80,.73,uDay));
   // Night adjustment is strongest on dark surfaces. Keep lamp cores stable.
   float dim=(1.-uDay)*(1.-smoothstep(.046,.49,y));
-  c*=mix(.994,1.014,uDay)*mix(1.,uNightGain,dim);
+  c*=mix(.985,1.005,uDay)*mix(1.,uNightGain,dim);
   c=max(c,vec3(0.));
-  c=clamp((c*(2.2*c+.137))/(c*(2.12*c+.67)+.201),0.,1.);
-  c=pow(c,vec3(.473,.474,.471));
-  c=mix(c,c*c*(3.-2.*c),.176);
-  vec3 black=mix(vec3(.018,.024,.033),vec3(.027,.045,.051),uDay);
-  c=mix(black,vec3(1.,.991,.964),c);
+  c=clamp((c*(2.04*c+.162))/(c*(2.04*c+.75)+.228),0.,1.);
+  c=pow(c,vec3(.486,.484,.478));
+  c=mix(c,c*c*(3.-2.*c),.065);
+  vec3 black=mix(vec3(.024,.029,.035),vec3(.044,.050,.052),uDay);
+  vec3 white=mix(vec3(.955,.948,.920),vec3(.960,.948,.910),uDay);
+  c=mix(black,white,c);
   return c;
 }
 void main(){
@@ -147,13 +149,14 @@ void main(){
     #endif
     if(uReflect>.5&&layer.a>.006)color=resolveRay(color,uv,z,layer.a);
     if(uShowAO>.5&&z<83.)color*=obscurance(uv,z);
-    // Lose the last few blocks in the same haze as the lower sky. No
-    // geometric cliff is visible at the back of a straight street.
-    if(uDistrict.z>0.&&z>45.){
+    // Fade only the outermost proxy ring into the lower sky so distant mountain ridges
+    // and hillside towns stay crisp and legible instead of disappearing into a near fog wall.
+    if(uDistrict.z>0.&&z>70.){
       vec3 p=worldPos(uv,depth);
       float reach=length(p.xz-uEye.xz);
-      float fade=max(smoothstep(.37,.86,reach/uDistrict.z),
-                     smoothstep(.8,1.,max(abs(p.x),abs(p.z))/uDistrict.z));
+      float fade=max(smoothstep(.66,.98,reach/uDistrict.z),
+                     smoothstep(.84,1.,max(abs(p.x),abs(p.z))/uDistrict.z));
+      fade*=mix(1.,.74,smoothstep(16.,58.,p.y));
       color=mix(color,horizon(normalize(p-uEye)),fade);
     }
   }

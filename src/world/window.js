@@ -10,7 +10,7 @@ const side=blockSize*8,half=blockSize/2
 // Replace generator closures with a 12.5 cm grid for footsteps. Keep heights
 // in millimetres. Exact mesh contacts for props are solved before this step.
 function terrain(surfaces){
-  const heights=new Int16Array(side*side)
+  const heights=new Int32Array(side*side)
   for(let j=0;j<side;j++)for(let i=0;i<side;i++){
     const x=(i+.5)/8-half,z=(j+.5)/8-half
     for(const surface of surfaces){

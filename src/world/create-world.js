@@ -166,9 +166,9 @@ function planters(){
   }
   solid(0,.21,0,1.97,.42,.41)
 }
-function streetLine({before=true,after=true}){
+function streetLine({before=true,after=true,slope=0}){
   const top=12.44
-  for(const z of [-5,13])pole(0,z,z>0?1:0,top)
+  for(const z of [-5,13])local(0,z*slope,0,0,()=>pole(0,z,z>0?1:0,top))
   for(const x of [-.97,-.52,.52,.97,-.64,.64]){
     const low=Math.abs(x)===.64,h=top-(low?1.04:0),sag=low?.84:.58
     // Parallel cross sections leave a clean butt joint at the cut plane,
@@ -177,17 +177,18 @@ function streetLine({before=true,after=true}){
       const r=low?.021:.016,n=Math.ceil((b-a)*.73)
       let previous
       for(let i=0;i<=n;i++){
-        const t=i/n,H=y+(Y-y)*t-4*dip*t*(1-t)
-        const z=Math.max(-17.9999,Math.min(17.9999,a+(b-a)*t))
+        const t=i/n,z0=a+(b-a)*t,H=y+(Y-y)*t-4*dip*t*(1-t)
+        const z=Math.max(-17.9999,Math.min(17.9999,z0))
         const ring=[[x+r,H,z],[x,H+r,z],[x-r,H,z],[x,H-r,z]]
         if(i)for(let k=0;k<4;k++)quad(previous[k],previous[(k+1)%4],ring[(k+1)%4],ring[k],0x292926)
         previous=ring
       }
     }
-    const join=h-4*sag*5*13/(18*18)
-    if(before)span(-18,-5,join,h,sag*(13/18)**2)
-    span(-5,13,h,h,rand(.44,.91))
-    if(after)span(13,18,h,join,sag*(5/18)**2)
+    const yA=h-5*slope, yB=h+13*slope
+    const yW=h-18*slope-4*sag*5*13/(18*18), yE=h+18*slope-4*sag*5*13/(18*18)
+    if(before)span(-18,-5,yW,yA,sag*(13/18)**2)
+    span(-5,13,yA,yB,rand(.44,.91))
+    if(after)span(13,18,yB,yE,sag*(5/18)**2)
   }
 }
 const groundModels={townGround,outside,riverBelt:item=>riverBelt(item),countryGround:item=>countryGround(item),

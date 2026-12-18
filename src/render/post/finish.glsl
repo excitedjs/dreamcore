@@ -28,6 +28,6 @@ vec3 aa(vec2 uv){
 void main(){
   vec3 col=aa(vUV);
   float grain=hash(gl_FragCoord.xy+floor(uTime*17.));
-  col+=(grain-.5)*.0105;
+  col+=(grain-.5)*.016;
   frag=vec4(col,1.);
 }

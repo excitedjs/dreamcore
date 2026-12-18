@@ -5,12 +5,29 @@ import {key,stream} from './world-seed.js'
 import {riverProfile} from './districts/river-belt.js'
 import {shoreDistance,shoreStop,landing} from './districts/lakeshore.js'
 import {survey} from './region.js'
-import {urbanTileElev} from './terrain.js'
+import {urbanCornerElev} from './terrain.js'
 import {countryPlan} from './districts/countryside.js'
 import {placementFootprints as props} from './footprints.js'
 
 const P=Math.PI,Q=P/2
 const groundProps=new Set(['planters','bench','pot','bush','grass','bicycle','iceCart'])
+const urban=p=>['flats','shops','market','corner','cottages','park','factory','hospital','cinema','school','civicShop'].includes(p.kind)
+
+// Canonical elevation at 36 m lattice intersection (i, j), shared identically by all 4 touching blocks.
+// Returns 0 at any corner touching a river or lake so bridges and shores meet at 0.000 mm.
+function cornerH(seed,i,j){
+  let city=null
+  for(const [di,dj] of [[-1,-1],[0,-1],[-1,0],[0,0]]){
+    const s=survey(seed,i+di,j+dj)
+    if(s.kind==='river'||s.kind==='lake')return 0
+    if(!city&&urban(s))city=s.city
+  }
+  return city?urbanCornerElev(seed,city,i,j):0
+}
+function bilinear(c,x,z){
+  const u=(x+18)/36, v=(z+18)/36
+  return (1-u)*(1-v)*c[0]+u*(1-v)*c[1]+(1-u)*v*c[2]+u*v*c[3]
+}
 
 export function blockPlan(seed,i,j){
   const site=survey(seed,i,j)
@@ -77,10 +94,7 @@ export function blockPlan(seed,i,j){
       terrain:true,southRoad:sSite.north>0,eastRoad:eSite.west>0,
       ruralN:isRural(nSite),ruralS:isRural(sSite),ruralW:isRural(wSite),ruralE:isRural(eSite),
       ruralNW:isRural(nwSite),ruralNE:isRural(neSite),ruralSW:isRural(swSite),ruralSE:isRural(seSite),
-      anchorN:urbanTileElev(seed,nSite),anchorS:urbanTileElev(seed,sSite),
-      anchorW:urbanTileElev(seed,wSite),anchorE:urbanTileElev(seed,eSite),
-      anchorNW:urbanTileElev(seed,nwSite),anchorNE:urbanTileElev(seed,neSite),
-      anchorSW:urbanTileElev(seed,swSite),anchorSE:urbanTileElev(seed,seSite),
+      h00:cornerH(seed,i,j),h10:cornerH(seed,i+1,j),h01:cornerH(seed,i,j+1),h11:cornerH(seed,i+1,j+1),
       i,j,village:kind==='village'})
     if(site.tower){
       const n=plan.findIndex(p=>p.type==='oldLaneHouse')
@@ -97,7 +111,6 @@ export function blockPlan(seed,i,j){
 // The survey grid is an index into a continuous plan. Give a building to
 // its centre cell exactly once, and let adjacent pavements see its feet.
 const plans=new Map()
-const urban=p=>['flats','shops','market','corner','cottages','park','factory','hospital','cinema','school','civicShop'].includes(p.kind)
 function urbanBlock(seed,i,j,site,roads){
   const cacheKey=[seed,site.left,site.top].join('/')
   let blocks=plans.get(cacheKey)
@@ -112,7 +125,7 @@ function urbanBlock(seed,i,j,site,roads){
   const cell=blocks.get(i+','+j)
   const {lot,items,neighbors}=cell
   const elev=lot.elev??0
-  const lots=[{...lot,district:[...lot.district],gate:lot.gate?.slice(),stop:lot.stop?.slice(),look:lot.look?.slice(),lane:lot.lane&&{...lot.lane}}]
+  const lots=[{...lot,corners:lot.corners?.slice(),district:[...lot.district],gate:lot.gate?.slice(),stop:lot.stop?.slice(),look:lot.look?.slice(),lane:lot.lane&&{...lot.lane}}]
   const lift=p=>!elev||groundProps.has(p.type)?{...p}:{...p,y:(p.y??0)+elev}
   const ground={type:'townGround',x:0,z:0,yaw:0,seed:key(site.id,'ground'),roads,lots,chunk:true,
     neighbors:neighbors.map(lift)}
@@ -129,11 +142,10 @@ function districtPlan(seed,{left,top,right,bottom}){
     const {west,north,family,kind,name,city,turn}=site
     const eastSite=survey(seed,i+1,j),southSite=survey(seed,i,j+1)
     const westSite=survey(seed,i-1,j),northSite=survey(seed,i,j-1)
-    const elev=urbanTileElev(seed,site)
-    const eastElev=urban(eastSite)?urbanTileElev(seed,eastSite):(eastSite.kind==='river'||eastSite.kind==='lake'?0:elev)
-    const southElev=urban(southSite)?urbanTileElev(seed,southSite):(southSite.kind==='river'||southSite.kind==='lake'?0:elev)
+    const corners=[cornerH(seed,i,j),cornerH(seed,i+1,j),cornerH(seed,i,j+1),cornerH(seed,i+1,j+1)]
+    const elev=Math.round((corners[0]+corners[1]+corners[2]+corners[3])*25)/100
     const lot={a:-18+west,b:18,back:-18+north,front:18,i,row:j,kind,name,family,city:city.name,
-      north,west,east:eastSite.west,south:southSite.north,elev,eastElev,southElev,
+      north,west,east:eastSite.west,south:southSite.north,elev,corners,
       eastTaper:!urban(eastSite),southTaper:!urban(southSite),
       westTaper:!urban(westSite),northTaper:!urban(northSite),
       district:[left,top,right,bottom],j:turn<2?2:1,turn,parkVariant:site.parkVariant??0}
@@ -186,8 +198,11 @@ function districtPlan(seed,{left,top,right,bottom}){
     if(lot.parcel!==undefined)continue
     const across=(site.turn&1)===0
     let count=1
-    const mergeable=site.kind==='shops'||site.kind==='cottages'||site.kind==='factory'||
-      (site.large&&(site.kind==='hospital'||site.kind==='school'))
+    const cH=lot.corners
+    const sloped=cH&&Math.max(...cH)-Math.min(...cH)>.45
+    // On steep hilly towns, step shops & cottages block-by-block so buildings follow the hillside slope!
+    const mergeable=site.kind==='factory'||(site.large&&(site.kind==='hospital'||site.kind==='school'))||
+      (!sloped&&(site.kind==='shops'||site.kind==='cottages'))
     if(mergeable){
       for(;;count++){
         const next=cell(i+(across?count:0),j+(across?0:count))
@@ -246,8 +261,35 @@ function districtPlan(seed,{left,top,right,bottom}){
       i+Math.min(n-1,Math.max(0,Math.floor(entryU/36))),
       j+Math.min(m-1,Math.max(0,Math.floor(entryV/36)))
     )??members[0]):null
+    // Anchor every parcel's flat terrace flush to the sloping street right at its actual entrance/gate!
+    const sampleParcelB=(U,V)=>{
+      const pi=Math.min(n-1,Math.max(0,Math.floor(U/36)))
+      const pj=Math.min(m-1,Math.max(0,Math.floor(V/36)))
+      const c=cell(i+pi,j+pj)??members[0]
+      return bilinear(c.lot.corners,Math.max(-18,Math.min(18,U-pi*36-18)),Math.max(-18,Math.min(18,V-pj*36-18)))
+    }
+    let parcelElev
+    if(estate){
+      // Average member corners so 2×2 hillside estates stay within easy step/stair reach on all sides.
+      let sum=0
+      for(const mp of members)for(const ch of mp.lot.corners)sum+=ch
+      parcelElev=Math.round((sum/(members.length*4))*100)/100
+    }else if(isCivic){
+      parcelElev=Math.round(sampleParcelB(entryU,entryV)*100)/100
+    }else if(roadW>0){
+      const [fU,fV]=point(w*.5,0)
+      parcelElev=Math.round(sampleParcelB(fU,fV)*100)/100
+    }else{
+      const [cU,cV]=point(w*.5,d*.5)
+      parcelElev=Math.round(sampleParcelB(cU,cV)*100)/100
+    }
     for(const p of members){
       const lot=p.lot
+      lot.elev=parcelElev
+      lot.sameN=cell(p.i,p.j-1)?.lot.parcel===id
+      lot.sameS=cell(p.i,p.j+1)?.lot.parcel===id
+      lot.sameW=cell(p.i-1,p.j)?.lot.parcel===id
+      lot.sameE=cell(p.i+1,p.j)?.lot.parcel===id
       if(estate){
         const {spine,gateZ,width,variant}=result
         lot.estate=true
@@ -348,18 +390,22 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
       const drift=Math.min(.72,(pitch-6.24)/2)
       const end=k===n-1?hi:lo+(k+1)*pitch+(passage>0&&k>=passage?extra:0)+cut(-drift,drift)
       const along=(start+end)/2,width=end-start-draw(.30,.56)
-      // Authentic 1990s irregular street wall: varied setbacks clamped safely inside parcel margins
-      // (preserve tight market/wing aisle offsets when side=true!).
-      const jitter=side?(homes?.26:.14):(homes?.56:.40)
+      // Organic 1990s non-orthogonal street wall: varied setbacks & crooked alley angles
+      // safely clamped inside parcel margins (preserve tight market/wing aisle offsets when side=true!).
+      const jitter=side?(homes?.26:.14):(homes?.72:.55)
       const rawAt=depth+draw(-jitter,jitter)
-      const at=side?rawAt:Math.max(homes?4.78:5.5,Math.min(d-(homes?4.78:5.5),rawAt))
-      const yaw=angle+draw(side?-.012:(homes?-.028:-.016),side?.012:(homes?.028:.016))
+      const at=side?rawAt:Math.max(homes?4.85:5.5,Math.min(d-(homes?4.85:5.5),rawAt))
+      const yaw=angle+draw(side?-.015:(homes?-.055:-.030),side?.015:(homes?.055:.030))
       const x=side?at:along,z=side?along:at
       if(homes){
-        place(tagKey,'oldLaneHouse',x,z,yaw,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])
+        if(!place(tagKey,'oldLaneHouse',x,z,yaw,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])){
+          place(tagKey,'oldLaneHouse',side?depth:along,side?along:depth,angle,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])
+        }
       }else{
         const lease=tenancy(program,firstIndex+k)
-        place(tagKey,'highStreet',x,z,yaw,{width,...lease,street:program,index:firstIndex+k},[width/2+.02,3.7,5.5])
+        if(!place(tagKey,'highStreet',x,z,yaw,{width,...lease,street:program,index:firstIndex+k},[width/2+.02,3.7,5.5])){
+          place(tagKey,'highStreet',side?depth:along,side?along:depth,angle,{width,...lease,street:program,index:firstIndex+k},[width/2+.02,3.7,5.5])
+        }
       }
       start=end
     }
@@ -473,29 +519,29 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
     const wallW=Math.min(w-2.4,22)
     place('park/wall','parkWall',w*.5,1.15,P,{width:wallW},[wallW/2,.4])
     if(pv===0){
-      // Variant 0: Old-Tree Pavilion Court (asymmetric pavilion tucked into shaded rear corner).
-      place('pavilion','parkPavilion',Math.min(w-5.2,Math.max(6.2,w*.32+r(-1,1))),Math.min(d-5.2,d*.68+r(-1,1)),r(-.05,.05))
-      place('chess','yardScene',Math.min(w-4.2,w*.68),Math.max(5.5,d*.36),r(-.15,.15),{variant:0})
-      place('bed/0','flowerBed',Math.max(4.5,w*.26),Math.max(4.8,d*.24),r(-.04,.04),{width:4.4,depth:2.0},[2.3,1.1])
-      place('bed/1','flowerBed',Math.min(w-4.5,w*.74),Math.min(d-4.4,d*.76),r(-.04,.04),{width:4.2,depth:2.0},[2.2,1.1])
-      place('bench/0','bench',w*.52,Math.max(4.6,d*.26),0)
-      place('bench/1','bench',Math.min(w-3.6,w*.76),d*.52,-Q)
+      // Variant 0: Old-Tree Pavilion Court (organic angled pavilion & paths).
+      place('pavilion','parkPavilion',Math.min(w-5.2,Math.max(6.2,w*.32+r(-1,1))),Math.min(d-5.2,d*.68+r(-1,1)),r(-.24,.24))
+      place('chess','yardScene',Math.min(w-4.2,w*.68),Math.max(5.5,d*.36),r(-.35,.35),{variant:0})
+      place('bed/0','flowerBed',Math.max(4.5,w*.26),Math.max(4.8,d*.24),r(-.18,.18),{width:4.4,depth:2.0},[2.3,1.1])
+      place('bed/1','flowerBed',Math.min(w-4.5,w*.74),Math.min(d-4.4,d*.76),r(-.18,.18),{width:4.2,depth:2.0},[2.2,1.1])
+      place('bench/0','bench',w*.52,Math.max(4.6,d*.26),r(-.2,.2))
+      place('bench/1','bench',Math.min(w-3.6,w*.76),d*.52,-Q+r(-.2,.2))
     }else if(pv===1){
       // Variant 1: Neighbourhood Ping-Pong & Chess Yard (no pavilion!).
-      place('pingpong/0','pingPongTable',Math.min(w-4.8,w*.64),Math.max(6.2,d*.38),r(-.06,.06))
-      place('pingpong/1','pingPongTable',Math.min(w-4.8,w*.64),Math.min(d-5.2,d*.68),r(-.06,.06))
-      place('chess','yardScene',Math.max(4.8,w*.28),d*.52,r(-.15,.15),{variant:0})
-      place('bed/0','flowerBed',Math.max(4.5,w*.28),Math.max(4.8,d*.24),r(-.04,.04),{width:4.6,depth:2.2},[2.4,1.2])
-      place('bench/0','bench',Math.max(3.4,w*.24),Math.min(d-4.2,d*.76),P)
-      place('bench/1','bench',w*.5,Math.min(d-3.2,d*.84),P)
+      place('pingpong/0','pingPongTable',Math.min(w-4.8,w*.64),Math.max(6.2,d*.38),r(-.14,.14))
+      place('pingpong/1','pingPongTable',Math.min(w-4.8,w*.64),Math.min(d-5.2,d*.68),r(-.14,.14))
+      place('chess','yardScene',Math.max(4.8,w*.28),d*.52,r(-.32,.32),{variant:0})
+      place('bed/0','flowerBed',Math.max(4.5,w*.28),Math.max(4.8,d*.24),r(-.16,.16),{width:4.6,depth:2.2},[2.4,1.2])
+      place('bench/0','bench',Math.max(3.4,w*.24),Math.min(d-4.2,d*.76),P+r(-.2,.2))
+      place('bench/1','bench',w*.5,Math.min(d-3.2,d*.84),P+r(-.2,.2))
     }else{
-      // Variant 2: Shaded Pocket Garden (weeping willow, camphor, curved beds & benches, no pavilion).
-      place('bed/0','flowerBed',w*.34,d*.42,r(-.06,.06),{width:5.0,depth:2.4},[2.6,1.3])
-      place('bed/1','flowerBed',w*.66,d*.58,r(-.06,.06),{width:5.0,depth:2.4},[2.6,1.3])
-      place('chess','yardScene',w*.32,d*.70,r(-.15,.15),{variant:0})
-      place('bench/0','bench',w*.64,d*.28,0)
-      place('bench/1','bench',w*.36,d*.28,0)
-      place('bench/2','bench',w*.68,d*.82,P)
+      // Variant 2: Shaded Pocket Garden (weeping willow, camphor, angled beds & benches, no pavilion).
+      place('bed/0','flowerBed',w*.34,d*.42,r(-.24,.24),{width:5.0,depth:2.4},[2.6,1.3])
+      place('bed/1','flowerBed',w*.66,d*.58,r(-.24,.24),{width:5.0,depth:2.4},[2.6,1.3])
+      place('chess','yardScene',w*.32,d*.70,r(-.35,.35),{variant:0})
+      place('bench/0','bench',w*.64,d*.28,r(-.22,.22))
+      place('bench/1','bench',w*.36,d*.28,r(-.22,.22))
+      place('bench/2','bench',w*.68,d*.82,P+r(-.22,.22))
     }
     place('notice','notice',Math.max(3.8,w*.26),2.6,P)
     place('park/lamp','lamp',w*.5+2.6,2.1,Q)
@@ -623,12 +669,18 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,site,firstInde
       const gap=front(1.1,3.8),center=(near+far)/2
       row('inner west',11.83,w*.5-gap,center-.23,0,true)
       row('inner east',w*.5+gap,w-11.83,center+.28,P,true)
+    }else if(homes&&built<.43*w*d&&far-near>4.6){
+      const center=(near+far)/2
+      const cw=Math.min(14.2,Math.max(6.4,w-19.6))
+      if(!(far-near>7.6&&place('inner mid/0','oldLaneHouse',w*.5,center,front()<.5?0:P,{width:cw,style:2},[cw/2,3.18,4.27]))){
+        if(!place('inner mid/store','brickStores',w*.5,center,P))place('inner mid/storeQ','brickStores',w*.5,center,Q)
+      }
     }
     // On a short plot the covered bus bay can leave too little space for
     // a side shop. Fill the service end with a row of stores or cycle shed.
     if(built<.45*w*d){
       const v=(near+far)/2
-      if(!place('stores','brickStores',w-4.92,v,P))place('shed','bikeShed',w-4.35,v,P)
+      if(!place('stores','brickStores',w-4.92,v,P)&&!place('stores/mid','brickStores',w*.5,v,P))place('shed','bikeShed',w-4.35,v,P)
     }
     if(start>8)place('stop','busStop',w/2,1.43,P)
   }

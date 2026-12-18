@@ -154,11 +154,14 @@ function approaches(plan,meshes,seed,ci,cj){
 function snapshot(seed,recenter=false){
   const town=generateTown(seed),lines=network(town)
   assert.deepEqual(town,generateTown(seed))
-  const cellElev=new Map(town.plan.filter(p=>p.type==='townGround').map(p=>[p.cell,p.y??0]))
+  const cellGround=new Map(town.plan.filter(p=>p.type==='townGround').map(p=>[p.cell,p]))
   for(const p of town.plan){
     assert(p.type&&[p.x,p.z,p.yaw].every(Number.isFinite))
     assert.equal(p.seed>>>0,p.seed,p.type+' needs its own seed')
-    if(p.type==='streetLine'||p.verge)assert.equal(p.y,cellElev.get(p.cell)??0,p.type+' elevation')
+    if(p.type==='streetLine'||p.verge){
+      const g=cellGround.get(p.cell), cs=g?.lots?.[0]?.corners??[g?.y??0]
+      assert(p.y>=Math.min(...cs)-.05&&p.y<=Math.max(...cs)+.05,p.type+' elevation')
+    }
   }
   // Exercise the same per-block height raster and translated metadata as the
   // worker. Node cannot import the browser's virtual worker module.

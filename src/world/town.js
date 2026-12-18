@@ -2,14 +2,20 @@ import {survey} from './region.js'
 import {urbanTileElev} from './terrain.js'
 import {blockPlan} from './block.js'
 
+function bilinear(c,x,z){
+  if(!c)return 0
+  const u=Math.max(0,Math.min(1,(x+18)/36)), v=Math.max(0,Math.min(1,(z+18)/36))
+  return (1-u)*(1-v)*c[0]+u*(1-v)*c[1]+(1-u)*v*c[2]+u*v*c[3]
+}
+
 // The tree pits sit on the near side of the kerb, clear of stall canopies
 // and lamp arms. A pole run belongs to a whole street, including its dips
 // at the boundary where two independently generated spans meet.
 function verges({plan,lots:[lot]},worldSeed,u,v){
   if(plan[0].type!=='townGround')return
-  const {a,back,north,west}=lot
+  const {a,back,north,west,corners}=lot
   const elev=lot.elev??0
-  const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
+  const roadH=(x,z)=>corners?bilinear(corners,x,z):elev
   const salt=plan[0].seed
   const pick=(n)=>(Math.imul(salt^n,0x9e3779b1)>>>0)/4294967296
   function tree(tag,x,z){
@@ -22,19 +28,21 @@ function verges({plan,lots:[lot]},worldSeed,u,v){
       if(radius&&Math.hypot(x-p.x,z-p.z)<radius)return
     }
     const seed=Math.imul(tag^salt,0x85ebca6b)>>>0
-    plan.push({type:'tree',x,y:elev,z,yaw:0,seed,verge:true,
+    const ty=Math.round(roadH(x,z)*100)/100
+    plan.push({type:'tree',x,y:ty,z,yaw:0,seed,verge:true,
       species:['plane','pagoda','camphor'][seed%3],height:6.5+pick(tag+713)*1.36,width:.67+pick(tag+347)*.166})
   }
-  if(north>=3.9&&!dxElev&&pick(971)<.75)tree(103,2+pick(125)*3,back-.8)
-  if(west>=3.9&&!dyElev&&pick(937)<.8)tree(771,a-.8,-4.48+pick(941)*3.28)
-  if(west>=3.9&&!dyElev&&pick(13)<.64)tree(212,a-.8,7.1+pick(23)*4.51)
-  if(north>=4.5&&!dxElev){
-    const linked=i=>{
-      const s=survey(worldSeed,i,v)
-      return !['river','lake','fields','village'].includes(s.kind)&&urbanTileElev(worldSeed,s)===elev
-    }
-    plan.push({type:'streetLine',x:0,z:back-.79,y:elev,yaw:Math.PI/2,seed:(salt^0x5b92)>>>0,
-      before:linked(u-1),after:linked(u+1)})
+  if(north>=3.9&&pick(971)<.75)tree(103,2+pick(125)*3,back-.8)
+  if(west>=3.9&&pick(937)<.8)tree(771,a-.8,-4.48+pick(941)*3.28)
+  if(west>=3.9&&pick(13)<.64)tree(212,a-.8,7.1+pick(23)*4.51)
+  if(north>=4.5){
+    const linked=i=>!['river','lake','fields','village'].includes(survey(worldSeed,i,v).kind)
+    const yMid=roadH(0,back-.79)
+    const slope=corners?(roadH(18,back-.79)-roadH(-18,back-.79))/36:0
+    const lineItem={type:'streetLine',x:0,z:back-.79,y:yMid,yaw:Math.PI/2,seed:(salt^0x5b92)>>>0,
+      before:linked(u-1),after:linked(u+1)}
+    if(Math.abs(slope)>1e-5)lineItem.slope=slope
+    plan.push(lineItem)
   }
 }
 
@@ -104,10 +112,8 @@ export function buildLandmarks(entries,seed,a=0,b=0){
     const cdx=Math.round(cX/blockSize),cdz=Math.round(cZ/blockSize)
     const isCrossing=!(a+cdx||b+cdz)&&Math.hypot(cX+a*36,cZ+b*36)<5.4
     const elev=lot.elev??0
-    const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
     const stopElev=(uu,vv)=>{
-      if(north&&dxElev&&vv<-18+north)return elev+dxElev*Math.max(0,Math.min(1,(uu+18)/36))
-      if(west&&dyElev&&uu<-18+west)return elev+dyElev*Math.max(0,Math.min(1,(vv+18)/36))
+      if(lot.corners&&((north&&vv<-18+north)||(west&&uu<-18+west)))return bilinear(lot.corners,uu,vv)
       return elev
     }
     if(isCrossing){

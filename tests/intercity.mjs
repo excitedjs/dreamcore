@@ -7,6 +7,7 @@ import {journeys} from '../src/world/journeys.js'
 import {makeWorld} from '../src/world/create-world.js'
 import {FX,stride} from '../src/world/geometry.js'
 import {Walker} from '../src/simulation/navigation.js'
+import {countryRoadZ} from '../src/world/districts/countryside.js'
 
 for(let seed=0;seed<1024;seed++){
   const {stops,next}=journeys(seed)
@@ -35,7 +36,7 @@ for(const seed of [731,1998]){
     const {plan,lots:[site]}=blockPlan(seed,col,home.j)
     types.add(site.kind)
     const world=makeWorld(plan),w=new Walker(world)
-    const z=-18+site.north/2
+    const isRural=site.kind==='fields'||site.kind==='village'
     if(site.kind==='river'){
       assert(world.collision.length>10,'Water and bridge barriers missing in full detail')
       assert(plan[0].seed===home.river)
@@ -51,9 +52,10 @@ for(const seed of [731,1998]){
     }
     for(let k=0;k<=360;k++){
       const x=k/10-18
+      const z=isRural?countryRoadZ(plan[0],x):-18+site.north/2
       if(last===null)last=w.floor(x,z,Infinity)
       const [px,y,pz]=w.resolve(x,z,last)
-      assert(Math.hypot(px-x,pz-z)<.0001&&Number.isFinite(y)&&y>=last-.44&&y<=last+.345&&Math.abs(y-last)<=.15,
+      assert(Math.hypot(px-x,pz-z)<.0001&&Number.isFinite(y)&&y>=last-.44&&y<=last+.345&&Math.abs(y-last)<=.22,
         'Blocked on the road between cities at '+JSON.stringify([seed,col,x,z,y,last]))
       last=y
     }

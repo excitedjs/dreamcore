@@ -13,12 +13,18 @@ import {hospital,cinema,school,flagPole,basketballHoop,schoolGate,civicShop,traf
 import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
 import {shopLayout} from './districts/highstreet.js'
 
+function bilinear(c,x,z){
+  const u=Math.max(0,Math.min(1,(x+18)/36)), v=Math.max(0,Math.min(1,(z+18)/36))
+  return (1-u)*(1-v)*c[0]+u*(1-v)*c[1]+(1-u)*v*c[2]+u*v*c[3]
+}
+
 // North and west roads are owned by this tile. Unowned boundaries are
 // continuous paving; sidewalks only taper where a real side road meets them.
 function ground({lots}){
-  const lot=lots[0],{b,front,j,kind,turn=j===1?2:0}=lot
+  const lot=lots[0],{b,front,j,kind,turn=j===1?2:0,corners}=lot
   const elev=lot.elev??0
-  const dxElev=(lot.eastElev??elev)-elev, dyElev=(lot.southElev??elev)-elev
+  const hasSlope=!!corners&&(Math.max(...corners)-Math.min(...corners)>1e-4||Math.abs(corners[0]-elev)>1e-4)
+  const relB=(x,z)=>hasSlope?bilinear(corners,x,z)-elev:0
   const north=(lot.north??Math.max(0,lot.back+18))>0,west=(lot.west??Math.max(0,lot.a+18))>0
   const eastRoad=(lot.east??0)>0,southRoad=(lot.south??0)>0
   const a=west?lot.a:-18,back=north?lot.back:-18,east=b,south=front
@@ -84,51 +90,85 @@ function ground({lots}){
       flat(0,0,depth/2,w,d-depth,0x83817a,M.stone,FX.wet)
     }
   })
-  if(north&&!dxElev)face([a,0,back],[east,0,back])
-  if(west&&!dyElev)face([a,0,south],[a,0,back])
-  if(eastRoad&&!dxElev)face([east,0,back],[east,0,south])
-  if(southRoad&&!dyElev)face([east,0,south],[a,0,south])
-  if(dyElev){
-    if(dyElev<0)quad([east,dyElev-.10,south],[a,dyElev-.10,south],[a,0,south],[east,0,south],0x7a7568,M.stone)
-    else quad([a,-.08,south],[east,-.08,south],[east,dyElev,south],[a,dyElev,south],0x7a7568,M.stone)
-  }
-  if(dxElev){
-    if(dxElev<0)quad([east,dxElev-.10,back],[east,dxElev-.10,south],[east,0,south],[east,0,back],0x7a7568,M.stone)
-    else quad([east,-.08,south],[east,-.08,back],[east,dxElev,back],[east,dxElev,south],0x7a7568,M.stone)
-  }
-  function street(horizontal,curb,from,to,startRoad,endRoad,dElev=0){
-    const wide=curb+18>=3.9,arterial=curb+18>=5.4,width=wide?1.66:0
-    if(dElev){
-      const inner=curb-width, ry=t=>dElev*(t+18)/36
-      const s0=horizontal?-18:from, s1=horizontal?18:to, n=6, scale=13/36
-      const col=arterial?0x464744:0x838077
-      for(let i=0;i<n;i++){
-        const t0=s0+(s1-s0)*i/n, t1=s0+(s1-s0)*(i+1)/n
-        const y0=ry(t0)-.071, y1=ry(t1)-.071
+  if(north&&!hasSlope)face([a,0,back],[east,0,back])
+  if(west&&!hasSlope)face([a,0,south],[a,0,back])
+  if(eastRoad&&!hasSlope)face([east,0,back],[east,0,south])
+  if(southRoad&&!hasSlope)face([east,0,south],[a,0,south])
+  const proxySkirt=(start,end,fixed,horizontal,signOut)=>{
+    const n=4
+    for(let i=0;i<n;i++){
+      const t0=start+(end-start)*i/n, t1=start+(end-start)*(i+1)/n
+      const y0=horizontal?relB(t0,fixed):relB(fixed,t0)
+      const y1=horizontal?relB(t1,fixed):relB(fixed,t1)
+      if(Math.max(Math.abs(y0),Math.abs(y1))<.02)continue
+      if(y0<0||y1<0){
+        const lo0=Math.min(0,y0)-.12, lo1=Math.min(0,y1)-.12
         if(horizontal){
-          quad([t0,y0,inner],[t1,y1,inner],[t1,y1,-18],[t0,y0,-18],col,M.asphalt,FX.wet,-.071,
-            [t0*scale,-18*scale,t1*scale,inner*scale])
-          if(wide){
-            quad([t0,ry(t0),curb],[t1,ry(t1),curb],[t1,ry(t1),inner],[t0,ry(t0),inner],0x8a8780,M.stone,FX.wet)
-            quad([t0,y0-.01,inner],[t1,y1-.01,inner],[t1,ry(t1),inner],[t0,ry(t0),inner],0x71695e,M.stone)
-          }
-          const e0=wide?ry(t0):y0, e1=wide?ry(t1):y1
-          if(e0<0||e1<0)quad([t0,Math.min(0,e0)-.08,curb],[t1,Math.min(0,e1)-.08,curb],[t1,0,curb],[t0,0,curb],0x6f6b5f,M.stone)
-          if(e0>0||e1>0)quad([t1,0,curb],[t0,0,curb],[t0,Math.max(0,e0),curb],[t1,Math.max(0,e1),curb],0x6f6b5f,M.stone)
-          if(y0<0||y1<0)quad([t1,Math.min(0,y1)-.08,-18],[t0,Math.min(0,y0)-.08,-18],[t0,0,-18],[t1,0,-18],0x6f6b5f,M.stone)
-          if(y0>0||y1>0)quad([t0,0,-18],[t1,0,-18],[t1,Math.max(0,y1),-18],[t0,Math.max(0,y0),-18],0x6f6b5f,M.stone)
+          if(signOut>0)quad([t1,lo1,fixed],[t0,lo0,fixed],[t0,0,fixed],[t1,0,fixed],0x6f6b5f,M.stone)
+          else quad([t0,lo0,fixed],[t1,lo1,fixed],[t1,0,fixed],[t0,0,fixed],0x6f6b5f,M.stone)
         }else{
-          quad([-18,y1,t1],[inner,y1,t1],[inner,y0,t0],[-18,y0,t0],col,M.asphalt,FX.wet,-.071,
-            [-18*scale,t0*scale,inner*scale,t1*scale])
-          if(wide){
-            quad([inner,ry(t1),t1],[curb,ry(t1),t1],[curb,ry(t0),t0],[inner,ry(t0),t0],0x8a8780,M.stone,FX.wet)
-            quad([inner,y1-.01,t1],[inner,y0-.01,t0],[inner,ry(t0),t0],[inner,ry(t1),t1],0x71695e,M.stone)
+          if(signOut>0)quad([fixed,lo0,t0],[fixed,lo1,t1],[fixed,0,t1],[fixed,0,t0],0x6f6b5f,M.stone)
+          else quad([fixed,lo1,t1],[fixed,lo0,t0],[fixed,0,t0],[fixed,0,t1],0x6f6b5f,M.stone)
+        }
+      }
+      if(y0>0||y1>0){
+        const hi0=Math.max(0,y0)+.04, hi1=Math.max(0,y1)+.04
+        if(horizontal){
+          if(signOut>0)quad([t0,-.06,fixed],[t1,-.06,fixed],[t1,hi1,fixed],[t0,hi0,fixed],0x6f6b5f,M.stone)
+          else quad([t1,-.06,fixed],[t0,-.06,fixed],[t0,hi0,fixed],[t1,hi1,fixed],0x6f6b5f,M.stone)
+        }else{
+          if(signOut>0)quad([fixed,-.06,t1],[fixed,-.06,t0],[fixed,hi0,t0],[fixed,hi1,t1],0x6f6b5f,M.stone)
+          else quad([fixed,-.06,t0],[fixed,-.06,t1],[fixed,hi1,t1],[fixed,hi0,t0],0x6f6b5f,M.stone)
+        }
+      }
+    }
+  }
+  if(hasSlope){
+    if(!lot.sameS)proxySkirt(a,east,south,true,1)
+    if(!lot.sameE)proxySkirt(back,south,east,false,1)
+    if(!north&&!lot.sameN)proxySkirt(a,east,-18,true,-1)
+    if(!west&&!lot.sameW)proxySkirt(back,south,-18,false,-1)
+  }
+  function street(horizontal,curb,from,to,startRoad,endRoad){
+    const wide=curb+18>=3.9,arterial=curb+18>=5.4,width=wide?1.66:0
+    if(hasSlope){
+      const inner=curb-width, s0=horizontal?-18:from, s1=horizontal?18:to, swFrom=horizontal?a:from
+      const pts=[s0], n=6, scale=13/36, col=arterial?0x464744:0x838077
+      for(let i=1;i<n;i++)pts.push(s0+(s1-s0)*i/n)
+      pts.push(s1)
+      if(swFrom>s0+1e-4&&swFrom<s1-1e-4)pts.push(swFrom)
+      pts.sort((x,y)=>x-y)
+      const ts=pts.filter((v,k)=>k===0||v-pts[k-1]>1e-4)
+      for(let i=1;i<ts.length;i++){
+        const t0=ts[i-1], t1=ts[i], inSw=wide&&t0>=swFrom-1e-4, edgeIn=inSw?inner:curb
+        if(horizontal){
+          const y00=relB(t0,-18)-.071, y10=relB(t1,-18)-.071
+          const y01=relB(t0,edgeIn)-.071, y11=relB(t1,edgeIn)-.071
+          quad([t0,y01,edgeIn],[t1,y11,edgeIn],[t1,y10,-18],[t0,y00,-18],col,M.asphalt,FX.wet,-.071,
+            [t0*scale,-18*scale,t1*scale,edgeIn*scale])
+          if(inSw){
+            const s00=relB(t0,inner), s10=relB(t1,inner), s01=relB(t0,curb), s11=relB(t1,curb)
+            quad([t0,s01,curb],[t1,s11,curb],[t1,s10,inner],[t0,s00,inner],0x8a8780,M.stone,FX.wet)
+            quad([t0,y01-.01,inner],[t1,y11-.01,inner],[t1,s10,inner],[t0,s00,inner],0x71695e,M.stone)
           }
-          const e0=wide?ry(t0):y0, e1=wide?ry(t1):y1
-          if(e0<0||e1<0)quad([curb,Math.min(0,e1)-.08,t1],[curb,Math.min(0,e0)-.08,t0],[curb,0,t0],[curb,0,t1],0x6f6b5f,M.stone)
+          if(t0>=swFrom-1e-4){
+            const e0=inSw?relB(t0,curb):y01, e1=inSw?relB(t1,curb):y11
+            if(e0<0||e1<0)quad([t0,Math.min(0,e0)-.10,curb],[t1,Math.min(0,e1)-.10,curb],[t1,0,curb],[t0,0,curb],0x6f6b5f,M.stone)
+            if(e0>0||e1>0)quad([t1,0,curb],[t0,0,curb],[t0,Math.max(0,e0),curb],[t1,Math.max(0,e1),curb],0x6f6b5f,M.stone)
+          }
+        }else{
+          const y00=relB(-18,t0)-.071, y01=relB(-18,t1)-.071
+          const y10=relB(edgeIn,t0)-.071, y11=relB(edgeIn,t1)-.071
+          quad([-18,y01,t1],[edgeIn,y11,t1],[edgeIn,y10,t0],[-18,y00,t0],col,M.asphalt,FX.wet,-.071,
+            [-18*scale,t0*scale,edgeIn*scale,t1*scale])
+          if(inSw){
+            const s00=relB(inner,t0), s01=relB(inner,t1), s10=relB(curb,t0), s11=relB(curb,t1)
+            quad([inner,s01,t1],[curb,s11,t1],[curb,s10,t0],[inner,s00,t0],0x8a8780,M.stone,FX.wet)
+            quad([inner,y11-.01,t1],[inner,y10-.01,t0],[inner,s00,t0],[inner,s01,t1],0x71695e,M.stone)
+          }
+          const e0=inSw?relB(curb,t0):y10, e1=inSw?relB(curb,t1):y11
+          if(e0<0||e1<0)quad([curb,Math.min(0,e1)-.10,t1],[curb,Math.min(0,e0)-.10,t0],[curb,0,t0],[curb,0,t1],0x6f6b5f,M.stone)
           if(e0>0||e1>0)quad([curb,0,t0],[curb,0,t1],[curb,Math.max(0,e1),t1],[curb,Math.max(0,e0),t0],0x6f6b5f,M.stone)
-          if(y0<0||y1<0)quad([-18,Math.min(0,y0)-.08,t0],[-18,Math.min(0,y1)-.08,t1],[-18,0,t1],[-18,0,t0],0x6f6b5f,M.stone)
-          if(y0>0||y1>0)quad([-18,0,t1],[-18,0,t0],[-18,Math.max(0,y0),t0],[-18,Math.max(0,y1),t1],0x6f6b5f,M.stone)
         }
       }
       return
@@ -162,8 +202,8 @@ function ground({lots}){
       }
     }
   }
-  if(north)street(true,back,a,east,west||!!lot.westTaper,eastRoad||!!lot.eastTaper,dxElev)
-  if(west)street(false,a,back,south,north||!!lot.northTaper,southRoad||!!lot.southTaper,dyElev)
+  if(north)street(true,back,a,east,west||!!lot.westTaper,eastRoad||!!lot.eastTaper)
+  if(west)street(false,a,back,south,north||!!lot.northTaper,southRoad||!!lot.southTaper)
 }
 
 function roof(w,d,h,rise,tint=0x565854){
@@ -357,18 +397,18 @@ function shelter({type,style=0}){
 }
 
 // Preserve the thin silhouette at both ends of a full-detail wire span.
-function streetLine({before=true,after=true}){
+function streetLine({before=true,after=true,slope=0}){
   const h=12.44
   for(const z of [-5,13]){
-    const base=.14,tip=.083
-    for(let i=0;i<4;i++)local(0,0,z,i*Q,()=>{
+    const base=.14,tip=.083,y0=z*slope
+    for(let i=0;i<4;i++)local(0,y0,z,i*Q,()=>{
       quad([-base,0,base],[base,0,base],[tip,h+.23,tip],[-tip,h+.23,tip],0x968f7f,M.stone)
     })
-    for(const y of [h-.26,h-1.3])box(0,y,z,2.16,.117,.14,0x49443a,M.iron)
+    for(const y of [h-.26,h-1.3])box(0,y0+y,z,2.16,.117,.14,0x49443a,M.iron)
   }
   for(const x of [-.97,.97,.64]){
     const low=x===.64,y=h-(low?1.04:0),sag=low?.84:.58
-    const point=(z,t)=>[x,y-4*sag*t*(1-t),z]
+    const point=(z,t)=>[x,y+z*slope-4*sag*t*(1-t),z]
     const points=[point(-18,5/18),point(-14,.5),point(-5,1),point(4,.5),point(13,1),point(18,5/18)]
     for(let i=before?1:3;i<(after?points.length:5);i++){
       const a=points[i-1],b=points[i]
