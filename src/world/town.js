@@ -110,7 +110,7 @@ export function buildLandmarks(entries,seed,a=0,b=0){
 
 const mapTypes=new Set(['countryGround','riverBelt','lakeshore','waterTower','tree','estateGate',
   'marketArch','yardScene','shop','bikeShed','brickStores','marketStall','marketTent','busStop',
-  'textileMill','arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
+  'textileMill','parkPavilion','pingPongTable','flowerBed','arcadeCorner','house','highStreet','oldLaneHouse','patchedWall'])
 
 export function mapDescriptor(p){
   if(!mapTypes.has(p.type))return null

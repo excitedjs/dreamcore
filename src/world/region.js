@@ -28,14 +28,21 @@ export function county(seed,x,z){
   const name=r.pick(first)+r.pick(last)
   const river=key(seed,'watershed/'+x)
   const channel=i+7+river%4
-  // Reserve a market on the central frontage and a courtyard in its interior.
+  // Reserve a market on the central frontage, a courtyard in its interior,
+  // a neighbourhood pocket park near the core, and an industrial mill compound.
   // The guide uses these same addresses even after a long journey.
   const [,right]=division(key(seed,'streets/'+j),i,channel,i)
   const market=i+1+key(id,'marketplace')%(right-i-1)
   const estateI=i+1+key(id,'estate/x')%2,estateJ=j+1+key(id,'estate/z')%2
+  const parkI=i-1, parkJ=j-1
+  const millJ=j-2
+  const [mLow,mHigh]=strip(seed,millJ,false)
+  const [mTop]=division(key(seed,'strips'),mLow,mHigh,millJ)
+  const [mLeft]=division(key(seed,'streets/'+mTop),i,channel,i+1)
+  const millI=mLeft+1
   const tower=channel+1+key(id,'water tower')%2
   const extent=stream(key(id,'extent'))
-  return {x,z,i,j,id,name,river,channel,market,estateI,estateJ,tower,
+  return {x,z,i,j,id,name,river,channel,market,estateI,estateJ,parkI,parkJ,millI,millJ,tower,
     rx:extent(6.1,9.4),rz:extent(5.1,7.6)}
 }
 export function nearestCounty(seed,i,j){
@@ -95,19 +102,24 @@ export function survey(seed,i,j){
   const along=Math.abs(i-city.i)
   const secondary=along<=Math.ceil(city.rx)+1&&Math.abs(j-city.j)<=city.rz+1
   const trunk=j===mainZ,through=i===mainX
-  const north=onLake?0:trunk?4.56+unit(seed,'artery/'+j)*.64:
+  const north=onLake?0:trunk?6.35+unit(seed,'artery/'+j)*.85:
     nh&&secondary?3.31+unit(seed,'cross/'+top)*.76:0
-  const west=onRiver||onLake?0:through?4.12+unit(seed,'route/'+i)*.71:
+  const west=onRiver||onLake?0:through?5.55+unit(seed,'route/'+i)*.75:
     wh&&Math.abs(i-city.i)<=city.rx+.5&&Math.abs((top+bottom)/2-city.j)<city.rz?
       3.14+unit(seed,'lane/'+top+'/'+left)*.74:0
   const hub=i===city.i&&j===city.j
   const corner=nh&&wh
   const front=nh&&north>0
   const market=i===city.market&&j===city.j
+  const adjacent=top===city.j&&left===city.i
+  const centralEstate=i>=city.estateI&&i<=city.estateI+1&&j>=city.estateJ&&j<=city.estateJ+1
+  const mill=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&
+    j===city.millJ&&(i===city.millI||i===city.millI+1)
+  const park=town&&!onRiver&&!onLake&&!hub&&!market&&!centralEstate&&!mill&&
+    ((i===city.parkI&&j===city.parkJ)||(!adjacent&&!front&&!wh&&unit(id,'pocket-park')<.045))
   const commercial=front&&(trunk||unit(k,'shop')<.41)||wh&&through&&unit(id,'front')<.61
   const usage=unit(k,'zone')
   const core=usage<.66?'flats':'cottages'
-  const adjacent=top===city.j&&left===city.i
   const tower=i===city.tower&&j===city.j
   const openField=trunk&&Math.abs(i-(lowX+highX)*.5)<1.5
   const village=!town&&!openField&&((unit(k,'hamlet')<.31&&(nh||wh))||
@@ -115,12 +127,15 @@ export function survey(seed,i,j){
     (trunk||through)&&unit(id,'village')<.36)
   const kind=onLake?'lake':onRiver?'river':tower?'village':!town?(village?'village':'fields'):
     hub?(unit(city.id,'hotel')<.31?'corner':'shops'):
-    market?'market':corner&&north&&west&&!adjacent&&unit(k,'market')<.24?'market':
+    market?'market':mill?'factory':park?'park':
+    corner&&north&&west&&!adjacent&&unit(k,'market')<.24?'market':
     commercial?'shops':adjacent?'flats':core
-  const turn=kind==='shops'||kind==='market'||kind==='corner'?
+  const turn=kind==='factory'?0:kind==='park'?0:
+    kind==='shops'||kind==='market'||kind==='corner'?
     (north?0:west?1:key(k,'alignment')%4):key(k,'light')%2
   const name=onLake?lake.name:kind==='river'?stem(city.river)+'河':kind==='village'?stem(k)+'村':
     kind==='fields'?stem(k)+'田':kind==='corner'?'金都大酒店':
+    kind==='factory'?stem(city.id)+'棉纺厂':kind==='park'?stem(k)+'公园':
     kind==='market'?stem(k)+'菜场':kind==='flats'?stem(k)+'新村':
     kind==='cottages'?stem(k)+'里':stem(front?key(city.id,'street/'+j):key(city.id,'street-x/'+i))+'街'
   const waterSeed=onRiver?key(seed,'watershed/'+col):city.river

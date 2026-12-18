@@ -30,7 +30,7 @@ function network({plan,roads,seed},a=0,b=0){
     assert.equal(width,r.width)
     assert.equal(length,r.length)
     const horizontal=width>length,mid=horizontal?x:z,radius=Math.max(width,length)/2
-    assert(Math.min(width,length)>=3.13-1e-6&&Math.min(width,length)<=5.42+1e-6,'Road width')
+    assert(Math.min(width,length)>=3.13-1e-6&&Math.min(width,length)<=7.3+1e-6,'Road width')
     return {horizontal,axis:horizontal?z:x,lo:mid-radius,hi:mid+radius,
       point:t=>horizontal?[t,z]:[x,t]}
   })

@@ -38,6 +38,30 @@ function roadStrip(start,end,curb,outer,horizontal,from,to,verge){
   }
 }
 
+// Weathered painted dashed lane centreline and crosswalk bars on wide arterials.
+function roadMarkings(start,end,curb,outer,horizontal,verge,hasCross){
+  const roadW=Math.abs(curb-outer)-(verge?1.66:0)
+  if(roadW<3.6)return
+  const dir=Math.sign(outer-curb)
+  const mid=outer-dir*(roadW*.5), y=roadLevel+.004
+  const dash=2.4, gap=2.8, pitch=dash+gap
+  const lo=start+(hasCross?5.6:1.2), hi=end-1.4
+  for(let t=lo;t+dash<=hi;t+=pitch){
+    if(horizontal)flat(t+dash*.5,y,mid,dash,.13,0xd2cab5,M.paint)
+    else flat(mid,y,t+dash*.5,.13,dash,0xd2cab5,M.paint)
+  }
+  if(hasCross){
+    const barW=.34, barLen=2.2, stripes=Math.max(3,Math.floor((roadW-.7)/.76))
+    const span=(stripes-1)*.76
+    const crossAt=start+2.6
+    for(let k=0;k<stripes;k++){
+      const off=-span*.5+k*.76
+      if(horizontal)flat(crossAt,y,mid+off,barLen,barW,0xd5cdb9,M.paint)
+      else flat(mid+off,y,crossAt,barW,barLen,0xd5cdb9,M.paint)
+    }
+  }
+}
+
 // A pair of 45-degree returns shortens the walk before each crossing.
 // The asphalt, the cut stones and the walker's height use the same outline.
 function wideWalk(from,to,curb,horizontal,seed,mask,startRoad=true,endRoad=true){
@@ -241,10 +265,12 @@ function blockGround(lot,seed,context){
     if(hasNorth){
       north=wideWalk(a,east,back,true,seed^0xd29a7,supports,hasWest||!!lot.westTaper,hasEast||!!lot.eastTaper)
       roadStrip(-edge,edge,back,-edge,true,a,east,north)
+      roadMarkings(a,east,back,-edge,true,north,hasWest)
     }
     if(hasWest){
       west=wideWalk(back,south,a,false,seed^0x7b113,mask,hasNorth||!!lot.northTaper,hasSouth||!!lot.southTaper)
       roadStrip(back,south,a,-edge,false,back,south,west)
+      roadMarkings(back,south,a,-edge,false,west,hasNorth)
     }
     const face=(x,z,X,Z)=>quad([x,-.082,z],[X,-.082,Z],[X,0,Z],[x,0,z],0x776f60,M.stone)
     function rim(x,z,w,d){

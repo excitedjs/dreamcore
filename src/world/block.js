@@ -49,7 +49,27 @@ export function blockPlan(seed,i,j){
     return {plan,roads,lots,name}
   }
   if(kind==='village'||kind==='fields'){
-    const plan=countryPlan({seed:id,family,west,north,i,j,village:kind==='village'})
+    const isField=s=>s.kind==='fields'
+    const nSite=survey(seed,i,j-1), sSite=survey(seed,i,j+1)
+    const wSite=survey(seed,i-1,j), eSite=survey(seed,i+1,j)
+    const openN=kind==='fields'&&!north&&isField(nSite)&&west===nSite.west
+    const openS=kind==='fields'&&!sSite.north&&isField(sSite)&&west===sSite.west
+    const openW=kind==='fields'&&!west&&isField(wSite)&&north===wSite.north
+    const openE=kind==='fields'&&!eSite.west&&isField(eSite)&&north===eSite.north
+    const cornerOpen=(dx,dz)=>{
+      const dSite=survey(seed,i+dx,j+dz)
+      const hSite=dx<0?wSite:eSite, vSite=dz<0?nSite:sSite
+      const seamH=dx<0?(!west&&!vSite.west):(!eSite.west&&!dSite.west)
+      const seamV=dz<0?(!north&&!hSite.north):(!sSite.north&&!dSite.north)
+      return isField(dSite)&&seamH&&seamV
+    }
+    const plan=countryPlan({seed:id,family,worldSeed:seed,west,north,
+      openN,openS,openE,openW,
+      openNW:openN&&openW&&cornerOpen(-1,-1),
+      openNE:openN&&openE&&cornerOpen(1,-1),
+      openSW:openS&&openW&&cornerOpen(-1,1),
+      openSE:openS&&openE&&cornerOpen(1,1),
+      i,j,village:kind==='village'})
     if(site.tower){
       const n=plan.findIndex(p=>p.type==='oldLaneHouse')
       const tower={type:'waterTower',x:-6.95,z:-7.5,yaw:0,seed:key(id,'tower')}
@@ -64,7 +84,7 @@ export function blockPlan(seed,i,j){
 // The survey grid is an index into a continuous plan. Give a building to
 // its centre cell exactly once, and let adjacent pavements see its feet.
 const plans=new Map()
-const urban=p=>['flats','shops','market','corner','cottages'].includes(p.kind)
+const urban=p=>['flats','shops','market','corner','cottages','park','factory'].includes(p.kind)
 function urbanBlock(seed,i,j,site,roads){
   const cacheKey=[seed,site.left,site.top].join('/')
   let blocks=plans.get(cacheKey)
@@ -142,7 +162,7 @@ function districtPlan(seed,{left,top,right,bottom}){
     if(lot.parcel!==undefined)continue
     const across=site.turn===0
     let count=1
-    if(site.kind==='shops'||site.kind==='cottages'){
+    if(site.kind==='shops'||site.kind==='cottages'||site.kind==='factory'){
       for(;;count++){
         const next=cell(i+(across?count:0),j+(across?0:count))
         if(!next||next.lot.parcel!==undefined||next.lot.family!==lot.family||
@@ -252,7 +272,7 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,pla
       const drift=Math.min(.66,(pitch-6.24)/2)
       const end=k===n-1?hi:lo+(k+1)*pitch+(passage>0&&k>=passage?extra:0)+cut(-drift,drift)
       const along=(start+end)/2,width=end-start-draw(.32,.58)
-      const at=depth+draw(-.28,.28),yaw=angle+draw(-.017,.017)
+      const at=depth+draw(homes?-.45:-.28,homes?.45:.28),yaw=angle+draw(homes?-.026:-.017,homes?.026:.017)
       const x=side?at:along,z=side?along:at
       if(homes){
         place(tagKey,'oldLaneHouse',x,z,yaw,{width,style:draw.pick([0,1,2,3])},[width/2,3.18,4.27])
@@ -266,7 +286,57 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,pla
   const yardSeed=key(id,'yard'),front=stream(key(id,'frontage'))
   const trike=draw=>({style:draw.pick([0,1,2]),cab:draw()<.52})
   let near,far
-  if(kind==='market'){
+  if(kind==='factory'){
+    // Industrial textile mill compound: 56×20 m sawtooth workshop, 26 m smokestack,
+    // water reservoir, guardroom and factory gate facing the street frontage.
+    if(w>=59&&d>=23){
+      const millV=Math.min(d-10.8,Math.max(11.4,d*.47))
+      place('mill','textileMill',w/2,millV,P,{},[28.1,10.1])
+      // Shade trees, cycle shelter and lamps framing the outer flanks of the mill yard.
+      for(const hand of [-1,1]){
+        const tx=w/2+hand*Math.min(31.5,w/2-3.2)
+        place('mill/tree/'+hand,'tree',tx,millV-4+r(-1.5,1.5),0,
+          {species:r.pick(['plane','camphor','poplar']),height:r(6.6,8.8),width:r(.62,.78)},[2.5,2.5])
+        place('mill/lamp/'+hand,'lamp',w/2+hand*12,1.15,Q)
+      }
+      place('mill/bikes','bikeShed',w/2-14,d-3.1,0)
+      place('mill/notice','notice',w/2+11,1.3,P)
+    }else{
+      row('front',.31,w-.31,6.2,P,false)
+      row('rear',.31,w-.31,d-5.5,0,true)
+      near=10.5;far=d-9.5
+    }
+  }else if(kind==='park'){
+    // Neighbourhood pocket park / cultural square: central Chinese pavilion,
+    // outdoor ping-pong tables, blooming brick flowerbeds, chess corner and mature trees.
+    const cx=w*.5+r(-1.4,1.4), cz=d*.48+r(-1.2,1.2)
+    place('pavilion','parkPavilion',cx,cz,r(-.06,.06))
+    place('pingpong/0','pingPongTable',Math.min(w-4.2,cx+7.6),Math.max(5.2,cz-3.4),r(-.08,.08))
+    if(w>28)place('pingpong/1','pingPongTable',Math.min(w-4.2,cx+7.6),Math.min(d-4.8,cz+4.6),r(-.08,.08))
+    // Four symmetrical-yet-lived-in raised brick flowerbeds framing the square.
+    for(const [tag,fx,fz,fw,fd] of [
+      ['bed/nw',Math.max(4.4,cx-8.4),Math.max(4.4,cz-7.4),4.8,2.6],
+      ['bed/ne',Math.min(w-4.4,cx+8.2),Math.max(4.4,cz-8.4),4.6,2.4],
+      ['bed/sw',Math.max(4.4,cx-8.4),Math.min(d-4.4,cz+7.8),4.8,2.6],
+      ['bed/se',Math.min(w-4.4,cx+8.0),Math.min(d-4.4,cz+8.8),4.6,2.4]
+    ]){
+      place(tag,'flowerBed',fx+r(-.4,.4),fz+r(-.4,.4),r(-.04,.04),{width:fw,depth:fd},[fw/2+.15,fd/2+.15])
+    }
+    // Stone chess table, benches, park notice board and parked bicycles.
+    place('chess','yardScene',Math.max(4.5,cx-7.5),cz+.6,r(-.15,.15),{variant:0})
+    place('bench/n','bench',cx,Math.max(2.6,cz-7.2),0+r(-.05,.05))
+    place('bench/s','bench',cx,Math.min(d-2.6,cz+7.2),P+r(-.05,.05))
+    place('bench/w','bench',Math.max(2.6,cx-9.5),cz-3.2,Q+r(-.05,.05))
+    place('notice','notice',Math.max(3.6,cx-6.8),2.2,P)
+    place('bike','bicycle',Math.min(w-2.8,cx+5.2),2.1,r(-.3,.3))
+    // Four generous shade trees around the square perimeter.
+    for(const [k,tx,tz,sp] of [
+      [0,4.6,5.2,'plane'],[1,w-4.6,5.4,'camphor'],[2,4.8,d-4.8,'willow'],[3,w-4.8,d-4.8,'pagoda']
+    ]){
+      place('park/tree/'+k,'tree',tx+r(-.8,.8),tz+r(-.8,.8),0,
+        {species:sp,height:r(6.8,9.2),width:r(.66,.84)},[2.6,2.6])
+    }
+  }else if(kind==='market'){
     place('market arch','marketArch',w/2,1.06,P,{plate})
     // Permanent shops and temporary stalls share an inward-facing aisle.
     row('west',.27,d-.27,4.53,Q,false,true)
@@ -303,7 +373,8 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,pla
     const offset=depth/2+2.37
     const {storeys}=estateStyle(family)
     const serial=key(id,"house numbers")%26
-    const shift=slots===7?r(-1.62,1.62):r(-.46,.46)
+    const maxShift=Math.max(0,Math.min(slots===7?1.62:.46,w/2-(slots*1.8+.64)-.3))
+    const shift=r(-maxShift,maxShift)
     const house=(tag,v,angle)=>place(tag,'house',w/2+shift,v,angle,
       {slots,levels:storeys,num:serial*2+(tag==='rear'?1:0),depth},[slots*1.8+.64,depth/2+1.92])
     house('rear',d-offset,0)
@@ -343,7 +414,7 @@ function parcel({id,family,w,d,kind,west,north,estate,emit,street,firstIndex,pla
     if(start>8)place('stop','busStop',w/2,1.43,P)
   }
 
-  if(w>45){
+  if(w>45&&near!==undefined){
     // Outbuildings and mature trees occupy the back lane, not a new
     // pair of shops facing an invisible 36 metre property line.
     const mid=(near+far)/2

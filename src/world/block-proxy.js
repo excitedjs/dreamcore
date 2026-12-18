@@ -8,6 +8,7 @@ import {key,stream} from './world-seed.js'
 import {componentKey,property} from './household.js'
 import {treeSeed} from './vegetation/stand.js'
 import {houseFinish,estateIdentity} from './districts/houses.js'
+import {parkPavilion,pingPongTable,flowerBed,textileMillProxy} from './districts/park.js'
 import {begin,finish,seeded,local,rand,pick,vary,box,flat,panel,quad,triangle,rod,PI,Q,TAU,M,FX,stride} from './geometry.js'
 import {shopLayout} from './districts/highstreet.js'
 
@@ -328,6 +329,8 @@ const models={
   lakeshore:item=>lakeshore(item,true),
   waterTower:item=>waterTower(item,true),
   countryGround:item=>countryGround(item,true),riverBelt:item=>riverBelt(item,true),
+  parkPavilion:item=>parkPavilion(item,true),pingPongTable:item=>pingPongTable(item,true),
+  flowerBed:item=>flowerBed(item,true),textileMill:()=>textileMillProxy(),
   townGround:ground,estateGate,gate:estateGate,marketArch,yardScene,house,oldLaneHouse:cottage,highStreet:shops,arcadeCorner:corner,tree,
   bikeShed:shelter,busStop:shelter,marketStall:shelter,marketTent:shelter,
   brickStores(){

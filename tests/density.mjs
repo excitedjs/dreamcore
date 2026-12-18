@@ -13,6 +13,7 @@ function footprint(p){
     case 'oldLaneHouse':return (p.width-.4)*5.5
     case 'house':return p.slots*3.6*p.depth
     case 'arcadeCorner':return (p.width-.32)*13.3
+    case 'textileMill':return 56*20
     case 'brickStores':return 8.62*4.2
     case 'bikeShed':return 7.6*2.73
     default:return 0
@@ -23,7 +24,7 @@ const seeds=[0,731,199807,0xffffffff,...Array.from({length:28},(_,k)=>(Math.imul
 const designs=new Set()
 const districts=new Set(),kinds=new Set(),styles=new Set(),levels=new Set(),layouts=new Set()
 const parcels=[],under=[],over=[]
-let cells=0,streets=0,total=0,urban=0,spanning=0,multi=0,estates=0
+let cells=0,streets=0,total=0,urban=0,spanning=0,multi=0,estates=0,parks=0,factories=0
 for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
   const s=survey(seed,i,j),district=[seed,s.left,s.top].join('/')
   kinds.add(s.kind)
@@ -41,7 +42,7 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
     assert.deepEqual(lot.district,[s.left,s.top,s.right,s.bottom],label+' district bounds')
     assert(Number.isInteger(lot.parcel),label+' missing parcel identity')
     let group=groups.get(lot.parcel)
-    if(!group)groups.set(lot.parcel,group={seed,id:lot.parcel,family:lot.family,parts:[],items:[],area:0,built:0,estate:!!lot.estate})
+    if(!group)groups.set(lot.parcel,group={seed,id:lot.parcel,family:lot.family,kind:lot.kind,parts:[],items:[],area:0,built:0,estate:!!lot.estate})
     assert.equal(lot.family,group.family,label+' changed family')
     assert.equal(!!lot.estate,group.estate,label+' changed estate')
     group.parts.push({x,z,lot})
@@ -110,18 +111,20 @@ for(const seed of seeds)for(let j=-12;j<=12;j++)for(let i=-12;i<=12;i++){
       }
       spanning++
     }
+    if(group.kind==='park'){parks++;continue}
+    if(group.kind==='factory')factories++
     total+=built;urban+=area;parcels.push(coverage)
-    if(coverage<=.37)under.push({seed,parcel:group.id,estate,coverage,first:[xs[0],zs[0]]})
-    if(coverage>=.60)over.push({seed,parcel:group.id,estate,coverage,first:[xs[0],zs[0]]})
+    if(coverage<=.37)under.push({seed,parcel:group.id,estate,kind:group.kind,coverage,first:[xs[0],zs[0]]})
+    if(coverage>=.60)over.push({seed,parcel:group.id,estate,kind:group.kind,coverage,first:[xs[0],zs[0]]})
   }
 }
-for(const kind of ['shops','market','flats','cottages','corner','fields','village','river','lake'])assert(kinds.has(kind),kind)
+for(const kind of ['shops','market','flats','cottages','corner','park','factory','fields','village','river','lake'])assert(kinds.has(kind),kind)
 assert.equal(designs.size,6,'Missing construction programmes')
 assert(styles.size>=4&&levels.size>=3&&layouts.size===3,'Insufficient architectural variation')
-assert(multi>=100&&estates>=30&&spanning>=100,'Missing multi-cell parcels or spanning buildings')
+assert(multi>=100&&estates>=30&&spanning>=100&&parks>=10&&factories>=10,'Missing multi-cell parcels, spanning buildings, parks or factories')
 assert(streets/(cells*blockSize**2)<.1,'Excess road reservations')
 parcels.sort((a,b)=>a-b)
-const stats={cells,parcels:parcels.length,multi,estates,spanning,urbanFootprint:total/urban,
+const stats={cells,parcels:parcels.length,multi,estates,parks,factories,spanning,urbanFootprint:total/urban,
   median:parcels[Math.floor(parcels.length/2)],belowMinimum:under.length,aboveMaximum:over.length,
   roads:streets/(cells*blockSize**2)}
 console.log(stats)

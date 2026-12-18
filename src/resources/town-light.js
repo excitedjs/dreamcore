@@ -14,10 +14,10 @@ function texture(data,w,h,d){
   return t
 }
 
-// Rasterise oriented collision boxes once. Keep vertical occupancy separate
-// from the roof line so a lamp can shine through a ground-floor passage.
-function blockers({collision=[],levels=[]}){
-  const top=new Float32Array(N*N),solid=new Uint32Array(F*F)
+// Rasterise oriented collision boxes and tree canopies once. Keep vertical
+// occupancy separate from the roof line so a lamp can shine through a passage.
+function blockers({collision=[],levels=[],canopies=[]}){
+  const top=new Float32Array(N*N),canopyTop=new Float32Array(N*N),solid=new Uint32Array(F*F)
   const ao=new Uint8Array(contactSize*contactSize).fill(255)
   function stamp(x,y,z,w,h,d,c=1,s=0,occlude=1){
     if(occlude===0)return
@@ -38,11 +38,19 @@ function blockers({collision=[],levels=[]}){
       }
     }
     if(lo<.62){
-      const range=Math.min(1.04,.27+.45*hi)
-      const strength=.43*clamp(hi*1.8)*clamp(1-lo*1.49)*clamp((w+d)*1.35)
-      raster(contactSize,W,range,(i,j,r2)=>{
-        const k=i+j*contactSize,f=1-Math.sqrt(r2)/range
-        ao[k]=Math.min(ao[k],Math.round(255*(1-strength*f*f)))
+      // Two-band ground contact AO: crisp wall-base crease + broad soft bounce darkening.
+      const range0=Math.min(.92,.28+.38*hi)
+      const strength0=.55*clamp(hi*1.9)*clamp(1-lo*1.49)*clamp((w+d)*1.4)
+      const tall=hi>2.4?clamp((hi-2.0)/4.5):0
+      const range1=tall>0?Math.min(2.55,.72+.16*hi):range0
+      const strength1=tall*.25*clamp(1-lo*1.49)
+      const reach=Math.max(range0,range1)
+      raster(contactSize,W,reach,(i,j,r2)=>{
+        const k=i+j*contactSize,dist=Math.sqrt(r2)
+        const f0=dist<range0?1-dist/range0:0
+        const f1=tall>0&&dist<range1?1-dist/range1:0
+        const dark=Math.max(strength0*f0*f0,strength1*f1*f1)
+        if(dark>0)ao[k]=Math.min(ao[k],Math.round(255*(1-dark)))
       })
     }
     if(hi<.28)return
@@ -59,7 +67,33 @@ function blockers({collision=[],levels=[]}){
   }
   for(const box of collision)stamp(...box)
   for(const [x,y,z,w,d,c,s,rise=0] of levels)if(y>.35)stamp(x,y-.08,z,w,.08+Math.abs(rise)/2,d,c,s)
-  return {top,solid,ao}
+  // Stamp soft leafy tree canopies into both contact shadow and translucent sky horizon.
+  const cScale=contactSize/W
+  for(const [x,h,z,width=.7] of canopies){
+    const R=clamp(h*.29*Math.max(.55,width),1.65,4.3)
+    const reach=R*1.15
+    const left=Math.max(0,Math.floor((x-reach)*cScale+contactSize/2))
+    const right=Math.min(contactSize,Math.ceil((x+reach)*cScale+contactSize/2))
+    const back=Math.max(0,Math.floor((z-reach)*cScale+contactSize/2))
+    const front=Math.min(contactSize,Math.ceil((z+reach)*cScale+contactSize/2))
+    for(let j=back;j<front;j++)for(let i=left;i<right;i++){
+      const u=(i+.5-contactSize/2)/cScale-x, v=(j+.5-contactSize/2)/cScale-z
+      const r2=u*u+v*v
+      if(r2>reach*reach)continue
+      const f=1-Math.sqrt(r2)/reach
+      const dapple=.84+.16*Math.sin(i*.23+j*.29)*Math.cos(i*.17-j*.21)
+      const k=i+j*contactSize
+      ao[k]=Math.min(ao[k],Math.round(255*(1-.34*f*f*dapple)))
+    }
+    const gL=Math.max(0,Math.floor(x-R+N/2)), gR=Math.min(N,Math.ceil(x+R+N/2))
+    const gB=Math.max(0,Math.floor(z-R+N/2)), gF=Math.min(N,Math.ceil(z+R+N/2))
+    const crownH=h*.88
+    for(let j=gB;j<gF;j++)for(let i=gL;i<gR;i++){
+      const u=i+.5-N/2-x, v=j+.5-N/2-z
+      if(u*u+v*v<=R*R)canopyTop[i+j*N]=Math.max(canopyTop[i+j*N],crownH)
+    }
+  }
+  return {top,canopyTop,solid,ao}
 }
 
 const distances=[1,2,3,4,6,9,13,18,24,31]
@@ -67,12 +101,12 @@ function ray(dx,dz){
   return distances.map(d=>Math.round(dx*d)+Math.round(dz*d)*N)
 }
 
-// Integrate the horizon in twelve azimuths. For elevation sine u, the
-// integral of the sky weighting in trace.py is .45*u + .55*u².
-function sky(data,{top,solid}){
-  const rays=Array.from({length:12},(_,i)=>ray(Math.cos(i*Math.PI/6),Math.sin(i*Math.PI/6)))
+// Integrate the horizon in sixteen azimuths with semi-transparent leafy canopy
+// occlusion. For elevation sine u, the sky weighting matches .45*u + .55*u².
+function sky(data,{top,canopyTop,solid}){
+  const rays=Array.from({length:16},(_,i)=>ray(Math.cos(i*Math.PI/8),Math.sin(i*Math.PI/8)))
   let ceiling=0
-  for(const h of top)ceiling=Math.max(ceiling,h)
+  for(let i=0;i<top.length;i++)ceiling=Math.max(ceiling,top[i],canopyTop[i])
   for(let z=0;z<W;z++)for(let j=0;j<H;j++)for(let x=0;x<W;x++){
     const y=.29+j*.75,k=4*(x+W*(j+H*z)),p=x+pad+(z+pad)*N
     if(y>=ceiling){data[k]=255;continue}
@@ -80,15 +114,25 @@ function sky(data,{top,solid}){
     let blocked=0
     for(let i=0;i<rays.length;i++){
       const offsets=rays[i]
-      let slope=0
+      let slope=0, leafSlope=0
       for(let q=0;q<offsets.length;q++){
-        const rise=top[p+offsets[q]]-y
-        if(rise>slope*distances[q])slope=rise/distances[q]
+        const idx=p+offsets[q], d=distances[q]
+        const rise=top[idx]-y
+        if(rise>slope*d)slope=rise/d
+        const cRise=canopyTop[idx]-y
+        if(cRise>leafSlope*d)leafSlope=cRise/d
       }
       const u=slope/Math.sqrt(1+slope*slope)
-      blocked+=u*(.45+.55*u)
+      const bSolid=u*(.45+.55*u)
+      let bTotal=bSolid
+      if(leafSlope>slope){
+        const ul=leafSlope/Math.sqrt(1+leafSlope*leafSlope)
+        bTotal+=Math.max(0,ul*(.45+.55*ul)-bSolid)*.46
+      }
+      blocked+=bTotal
     }
-    const open=(1-blocked/rays.length)*(top[p]>y?.33:1)
+    const overhead=top[p]>y?.33:(canopyTop[p]>y?.76:1)
+    const open=clamp((1-blocked/rays.length)*overhead)
     data[k]=Math.round(255*open)
     data[k+1]=Math.round(255*Math.sqrt((1-open)*(.023+.139*open)))
   }

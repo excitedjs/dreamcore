@@ -1,18 +1,312 @@
-import {M,FX,flat,quad,box,column,solid,seeded,rand,vary,local,bladeLeaf} from '../geometry.js'
+import {M,FX,TAU,flat,quad,triangle,box,column,rod,solid,seeded,rand,vary,local,bladeLeaf} from '../geometry.js'
 import {grassFan,shrubSpray} from '../vegetation/understory.js'
 import {key,stream} from '../world-seed.js'
 
-const EDGE=18, ROAD=-.071
+const EDGE=18, SIZE=36, ROAD=-.071, WATER=-.36, BRIDGE_Y=.055
+const CELL=19.5, CANAL_NS=76, CANAL_EW=88
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x))
+const smooth=t=>{t=clamp(t,0,1);return t*t*(3-2*t)}
 const clampWidth=n=>Math.max(0,Math.min(36,Number.isFinite(n)?n:0))
 
-// The shared family influences the crop palette; the tile seed controls its layout.
-export function countryPlan({seed=0,family=0,north=0,west=0,village=false,i=0,j=0}={}){
-  seed=seed>>>0; family=family>>>0
+function hash2(seed,a,b){
+  let x=(seed^Math.imul(a|0,0x9e3779b1)^Math.imul(b|0,0x85ebca6b)^0x27d4eb2d)>>>0
+  x=Math.imul(x^(x>>>16),0x7feb352d)
+  x=Math.imul(x^(x>>>15),0x846ca68b)
+  return (x^(x>>>16))>>>0
+}
+const u01=h=>h/4294967296
+
+function worldPhases(worldSeed){
+  const s=worldSeed>>>0
+  return {
+    p1:u01(hash2(s,11,3))*TAU, p2:u01(hash2(s,23,7))*TAU,
+    p3:u01(hash2(s,37,13))*TAU, p4:u01(hash2(s,53,19))*TAU,
+    q1:u01(hash2(s,71,29))*TAU, q2:u01(hash2(s,89,31))*TAU,
+    q3:u01(hash2(s,101,41))*TAU, q4:u01(hash2(s,127,47))*TAU
+  }
+}
+
+function warpPoint(ph,X,Z){
+  return [
+    X+3.2*Math.sin(Z/24+ph.p1)+1.45*Math.sin((X+Z)/13.5+ph.p2),
+    Z+3.2*Math.sin(X/26+ph.p3)+1.45*Math.sin((X-Z)/14.5+ph.p4)
+  ]
+}
+
+// Continuous domain-warped Voronoi field in global metres. Adjacent field tiles
+// evaluate the exact same cell sites so dikes and paddies cross 36 m seams seamlessly.
+function voronoiAt(worldSeed,ph,X,Z){
+  const [wx,wz]=warpPoint(ph,X,Z)
+  const gx=Math.floor(wx/CELL), gz=Math.floor(wz/CELL)
+  let d0=1e9, d1=1e9, h0=0, sx0=0, sz0=0
+  for(let dz=-1;dz<=1;dz++)for(let dx=-1;dx<=1;dx++){
+    const cx=gx+dx, cz=gz+dz
+    const h=hash2(worldSeed,cx*17+3,cz*31+5)
+    const sx=(cx+.16+.68*u01(h))*CELL
+    const sz=(cz+.16+.68*u01(hash2(h,cx,cz)))*CELL
+    const dist=Math.hypot(wx-sx,wz-sz)
+    if(dist<d0){d1=d0;d0=dist;h0=h;sx0=sx;sz0=sz}
+    else if(dist<d1){d1=dist}
+  }
+  const edgeDist=(d1-d0)*.5
+  return {edgeDist,hash:h0,sx:sx0,sz:sz0}
+}
+
+// Continuous meandering irrigation canal network in global coordinates.
+function rawCanal(worldSeed,ph,X,Z){
+  let best=1e9, tx=0, tz=1, hwBest=1
+  // Primary N-S meandering canals
+  const bx=Math.round(X/CANAL_NS)
+  for(let b=bx-1;b<=bx+1;b++){
+    const h=hash2(worldSeed,b,0x1a3)
+    if(u01(h)>.72)continue
+    const base=b*CANAL_NS+(u01(hash2(h,1,2))-.5)*34
+    const pA=u01(hash2(h,3,4))*TAU, pB=u01(hash2(h,5,6))*TAU
+    const cx=base+9.2*Math.sin(Z/34+pA)+3.6*Math.sin(Z/14.5+pB)
+    const dxdz=(9.2/34)*Math.cos(Z/34+pA)+(3.6/14.5)*Math.cos(Z/14.5+pB)
+    const invLen=1/Math.hypot(dxdz,1)
+    const hw=.92+.26*Math.sin(Z/18+pA)
+    const dist=Math.abs(X-cx)*invLen-hw
+    if(dist<best){best=dist;tx=dxdz*invLen;tz=invLen;hwBest=hw}
+  }
+  // Secondary E-W branch canals
+  const bz=Math.round(Z/CANAL_EW)
+  for(let b=bz-1;b<=bz+1;b++){
+    const h=hash2(worldSeed,0x5b7,b)
+    if(u01(h)>.52)continue
+    const base=b*CANAL_EW+(u01(hash2(h,7,8))-.5)*38
+    const pA=u01(hash2(h,9,10))*TAU, pB=u01(hash2(h,11,12))*TAU
+    const cz=base+7.4*Math.sin(X/29+pA)+2.7*Math.sin(X/12.5+pB)
+    const dzdx=(7.4/29)*Math.cos(X/29+pA)+(2.7/12.5)*Math.cos(X/12.5+pB)
+    const invLen=1/Math.hypot(1,dzdx)
+    const hw=.68+.19*Math.sin(X/16+pA)
+    const dist=Math.abs(Z-cz)*invLen-hw
+    if(dist<best){best=dist;tx=invLen;tz=dzdx*invLen;hwBest=hw}
+  }
+  return {dist:best,tx,tz,hw:hwBest}
+}
+
+// Smoothly clamp terrain relief & canals to zero near roads, village yards, and
+// any tile border/corner shared with a non-fields neighbour (town, river, lake, village).
+function boundaryMask(cfg,x,z){
+  let d=1e9
+  if(cfg.north>0)d=Math.min(d,z-(-EDGE+cfg.north))
+  else if(!cfg.openN)d=Math.min(d,z+EDGE)
+  if(cfg.west>0)d=Math.min(d,x-(-EDGE+cfg.west))
+  else if(!cfg.openW)d=Math.min(d,x+EDGE)
+  if(!cfg.openS)d=Math.min(d,EDGE-z)
+  if(!cfg.openE)d=Math.min(d,EDGE-x)
+  if(cfg.village)d=Math.min(d,z-2.1)
+  if(!cfg.openNW)d=Math.min(d,Math.hypot(x+EDGE,z+EDGE))
+  if(!cfg.openNE)d=Math.min(d,Math.hypot(EDGE-x,z+EDGE))
+  if(!cfg.openSW)d=Math.min(d,Math.hypot(x+EDGE,EDGE-z))
+  if(!cfg.openSE)d=Math.min(d,Math.hypot(EDGE-x,EDGE-z))
+  return smooth((d-1.55)/2.2)
+}
+
+function makeConfig(item){
+  const seed=item.seed>>>0, family=item.family>>>0, worldSeed=(item.worldSeed??0)>>>0
+  const north=clampWidth(item.north), west=clampWidth(item.west)
+  const village=!!item.village, i=item.i??0, j=item.j??0
+  const openN=!village&&!north&&!!item.openN
+  const openS=!village&&!!item.openS
+  const openW=!village&&!west&&!!item.openW
+  const openE=!village&&!!item.openE
+  const openNW=openN&&openW&&!!item.openNW
+  const openNE=openN&&openE&&!!item.openNE
+  const openSW=openS&&openW&&!!item.openSW
+  const openSE=openS&&openE&&!!item.openSE
+  const ph=worldPhases(worldSeed)
+  const ox=i*SIZE+EDGE, oz=j*SIZE+EDGE
+  const palette=stream(key(family,'countryside/crops'))
+  const phase=Math.floor(palette(0,5))
+  const cfg={seed,family,worldSeed,north,west,village,i,j,ox,oz,ph,phase,
+    openN,openS,openW,openE,openNW,openNE,openSW,openSE,
+    pond:null,bridge:null,structures:[],trees:[]}
+
+  // Optional organic farm pond in open fields clear of canals and borders.
+  if(!village){
+    const pr=stream(key(seed,'countryside/pond'))
+    if(pr()<.15){
+      const px=pr(-5.5,5.5), pz=pr(-3.5,5.5)
+      if(boundaryMask(cfg,px,pz)>.92&&rawCanal(worldSeed,ph,ox+px,oz+pz).dist>6.5){
+        cfg.pond={x:px,z:pz,rx:pr(4.2,5.6),rz:pr(3.5,4.8),a:pr(0,TAU),b:pr(0,TAU)}
+      }
+    }
+  }
+
+  // Optional stone slab footbridge where a meandering canal crosses the interior.
+  if(!village){
+    let bestC=null, bestScore=1e9
+    for(let gz=-9;gz<=9;gz+=3)for(let gx=-9;gx<=9;gx+=3){
+      if(boundaryMask(cfg,gx,gz)<.88)continue
+      const c=rawCanal(worldSeed,ph,ox+gx,oz+gz)
+      const sc=Math.abs(c.dist+c.hw)+Math.hypot(gx,gz)*.05
+      if(c.dist<-.25&&sc<bestScore){bestScore=sc;bestC={x:gx,z:gz,tx:c.tx,tz:c.tz,hw:c.hw}}
+    }
+    if(bestC&&stream(key(seed,'countryside/bridge'))()<.62){
+      // Snap bridge center onto the canal centerline along its normal.
+      const nx=-bestC.tz, nz=bestC.tx
+      let cx=bestC.x, cz=bestC.z
+      for(let s=0;s<4;s++){
+        const c0=rawCanal(worldSeed,ph,ox+cx,oz+cz).dist
+        const cP=rawCanal(worldSeed,ph,ox+cx+nx*.2,oz+cz+nz*.2).dist
+        const step=cP<c0?.25:-.25
+        const cn=rawCanal(worldSeed,ph,ox+cx+nx*step,oz+cz+nz*step).dist
+        if(cn<c0){cx+=nx*step;cz+=nz*step}
+      }
+      if(Math.abs(cx)<11.5&&Math.abs(cz)<11.5&&boundaryMask(cfg,cx,cz)>.85){
+        const span=Math.min(5.2,Math.max(3.0,bestC.hw*2+1.65))
+        cfg.bridge={x:cx,z:cz,yaw:Math.atan2(bestC.tx,bestC.tz),span,halfW:.95}
+      }
+    }
+  }
+
+  const waterDistRaw=(x,z)=>{
+    const m=boundaryMask(cfg,x,z)
+    let wd=rawCanal(worldSeed,ph,ox+x,oz+z).dist+(1-smooth((m-.3)/.52))*5.5
+    if(cfg.pond){
+      const dx=x-cfg.pond.x, dz=z-cfg.pond.z
+      const ang=Math.atan2(dz/cfg.pond.rz,dx/cfg.pond.rx)
+      const edge=1+.085*Math.sin(3*ang+cfg.pond.a)+.05*Math.sin(5*ang+cfg.pond.b)
+      const pd=(Math.hypot(dx/cfg.pond.rx,dz/cfg.pond.rz)-edge)*Math.min(cfg.pond.rx,cfg.pond.rz)
+      wd=Math.min(wd,pd)
+    }
+    return wd
+  }
+  cfg.waterDist=waterDistRaw
+
+  const minX=-EDGE+Math.max(west,1.6)+2.2, minZ=-EDGE+Math.max(north,1.6)+2.2
+  const validProp=(x,z,pad=2.4)=>{
+    if(x<minX||x>15.2-pad||z<(village?4.2:minZ)||z>15.2-pad)return false
+    if(waterDistRaw(x,z)<pad+.9)return false
+    if(cfg.bridge&&Math.hypot(x-cfg.bridge.x,z-cfg.bridge.z)<pad+3.2)return false
+    if(cfg.structures.some(s=>Math.hypot(x-s.x,z-s.z)<pad+s.r))return false
+    return true
+  }
+
+  // Place rural anchors deterministically from tile seed (never family).
+  const sr=stream(key(seed,'countryside/structures'))
+  if(!village&&!cfg.pond&&sr()<.14){
+    for(let t=0;t<10;t++){
+      const gx=sr(-8.5,8.5), gz=sr(-7.5,8.5)
+      if(!validProp(gx,gz,4.5))continue
+      const v=voronoiAt(worldSeed,ph,ox+gx,oz+gz)
+      const yaw=((v.hash&255)/256)*Math.PI
+      cfg.structures.push({type:'greenhouse',x:gx,z:gz,yaw,length:sr(7.6,9.4),width:sr(3.4,4.1),r:5.2})
+      break
+    }
+  }
+  if(sr()<.11){
+    for(let t=0;t<8;t++){
+      const px=sr(-10,11), pz=sr(village?5:-9,11)
+      if(!validProp(px,pz,2.2))continue
+      const v=voronoiAt(worldSeed,ph,ox+px,oz+pz)
+      cfg.structures.push({type:'pump',x:px,z:pz,yaw:((v.hash>>>8)&3)*Math.PI/2+sr(-.15,.15),r:2.3})
+      break
+    }
+  }
+  if(sr()<.24){
+    for(let t=0;t<8;t++){
+      const hx=sr(-11,11.5), hz=sr(village?4.5:-10,11.5)
+      if(!validProp(hx,hz,2.1))continue
+      cfg.structures.push({type:'haystack',x:hx,z:hz,yaw:sr(0,TAU),radius:sr(1.25,1.52),height:sr(2.1,2.65),r:2.1})
+      if(sr()<.45&&validProp(hx+2.7,hz+.6,1.6)){
+        cfg.structures.push({type:'haystack',x:hx+2.7,z:hz+.6,yaw:sr(0,TAU),radius:sr(.95,1.15),height:sr(1.65,2.05),r:1.7})
+      }
+      break
+    }
+  }
+
+  // Natural field-margin & pond-bank trees (grouped windbreaks instead of lone poles).
+  const tr=stream(key(seed,'countryside/trees'))
+  if(cfg.pond){
+    const ang=tr(0,TAU), dist=Math.max(cfg.pond.rx,cfg.pond.rz)+1.5
+    const tx=cfg.pond.x+Math.cos(ang)*dist, tz=cfg.pond.z+Math.sin(ang)*dist
+    if(tx>minX&&tx<14.6&&tz>minZ&&tz<14.6&&waterDistRaw(tx,tz)>1.2){
+      cfg.trees.push({x:tx,z:tz,species:tr.pick(['willow','willow','camphor']),
+        height:tr(6.8,9.4),width:tr(.58,.72),seed:key(seed,'pond/tree')})
+    }
+  }else if(tr()<.68){
+    for(let attempt=0;attempt<12;attempt++){
+      const tx=tr(minX+.6,14.2), tz=tr(village?5.2:minZ+.6,14.2)
+      if(!validProp(tx,tz,2.8))continue
+      const count=tr()<.44?2:1
+      for(let n=0;n<count;n++){
+        const tStream=stream(key(seed,'field/tree/'+n+'/placement'))
+        const ox2=n?tStream(-3.4,3.4):0, oz2=n?tStream(-3.4,3.4):0
+        if(n&&Math.hypot(ox2,oz2)<2.4)continue
+        const fx=clamp(tx+ox2,minX+.5,14.5), fz=clamp(tz+oz2,village?5.0:minZ+.5,14.5)
+        if(n&&!validProp(fx,fz,2.2))continue
+        cfg.trees.push({x:fx,z:fz,species:tStream.pick(['poplar','camphor','plane','pagoda']),
+          height:tStream(6.4,9.3),width:tStream(.48,.66),seed:key(seed,'field/tree/'+n)})
+      }
+      break
+    }
+  }
+  return cfg
+}
+
+// Evaluate terrain properties at local tile coordinate (x, z).
+// Heights depend strictly on (worldSeed, cfg geometry), NEVER on crop family.
+function evalTerrain(cfg,x,z){
+  const X=cfg.ox+x, Z=cfg.oz+z
+  const m=boundaryMask(cfg,x,z)
+  const v=voronoiAt(cfg.worldSeed,cfg.ph,X,Z)
+  const wd=cfg.waterDist(x,z)
+  const dikeHalf=.62+.14*Math.sin(X/7.3+Z/8.7+cfg.ph.p1)
+  const slopeW=.52
+  // Gently rolling countryside macro-relief, flattened smoothly near boundaries.
+  const hill=(.20*Math.sin(X/47+cfg.ph.p2)*Math.cos(Z/53+cfg.ph.p4)+
+    .10*Math.sin((X*.7-Z*.7)/29+cfg.ph.p1))*m
+  // Subtle per-parcel terracing (invariant to family!).
+  const terrace=(((v.hash>>>8)%5)-2)*.038*m
+  const raisedBed=(v.hash%5)===3
+  const basinDrop=(raisedBed?-.015:-.14)*smooth((v.edgeDist-dikeHalf)/slopeW)*m
+  let y=hill+terrace+basinDrop
+  // Structure pads sit cleanly level near local hill height.
+  for(const s of cfg.structures){
+    const d=Math.hypot(x-s.x,z-s.z)
+    if(d<s.r+1.5){
+      const k=smooth((s.r+1.5-d)/1.5)
+      y=y*(1-k)+(hill+terrace+.02)*k
+    }
+  }
+  // Tree mounds stay gently above water.
+  for(const t of cfg.trees){
+    const d=Math.hypot(x-t.x,z-t.z)
+    if(d<2.6){
+      const k=smooth((2.6-d)/1.6)
+      y=Math.max(y,hill+.04*k)
+    }
+  }
+  // Canal / pond embankment rises slightly then drops smoothly into water.
+  const bankW=1.22
+  if(wd<bankW){
+    if(wd<=0){
+      y=WATER
+    }else{
+      const t=smooth(wd/bankW)
+      const levee=hill+.065*m
+      y=WATER+(levee-WATER)*t
+    }
+  }
+  const kind=((v.hash>>>4)+cfg.phase)%5
+  return {y:y||0,wd,edgeDist:v.edgeDist,dikeHalf,slopeW,hash:v.hash,kind,m,hill}
+}
+
+export function countryPlan({seed=0,family=0,worldSeed=0,north=0,west=0,
+  openN=false,openS=false,openE=false,openW=false,
+  openNW=false,openNE=false,openSW=false,openSE=false,
+  village=false,i=0,j=0}={}){
+  seed=seed>>>0; family=family>>>0; worldSeed=worldSeed>>>0
   north=clampWidth(north); west=clampWidth(west)
-  const plan=[{type:'countryGround',x:0,z:0,yaw:0,seed,family,north,west,village:!!village,i,j}]
+  const ground={type:'countryGround',x:0,z:0,yaw:0,seed,family,worldSeed,north,west,
+    openN:!!openN,openS:!!openS,openE:!!openE,openW:!!openW,
+    openNW:!!openNW,openNE:!!openNE,openSW:!!openSW,openSE:!!openSE,
+    village:!!village,i,j}
+  const plan=[ground]
   if(village){
-    // Houses face the earthen lane. Fixed reservations leave room for the
-    // porches and crowns, while each building has its own small offset.
     for(const [n,x] of [-7.1,2.1].entries()){
       const r=stream(key(seed,'house/'+n+'/placement'))
       plan.push({type:'oldLaneHouse',x:x+r(-.28,.28),z:-7.4+r(-.32,.32),yaw:0,
@@ -26,64 +320,34 @@ export function countryPlan({seed=0,family=0,north=0,west=0,village=false,i=0,j=
     if(pot()<.65)plan.push({type:'pot',x:-7.4,z:.05,yaw:0,size:pot(.6,.8),seed:key(seed,'pot')})
     if(stream(key(seed,'bicycle/placement'))()<.55)plan.push({type:'bicycle',x:2.5,z:.05,yaw:Math.PI/2,seed:key(seed,'bicycle')})
   }
-  // A field-margin grove has its own reserved parcel, clear of sheds and
-  // crop beds. This also makes isolated fields visible from a distance.
-  const grove=layout(plan[0]).plots.find(p=>p.grove)
-  if(grove){
-    const r=stream(key(seed,'field/grove/placement'))
-    const x=Math.max(grove.a+2.7,Math.min(grove.b-2.7,(grove.a+grove.b)/2+r(-.25,.25)))
-    const z=Math.max(grove.c+2.7,Math.min(grove.d-2.7,(grove.c+grove.d)/2+r(-.25,.25)))
-    const pair=(grove.d-grove.c>9.4&&r()<.48)
-    for(let n=0;n<(pair?2:1);n++){
-      const tree=stream(key(seed,'field/tree/'+n+'/placement'))
-      plan.push({type:'tree',x,
-        z:Math.max(grove.c+2.6,Math.min(grove.d-2.6,z+(pair?(n?1.9:-1.9):0))),yaw:0,species:tree.pick(['poplar','camphor','plane','pagoda']),
-        height:tree(6.6,9.2),width:tree(.48,.61),seed:key(seed,'field/tree/'+n)})
-    }
+  const cfg=makeConfig(ground)
+  for(const t of cfg.trees){
+    plan.push({type:'tree',x:t.x,z:t.z,yaw:0,species:t.species,height:t.height,width:t.width,seed:t.seed})
   }
   return plan
 }
 
-// Each plot is a shallow flooded basin. Its sloping sides are also the
-// walkable embankments; neighbours meet at exactly zero height.
-function layout(item){
-  const north=clampWidth(item.north),west=clampWidth(item.west)
-  const left=-EDGE+Math.max(west,1.6),top=-EDGE+Math.max(north,1.6)
-  const fieldTop=item.village?2.1:top
-  const r=stream(key(item.seed>>>0,'countryside/plots'))
-  const nx=r()<.48?3:4,plots=[]
-  const xs=[left]
-  for(let x=1;x<nx;x++)xs.push(left+(EDGE-left)*(x/nx+r(-.035,.035)))
-  xs.push(EDGE)
-  const palette=stream(key(item.family>>>0,'countryside/crops'))
-  const phase=Math.floor(palette(0,4))
-  const groveRandom=stream(key(item.seed>>>0,'countryside/grove'))
-  const shedRandom=stream(key(item.seed>>>0,'countryside/shed'))
-  const groveColumn=Math.floor(groveRandom(0,nx)),groveDraw=groveRandom(),shedColumn=Math.floor(shedRandom(0,nx))
-  for(let x=0;x<nx;x++){
-    // Offset the divisions in each strip so embankments do not form a grid.
-    const column=stream(key(item.seed>>>0,'countryside/column/'+x))
-    const nz=item.village?2:(column()<.55?2:3),zs=[fieldTop]
-    for(let z=1;z<nz;z++)zs.push(fieldTop+(EDGE-fieldTop)*(z/nz+column(-.055,.055)))
-    zs.push(EDGE)
-    for(let z=0;z<nz;z++){
-      const id=x+'/'+z
-      const crop=stream(key(item.seed>>>0,'countryside/plot/'+id+'/crop'))
-      const edge=stream(key(item.seed>>>0,'countryside/plot/'+id+'/bank'))
-      const kind=(Math.floor(crop(0,4))+phase)%4
-      const grove=groveDraw<.62&&x===groveColumn&&z===(groveDraw<.31?0:nz-1)
-      const shed=!grove&&x===shedColumn&&z===nz-1&&shedRandom()<.09
-      plots.push({id,a:xs[x],b:xs[x+1],c:zs[z],d:zs[z+1],kind,grove,shed,
-        lip:edge(.19,.32),slope:edge(.38,.61),channel:kind!==3&&edge()<.23})
+// Query a guaranteed dry walking point on a tile (for journeys / landmarks).
+export function countryDryPoint(item){
+  const cfg=makeConfig(item)
+  const candidates=[
+    [-17.29,-6],
+    [0,-EDGE+Math.max(cfg.north,1.6)+1.6],
+    [-8,-EDGE+Math.max(cfg.north,1.6)+1.8],
+    [8,-EDGE+Math.max(cfg.north,1.6)+1.8],
+    [0,0],[-6,6],[6,-4]
+  ]
+  for(const [x,z] of candidates){
+    if(x<-17.4||x>17.4||z<-17.4||z>17.4)continue
+    if(cfg.north>0&&z<=-EDGE+cfg.north+.5)continue
+    if(cfg.west>0&&x<=-EDGE+cfg.west+.5)continue
+    if(cfg.waterDist(x,z)>1.3&&!cfg.structures.some(s=>Math.hypot(x-s.x,z-s.z)<s.r+.8)){
+      return [x,z]
     }
   }
-  return {north,west,left,top,fieldTop,plots}
+  return [-17.29,-6]
 }
-function inside(p,x,z){return x>=p.a&&x<=p.b&&z>=p.c&&z<=p.d}
-function depth(p,x,z){
-  const edge=Math.min(x-p.a,p.b-x,z-p.c,p.d-z)
-  return -.14*Math.max(0,Math.min(1,(edge-p.lip)/p.slope))
-}
+
 function rect(a,b,c,d,y,color,mat,fx=0){
   if(b>a&&d>c)flat((a+b)/2,y,(c+d)/2,b-a,d-c,color,mat,fx)
 }
@@ -93,183 +357,496 @@ function asphaltRect(a,b,c,d){
   quad([a,ROAD,d],[b,ROAD,d],[b,ROAD,c],[a,ROAD,c],0x696865,M.asphalt,FX.wet,ROAD,
     [a*uvScale,c*uvScale,b*uvScale,d*uvScale])
 }
-function bank(p){
-  const {a,b,c,d}=p,outer=p.lip,inner=p.lip+p.slope
-  const ring=(t,y)=>[[a+t,y,d-t],[b-t,y,d-t],[b-t,y,c+t],[a+t,y,c+t]]
-  const o=ring(0,0),m=ring(outer,0),n=ring(inner,-.14)
-  for(let k=0;k<4;k++){
-    const q=(k+1)%4
-    quad(o[k],o[q],m[q],m[k],0x77734b,M.soil,FX.earth)
-    quad(m[k],m[q],n[q],n[k],0x756d46,M.soil,FX.earth)
-  }
-  const colors=[0x85965d,0x768d50,0x8c9a65,0x77664a]
-  // The green tints remain legible in the low-detail proxy, even where
-  // individual shoots are omitted.
-  const water=p.channel?.12:0
-  if(water)rect(a+inner,a+inner+water,c+inner,d-inner,-.14,0x728775,M.plain,FX.pool)
-  rect(a+inner+water,b-inner,c+inner,d-inner,-.14,colors[p.kind],p.kind===3?M.soil:M.moss)
-}
-function vegetation(p,r,scale=1){
-  const inset=p.inset??1.08,spacing=(p.kind===3?.83:.58)*scale
-  const colors=[0x8fa84a,0x728f3f,0xc0a452,0x668748]
-  for(let x=p.a+inset;x<p.b-inset;x+=spacing)for(let z=p.c+inset;z<p.d-inset;z+=spacing){
-    if(r()<.05)continue
-    const X=x+r(-.18,.18),Z=z+r(-.18,.18),y=p.y??-.14
-    const color=vary(colors[p.kind],r(.87,1.13))
-    if(p.kind===3){
-      // Low leafy vegetables: folded, pointed leaves rise and fan out.
-      for(let n=0;n<4;n++){
-        const angle=n*Math.PI/2+r(-.35,.35),dx=Math.cos(angle),dz=Math.sin(angle)
-        const spread=r(.18,.27),height=r(.18,.32),width=r(.065,.09)
-        bladeLeaf([X,y,Z],[X+dx*spread,y+height,Z+dz*spread],
-          [-dz*width,0,dx*width],[0,.025,0],color,.2,3)
-      }
-    }else local(X,y,Z,r(0,6.283),()=>grassFan(r(1.05,1.38),r(.43,.78),color))
-  }
-}
-
-// Mixed-height plants soften the ends of dikes and surround tree margins.
-// Stay inside the parcel and leave the working paths and road lines open.
-function meadow(p,withShed=false,seed=0){
-  const cx=(p.a+p.b)/2,cz=(p.c+p.d)/2
-  {
-    const r=stream(key(seed,'grass'))
-    for(let x=p.a+1;x<p.b-1;x+=1.0)for(let z=p.c+1;z<p.d-1;z+=1.0){
-      if(withShed&&Math.abs(x-cx)<1.8&&Math.abs(z-cz)<1.7)continue
-      if(r()<.30)continue
-      const X=x+r(-.3,.3),Z=z+r(-.3,.3)
-      const color=vary(r()<.3?0xb29e59:0x6f8a4e,r(.85,1.16))
-      const yaw=r(0,6.283),w=r(.7,1.25),h=r(.23,.55)
-      seeded(key(seed,`grass:${x}:${z}`),()=>local(X,.006,Z,yaw,()=>grassFan(w,h,color)))
-    }
-  }
-  // A broken hedge along one margin, with clusters and gaps.
-  {
-    const r=stream(key(seed,'hedge'))
-    const hedged=r()<.55
-    if(hedged)for(let z=p.c+1.5;z<p.d-1.3;z+=r(.7,1.25)){
-      if(r()<.32)continue
-      const x=p.a+.65,angle=r(0,6.283),height=r(.38,.7)
-      if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
-      const col=vary(0x71864a,r(.86,1.12))
-      seeded(key(seed,`hedge:${z}`),()=>shrubSpray([x+Math.cos(angle)*.2,height,z+Math.sin(angle)*.2],
-        [x,.01,z],.6,angle,.4,0,.52,col))
-    }
-  }
-  // Small groups instead of an evenly spaced row of identical bushes.
-  {
-    const r=stream(key(seed,'shrubs'))
-    const n=Math.floor(r(1,4))
-    for(let j=0;j<n;j++){
-      const x=p.a+1.1+r(0,Math.max(.01,p.b-p.a-2.2))
-      const z=p.c+1.1+r(0,Math.max(.01,p.d-p.c-2.2))
-      if(withShed&&Math.abs(x-cx)<2.1&&Math.abs(z-cz)<2)continue
-      const color=vary(r()<.27?0x969754:0x67824c,r(.87,1.1))
-      for(let k=0;k<3;k++){
-        const a=r(0,6.283),d=r(.18,.38),h=r(.36,.64)
-        seeded(key(seed,`shrub:${j}:${k}`),()=>shrubSpray([x+Math.cos(a)*d,h,z+Math.sin(a)*d],
-          [x,.01,z],.65,a,.5,0,.47,color))
-      }
-    }
-  }
-}
-function garden(a,b,seed){
-  // Kitchen plots sit on the south side of the arrival lane.
-  const p={a,b,c:-1.35,d:1.65,kind:3,y:.006,inset:.32}
-  vegetation(p,stream(key(seed,'vegetables')))
-  const r=stream(key(seed,'border'))
-  for(let x=a+.35;x<b-.35;x+=.7){
-    const X=x+r(-.15,.15),Z=1.4+r(-.1,.1),yaw=r(0,6.283),w=r(.65,1),h=r(.25,.45),col=vary(0x8d9b58,r(.86,1.12))
-    seeded(key(seed,`border:${x}`),()=>local(X,.008,Z,yaw,()=>grassFan(w,h,col)))
-  }
-}
 function roadFace(a,b,c,d){
   quad([a,ROAD,b],[c,ROAD,d],[c,0,d],[a,0,b],0x85795f,M.soil,FX.earth)
 }
 
-function bankPlants(p,left,top,r){
-  const mark=(x,z)=>{
-    const y=depth(p,x,z)
-    local(x,y+.002,z,r(0,6.283),()=>grassFan(r(.55,.85),r(.2,.4),vary(0x82924d)))
+function clipField(pts,keyName,keepAbove,flatY=null){
+  const out=[]
+  for(let i=0;i<pts.length;i++){
+    const a=pts[i], b=pts[(i+1)%pts.length]
+    const av=a[keyName], bv=b[keyName]
+    const A=keepAbove?av>=0:av<=0, B=keepAbove?bv>=0:bv<=0
+    if(A)out.push(a)
+    if(A!==B){
+      const t=av/(av-bv)
+      out.push({
+        x:a.x+(b.x-a.x)*t, z:a.z+(b.z-a.z)*t,
+        y:flatY!==null?flatY:a.y+(b.y-a.y)*t,
+        wd:a.wd+(b.wd-a.wd)*t,
+        dd:a.dd+(b.dd-a.dd)*t
+      })
+    }
   }
-  if(p.a>left+.01)for(let z=p.c+1;z<p.d-1;z+=r(.8,1.8))
-    if(r()<.45)mark(p.a+.18,z)
-  if(p.c>top+.01)for(let x=p.a+1;x<p.b-1;x+=r(.8,1.8))
-    if(r()<.45)mark(x,p.c+.18)
+  return out
 }
-function pump(p,proxy){
-  const x=(p.a+p.b)/2,z=(p.c+p.d)/2
-  // A small plastered pump house with a pitched clay-tile roof.
-  box(x,.78,z,2.25,1.56,2.05,0xa7a095,M.plaster)
-  if(!proxy)solid(x,.78,z,2.25,1.56,2.05)
-  quad([x-1.28,1.52,z+1.15],[x+1.28,1.52,z+1.15],[x+1.28,2.12,z],[x-1.28,2.12,z],0x70645a,M.roof)
-  quad([x+1.28,1.52,z-1.15],[x-1.28,1.52,z-1.15],[x-1.28,2.12,z],[x+1.28,2.12,z],0x655c53,M.roof)
-  if(!proxy){
-    box(x, .67,z+1.035,.75,1.34,.035,0x655a47,M.wood)
-    box(x+.27,.68,z+1.06,.035,.055,.03,0xb0a77f,M.iron)
-    for(let n=-3;n<=3;n++)box(x+n*.29,1.825,z+.58,.025,.025,1.28,0x514b44,M.roof)
+function clipWater(pts,land){return clipField(pts,'wd',land,WATER)}
+function emitPoly(pts,color,mat,fx=0){
+  if(pts.length<3)return
+  const p=q=>[q.x,q.y,q.z]
+  for(let i=1;i<pts.length-1;i++)triangle(p(pts[0]),p(pts[i]),p(pts[i+1]),color,mat,fx)
+}
+function sampleTri(pts,x,z){
+  for(let i=1;i<pts.length-1;i++){
+    const a=pts[0], b=pts[i], c=pts[i+1]
+    const den=(b.z-c.z)*(a.x-c.x)+(c.x-b.x)*(a.z-c.z)
+    if(Math.abs(den)<1e-10)continue
+    const u=((b.z-c.z)*(x-c.x)+(c.x-b.x)*(z-c.z))/den
+    const v=((c.z-a.z)*(x-c.x)+(a.x-c.x)*(z-c.z))/den, w=1-u-v
+    if(u>=-1e-7&&v>=-1e-7&&w>=-1e-7)return u*a.y+v*b.y+w*c.y
+  }
+  return null
+}
+
+function onBridge(br,x,z){
+  if(!br)return false
+  const c=Math.cos(br.yaw), s=Math.sin(br.yaw)
+  const dx=x-br.x, dz=z-br.z
+  const along=dx*s+dz*c, across=dx*c-dz*s
+  return Math.abs(across)<=br.span*.5&&Math.abs(along)<=br.halfW
+}
+
+function drawBridge(br,proxy){
+  local(br.x,0,br.z,br.yaw,()=>{
+    // Stone slab spanning across the canal (local X is across canal, Z is along canal).
+    const span=br.span, w=br.halfW*2
+    box(0,BRIDGE_Y-.09,0,span,.18,w,0x939083,M.stone)
+    for(const sx of [-span*.44,span*.44])box(sx,-.24,0,.44,.52,w+.16,0x767468,M.stone)
+    if(!proxy){
+      for(const sz of [-br.halfW+.09,br.halfW-.09])box(0,BRIDGE_Y+.075,sz,span-.16,.15,.16,0xa29d8e,M.stone)
+      // Three stone planks with narrow joints.
+      for(const oz of [-.55,0,.55])box(0,BRIDGE_Y-.005,oz,span-.04,.02,.52,vary(0x9a9586,rand(.96,1.04)),M.stone)
+    }
+  })
+}
+
+function drawGreenhouse(g,baseY,proxy){
+  local(g.x,baseY,g.z,g.yaw,()=>{
+    const L=g.length, W=g.width, H=2.15, segs=proxy?4:6
+    // Dark tilled soil bed inside.
+    flat(0,.02,0,W-.35,L-.35,0x5a4c39,M.soil,FX.earth)
+    const pt=(i,z)=>{
+      const a=Math.PI*i/segs
+      return [Math.cos(a)*W*.5,Math.sin(a)*H,z]
+    }
+    const film=0xd6d7cb
+    for(let i=0;i<segs;i++){
+      const a0=pt(i,-L/2), a1=pt(i+1,-L/2), b0=pt(i,L/2), b1=pt(i+1,L/2)
+      quad(a0,b0,b1,a1,vary(film,.95+.07*Math.sin(i*.9)),M.paint,FX.canvas)
+      if(!proxy)quad(b0,a0,a1,b1,0xb9bcb2,M.paint,FX.canvas)
+    }
+    // Back endwall closed; front endwall has dark open doorway.
+    for(let i=0;i<segs;i++){
+      const p0=pt(i,-L/2), p1=pt(i+1,-L/2)
+      triangle([0,0,-L/2],p1,p0,0xc6c8bc,M.paint,FX.canvas)
+    }
+    // Front gable flanks around doorway.
+    box(-W*.32,.95,L/2,W*.34,1.9,.06,0xc8c9be,M.paint,FX.canvas)
+    box(W*.32,.95,L/2,W*.34,1.9,.06,0xc8c9be,M.paint,FX.canvas)
+    box(0,1.88,L/2,W*.42,.38,.06,0xc8c9be,M.paint,FX.canvas)
+    if(!proxy){
+      // Exposed steel/bamboo hoop ribs.
+      const ribs=Math.max(4,Math.round(L/1.45))
+      for(let k=0;k<=ribs;k++){
+        const z=-L/2+L*k/ribs
+        for(let i=0;i<segs;i++)rod(pt(i,z),pt(i+1,z),.022,0x6d6a5c,M.wood,4,.022,0,0,false)
+      }
+      // Interior vegetable rows visible from doorway.
+      for(const rx of [-W*.24,W*.24])for(let rz=-L*.4;rz<=L*.4;rz+=.85){
+        local(rx,.025,rz,rand(0,TAU),()=>grassFan(.42,.26,vary(0x5d8242)))
+      }
+      solid(0,1.05,0,W+.1,2.1,L+.1)
+    }
+  })
+}
+
+function drawHaystack(h,baseY,proxy){
+  local(h.x,baseY,h.z,h.yaw,()=>{
+    const r=h.radius, H=h.height, sides=proxy?6:11
+    // Wooden center pole peeking out the peak.
+    column(0,0,0,.05,H+.34,0x6b5842,M.wood,5,.038)
+    // Softly curved multi-tier straw profile (organic hand-piled shape).
+    if(proxy){
+      column(0,0,0,r*.92,H*.56,0xb39450,M.soil,sides,r*1.02)
+      column(0,H*.55,0,r*1.02,H*.48,0xc4a45c,M.soil,sides,.12)
+    }else{
+      column(0,0,0,r*.86,H*.26,0x9e8043,M.soil,sides,r*.98)
+      column(0,H*.25,0,r*.98,H*.32,0xb49551,M.soil,sides,r*1.03)
+      column(0,H*.56,0,r*1.03,H*.26,0xc1a158,M.soil,sides,r*.66)
+      column(0,H*.81,0,r*.66,H*.22,0xc8a960,M.soil,sides,.1)
+      // Loose golden straw tufts around the base.
+      for(let k=0;k<9;k++){
+        const a=k*TAU/9+rand(-.2,.2), d=r*rand(.82,1.06)
+        local(Math.cos(a)*d,.01,Math.sin(a)*d,a,()=>grassFan(.58,.3,vary(0xc2a256)))
+      }
+      solid(0,H*.5,0,r*1.9,H,r*1.9)
+    }
+  })
+}
+
+function drawPump(p,baseY,proxy){
+  local(p.x,baseY,p.z,p.yaw,()=>{
+    box(0,.78,0,2.25,1.56,2.05,0xa7a095,M.plaster)
+    if(!proxy)solid(0,.78,0,2.25,1.56,2.05)
+    quad([-1.28,1.52,1.15],[1.28,1.52,1.15],[1.28,2.12,0],[-1.28,2.12,0],0x70645a,M.roof)
+    quad([1.28,1.52,-1.15],[-1.28,1.52,-1.15],[-1.28,2.12,0],[1.28,2.12,0],0x655c53,M.roof)
+    if(!proxy){
+      box(0,.67,1.035,.75,1.34,.035,0x655a47,M.wood)
+      box(.27,.68,1.06,.035,.055,.03,0xb0a77f,M.iron)
+      for(let n=-3;n<=3;n++)box(n*.29,1.825,.58,.025,.025,1.28,0x514b44,M.roof)
+      // Iron irrigation outlet pipe on the side.
+      rod([1.12,.55,0],[1.85,.55,0],.055,0x5b615d,M.iron,6,.055)
+      rod([1.85,.55,0],[1.85,.04,0],.055,0x5b615d,M.iron,6,.055)
+    }
+  })
+}
+
+function drawTrellis(x,y,z,yaw,length){
+  local(x,y,z,yaw,()=>{
+    const h=1.42, spread=.42, posts=Math.max(2,Math.round(length/1.25))
+    for(let i=0;i<=posts;i++){
+      const u=-length/2+length*i/posts
+      rod([u,0,-spread],[u,h,0],.024,0x8f8257,M.wood,4,.016,0,0,false)
+      rod([u,0,spread],[u,h,0],.024,0x8f8257,M.wood,4,.016,0,0,false)
+    }
+    rod([-length/2,h-.03,0],[length/2,h-.03,0],.022,0x85794f,M.wood,4,.022,0,0,false)
+    for(let i=0;i<posts*2;i++){
+      const u=rand(-length*.46,length*.46), s=i%2?1:-1, fy=rand(.35,1.28)
+      const fz=s*spread*(1-fy/h)
+      shrubSpray([u,fy+.18,fz+s*.14],[u,fy,fz],.48,rand(0,TAU),.3,0,.42,vary(0x5b8241,rand(.86,1.14)))
+    }
+  })
+}
+
+function garden(a,b,seed){
+  const r=stream(key(seed,'vegetables'))
+  for(let x=a+.32;x<b-.32;x+=.82)for(let z=-1.05;z<1.35;z+=.82){
+    if(r()<.08)continue
+    const X=x+r(-.16,.16), Z=z+r(-.16,.16), color=vary(0x648646,r(.87,1.13))
+    for(let n=0;n<4;n++){
+      const angle=n*Math.PI/2+r(-.35,.35), dx=Math.cos(angle), dz=Math.sin(angle)
+      const spread=r(.18,.26), height=r(.18,.32), width=r(.065,.09)
+      bladeLeaf([X,.006,Z],[X+dx*spread,.006+height,Z+dz*spread],
+        [-dz*width,0,dx*width],[0,.025,0],color,.2,3)
+    }
+  }
+  const br=stream(key(seed,'border'))
+  for(let x=a+.35;x<b-.35;x+=.75){
+    const X=x+br(-.15,.15), Z=1.42+br(-.1,.1), yaw=br(0,TAU), w=br(.65,1), h=br(.24,.44), col=vary(0x8d9b58,br(.86,1.12))
+    seeded(key(seed,`border:${x}`),()=>local(X,.008,Z,yaw,()=>grassFan(w,h,col)))
   }
 }
 
-// Called inside the world's local geometry frame, as with townGround.
-// Proxy omits the small plants and roof details but retains all terrain shapes.
-export function countryGround(item,proxy=false){
-  const {north,west,left,top,fieldTop,plots}=layout(item)
-  // Keep dense planting within budget even on unusually large field plots.
-  const candidates=plots.filter(p=>!p.grove&&!p.shed).reduce((sum,p)=>{
-    const s=p.kind===3?.83:.58
-    return sum+Math.max(0,Math.ceil((p.b-p.a-2.16)/s))*Math.max(0,Math.ceil((p.d-p.c-2.16)/s))
-  },0)
-  const spacingScale=Math.max(1,Math.sqrt(candidates/1650))
-  seeded(key(item.seed>>>0,'countryside/geometry'),()=>{
-    // Partition the road and the two edge routes without coplanar overlap.
-    asphaltRect(-EDGE,EDGE,-EDGE,-EDGE+north)
-    asphaltRect(-EDGE,-EDGE+west,-EDGE+north,EDGE)
-    if(north)roadFace(-EDGE+west,-EDGE+north,EDGE,-EDGE+north)
-    if(west)roadFace(-EDGE+west,EDGE,-EDGE+west,-EDGE+north)
-    rect(-EDGE+west,left,-EDGE+north,EDGE,0,0x827657,M.soil,FX.earth)
-    rect(left,EDGE,-EDGE+north,top,0,0x827657,M.soil,FX.earth)
-    if(item.village){
-      rect(left,EDGE,top,fieldTop,0,0x8b8065,M.soil,FX.earth)
-      // An earthen lane crosses the fronts and joins the edge route.
-      rect(left,EDGE,-2.7,-1.6,.003,0xaaa080,M.soil,FX.earth)
-      if(stream(key(item.seed>>>0,'countryside/hamlet-shed'))()<.12) pump({a:12.4,b:14.6,c:-.8,d:1.2},proxy)
-      if(!proxy){
-        for(const [n,[a,b]] of [[-12,-9.3],[-4.8,-2],[5.1,7.2]].entries())
-          garden(a,b,key(item.seed>>>0,'countryside/garden/'+n))
-      }
-      if(stream(key(item.seed>>>0,'countryside/hamlet-pole'))()<.8){
-        // A concrete utility pole marks the lane without blocking it.
-        const x=15.4,z=-3.55
-        column(x,0,z,.13,6.9,0x96978b,M.stone,8,.085)
-        box(x,6.55,z,1.15,.09,.1,0x504d42,M.wood)
-        if(!proxy)for(const dx of [-.46,.46])column(x+dx,6.6,z,.06,.14,0xb0b0a0,M.plain,6)
-        if(!proxy)solid(x,1,z,.24,2,.24)
+// Angled crop planting per Voronoi parcel so neighbouring fields show distinct
+// row orientations, colour contrasts, trellises, reeds, and wildflower patches.
+function populateCrops(cfg,heightAt){
+  const minX=-EDGE+Math.max(cfg.west,1.6)+.35
+  const minZ=cfg.village?2.45:-EDGE+Math.max(cfg.north,1.6)+.35
+  const maxX=EDGE-.35, maxZ=EDGE-.35
+  if(minX>=maxX||minZ>=maxZ)return
+
+  // Discover all Voronoi cells overlapping this tile.
+  const cells=new Map()
+  for(let z=minZ;z<=maxZ;z+=3)for(let x=minX;x<=maxX;x+=3){
+    const v=voronoiAt(cfg.worldSeed,cfg.ph,cfg.ox+x,cfg.oz+z)
+    if(!cells.has(v.hash)){
+      const kind=((v.hash>>>4)+cfg.phase)%5
+      const angle=((v.hash&255)/256)*Math.PI
+      cells.set(v.hash,{hash:v.hash,kind,angle,minX:x-4,maxX:x+4,minZ:z-4,maxZ:z+4})
+    }else{
+      const c=cells.get(v.hash)
+      c.minX=Math.min(c.minX,x-4); c.maxX=Math.max(c.maxX,x+4)
+      c.minZ=Math.min(c.minZ,z-4); c.maxZ=Math.max(c.maxZ,z+4)
+    }
+  }
+
+  const clearOf=(x,z)=>{
+    if(x<minX||x>maxX||z<minZ||z>maxZ)return false
+    if(cfg.bridge&&Math.hypot(x-cfg.bridge.x,z-cfg.bridge.z)<cfg.bridge.span*.55+1.1)return false
+    for(const s of cfg.structures)if(Math.hypot(x-s.x,z-s.z)<s.r+.6)return false
+    for(const t of cfg.trees)if(Math.hypot(x-t.x,z-t.z)<2.0)return false
+    return true
+  }
+
+  // Budget check: keep lush dense planting comfortably inside the 50k triangle ceiling.
+  const openArea=(maxX-minX)*(maxZ-minZ)
+  const spacingScale=Math.max(1,Math.sqrt(openArea/1050))
+  const colors=[0x87a846,0x5f853a,0xc7a84e,0x5a8243,0x798f4c]
+
+  for(const cell of cells.values()){
+    const r=stream(key(cfg.seed,'crop/'+cell.hash))
+    const cA=Math.cos(cell.angle), sA=Math.sin(cell.angle)
+    const bx0=Math.max(minX,cell.minX), bx1=Math.min(maxX,cell.maxX)
+    const bz0=Math.max(minZ,cell.minZ), bz1=Math.min(maxZ,cell.maxZ)
+    const cx=(bx0+bx1)*.5, cz=(bz0+bz1)*.5
+    const rad=Math.hypot(bx1-bx0,bz1-bz0)*.52
+    const stepU=(cell.kind===3?.78:cell.kind===4?1.08:.46)*spacingScale
+    const stepV=(cell.kind===3?.86:cell.kind===4?1.08:.54)*spacingScale
+    let trellises=0
+
+    for(let u=-rad;u<=rad;u+=stepU)for(let v=-rad;v<=rad;v+=stepV){
+      const x=cx+cA*u-sA*v+r(-.13,.13)
+      const z=cz+sA*u+cA*v+r(-.13,.13)
+      if(!clearOf(x,z))continue
+      const info=evalTerrain(cfg,x,z)
+      if(info.hash!==cell.hash)continue
+      if(info.wd<.82||info.edgeDist<info.dikeHalf+info.slopeW*.55)continue
+      if(r()<.07)continue
+      const y=heightAt(x,z)
+      if(y===null||y<WATER+.08)continue
+      const col=vary(colors[cell.kind],r(.86,1.14))
+      if(cell.kind===3){
+        for(let n=0;n<4;n++){
+          const ang=n*Math.PI/2+r(-.35,.35), dx=Math.cos(ang), dz=Math.sin(ang)
+          const spread=r(.18,.28), height=r(.18,.33), width=r(.065,.09)
+          bladeLeaf([x,y,z],[x+dx*spread,y+height,z+dz*spread],
+            [-dz*width,0,dx*width],[0,.025,0],col,.2,3)
+        }
+        if(trellises<1&&Math.abs(x)<14.5&&Math.abs(z)<14.5&&info.edgeDist>2.6&&info.wd>2.6&&r()<.05){
+          trellises++
+          drawTrellis(x,y,z,cell.angle,r(2.4,3.6))
+        }
+      }else if(cell.kind===4){
+        if(r()<.32)continue
+        local(x,y+.005,z,r(0,TAU),()=>grassFan(r(.85,1.38),r(.28,.64),col))
+        if(r()<.18){
+          const fh=r(.26,.46), fcol=r.pick([0xe3dcb0,0xe6cc7e,0xc7a4b6])
+          quad([x-.06,y+fh,z],[x+.06,y+fh,z],[x+.06,y+fh+.085,z],[x-.06,y+fh+.085,z],fcol,M.plain)
+        }
+      }else{
+        const h=cell.kind===0?r(.40,.64):cell.kind===2?r(.58,.90):r(.50,.82)
+        local(x,y,z,cell.angle+r(-.28,.28),()=>grassFan(r(1.12,1.52),h,col))
       }
     }
-    for(const p of plots){
-      if(p.grove){
-        rect(p.a,p.b,p.c,p.d,0,0x6e8041,M.moss)
-        if(!proxy)meadow(p,false,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
-      }else if(p.shed){
-        rect(p.a,p.b,p.c,p.d,0,0x79844f,M.moss)
-        pump(p,proxy)
-        if(!proxy)meadow(p,true,key(item.seed>>>0,'countryside/plot/'+p.id+'/meadow'))
-      }else{
-        bank(p)
+  }
+
+  // Lush reeds & bank grass along meandering canals and ponds.
+  const rr=stream(key(cfg.seed,'countryside/reeds'))
+  for(let k=0;k<120;k++){
+    const x=rr(minX,maxX), z=rr(minZ,maxZ)
+    if(!clearOf(x,z))continue
+    const wd=cfg.waterDist(x,z)
+    if(wd<.12||wd>1.25)continue
+    const y=heightAt(x,z)
+    if(y===null)continue
+    const col=vary(rr.pick([0x64793c,0x758a47,0x879650,0x959958]),rr(.88,1.12))
+    local(x,y-.02,z,rr(0,TAU),()=>grassFan(rr(.52,.94),rr(.46,1.08),col))
+  }
+
+  // Soft grass tufts along curved earthen dikes so borders look naturally worn.
+  const dr=stream(key(cfg.seed,'countryside/dike-grass'))
+  for(let k=0;k<95;k++){
+    const x=dr(minX,maxX), z=dr(minZ,maxZ)
+    if(!clearOf(x,z))continue
+    const info=evalTerrain(cfg,x,z)
+    if(info.wd<1.0||info.edgeDist>info.dikeHalf+.26)continue
+    const y=heightAt(x,z)
+    if(y===null)continue
+    local(x,y+.003,z,dr(0,TAU),()=>grassFan(dr(.50,.88),dr(.20,.42),vary(0x7a8d4a,dr(.88,1.12))))
+  }
+
+  // Wild shrubs around tree bases and field margins.
+  const tr=stream(key(cfg.seed,'countryside/tree-scrub'))
+  for(const t of cfg.trees){
+    for(let k=0;k<6;k++){
+      const a=tr(0,TAU), d=tr(.9,2.1), x=t.x+Math.cos(a)*d, z=t.z+Math.sin(a)*d
+      if(Math.abs(x)>17.3||Math.abs(z)>17.3)continue
+      const y=heightAt(x,z)??0
+      local(x,y+.005,z,tr(0,TAU),()=>grassFan(tr(.65,1.15),tr(.24,.54),vary(0x6e8749)))
+    }
+  }
+}
+
+export function countryGround(item,proxy=false){
+  const cfg=makeConfig(item)
+  const {north,west,village}=cfg
+  const left=-EDGE+west, top=-EDGE+north
+  const fieldStartZ=village?2.1:top
+  const step=1.5
+
+  // Build adaptive X/Z grid covering the non-road area of the tile.
+  const axis=(lo,hi,extras=[])=>{
+    const pts=[lo]
+    const n=Math.max(1,Math.round((hi-lo)/step))
+    for(let k=1;k<n;k++)pts.push(lo+(hi-lo)*k/n)
+    pts.push(hi)
+    for(const e of extras)if(e>lo+1e-4&&e<hi-1e-4)pts.push(e)
+    pts.sort((a,b)=>a-b)
+    return pts.filter((v,k)=>k===0||v-pts[k-1]>1e-4)
+  }
+  const xs=axis(left,EDGE,village?[-EDGE+Math.max(west,1.6)]:[])
+  const zs=axis(fieldStartZ,EDGE)
+  const nx=xs.length-1, nz=zs.length-1
+  const verts=new Array(xs.length*zs.length)
+  for(let iz=0;iz<zs.length;iz++)for(let ix=0;ix<xs.length;ix++){
+    const x=xs[ix], z=zs[iz]
+    const info=evalTerrain(cfg,x,z)
+    verts[ix+iz*xs.length]={x,z,y:info.y,wd:info.wd,dd:info.edgeDist-info.dikeHalf}
+  }
+
+  const samples=new Array(nx*nz)
+  const cropBase=[0x758b4e,0x678144,0x9b8e4c,0x6d5c43,0x79894f]
+
+  const terrainHeight=(x,z)=>{
+    if(x<-EDGE||x>EDGE||z<-EDGE||z>EDGE)return null
+    if(north>0&&z<=top||west>0&&x<=left)return ROAD
+    if(cfg.bridge&&onBridge(cfg.bridge,x,z))return BRIDGE_Y
+    if(village&&z<fieldStartZ){
+      if(x>=-EDGE+Math.max(west,1.6)&&z>=-2.7&&z<=-1.6)return .003
+      return 0
+    }
+    let ix=0
+    while(ix<nx-1&&xs[ix+1]<x)ix++
+    let iz=0
+    while(iz<nz-1&&zs[iz+1]<z)iz++
+    const faces=samples[ix+iz*nx]
+    if(typeof faces==='number')return faces
+    if(faces){
+      for(const f of faces){
+        const y=sampleTri(f,x,z)
+        if(y!==null)return y
+      }
+    }
+    return evalTerrain(cfg,x,z).y
+  }
+
+  seeded(key(cfg.seed,'countryside/geometry'),()=>{
+    // Roads & exposed road steps match adjacent tiles exactly.
+    asphaltRect(-EDGE,EDGE,-EDGE,top)
+    asphaltRect(-EDGE,left,top,EDGE)
+    if(north>0)roadFace(left,top,EDGE,top)
+    if(west>0)roadFace(left,EDGE,left,top)
+    if(!proxy){
+      // Weathered dashed centre lines on wide intercity country roads.
+      const my=ROAD+.004
+      if(north>=5.2){
+        const mid=-EDGE+north*.5
+        for(let t=-EDGE+Math.max(west,1.2);t+2.4<=EDGE-1;t+=5.2)flat(t+1.2,my,mid,2.4,.13,0xd2cab5,M.paint)
+      }
+      if(west>=5.0){
+        const mid=-EDGE+west*.5
+        for(let t=-EDGE+Math.max(north,1.2);t+2.4<=EDGE-1;t+=5.2)flat(mid,my,t+1.2,.13,2.4,0xd2cab5,M.paint)
+      }
+    }
+
+    if(village){
+      const margin=-EDGE+Math.max(west,1.6)
+      rect(left,margin,top,fieldStartZ,0,0x827657,M.soil,FX.earth)
+      rect(margin,EDGE,top,fieldStartZ,0,0x8b8065,M.soil,FX.earth)
+      // Packed earthen hamlet lane (z in [-2.7, -1.6]).
+      rect(margin,EDGE,-2.7,-1.6,.003,0xaaa080,M.soil,FX.earth)
+      // Sun-drying grain mat (晒谷席) on the hamlet courtyard.
+      if(stream(key(cfg.seed,'countryside/threshing'))()<.55){
+        flat(-1.4,.007,-.3,4.2,2.1,0xc6a95e,M.soil,FX.earth)
+      }
+      if(stream(key(cfg.seed,'countryside/hamlet-shed'))()<.12){
+        drawPump({x:13.5,z:.2,yaw:0},0,proxy)
+      }
+      if(!proxy){
+        for(const [n,[a,b]] of [[-12,-9.3],[-4.8,-2],[5.1,7.2]].entries()){
+          if(a>margin+.2)garden(a,b,key(cfg.seed,'countryside/garden/'+n))
+        }
+        // Low bamboo garden fence along one edge of the lane.
+        const fenceX=Math.max(margin+.6,-12.5)
+        for(let fx=fenceX;fx<fenceX+4.8;fx+=.65)rod([fx,0,1.72],[fx,.76,1.72],.022,0x8b7e53,M.wood,4,.018,0,0,false)
+        rod([fenceX,.55,1.72],[fenceX+4.5,.55,1.72],.02,0x8b7e53,M.wood,4,.02,0,0,false)
+      }
+      if(stream(key(cfg.seed,'countryside/hamlet-pole'))()<.8){
+        const x=15.4, z=-3.55
+        column(x,0,z,.13,6.9,0x96978b,M.stone,8,.085)
+        box(x,6.55,z,1.15,.09,.1,0x504d42,M.wood)
         if(!proxy){
-          seeded(key(item.seed>>>0,'countryside/plot/'+p.id+'/plants'),()=>vegetation(p,rand,spacingScale))
-          seeded(key(item.seed>>>0,'countryside/plot/'+p.id+'/bank-plants'),()=>bankPlants(p,left,fieldTop,rand))
+          for(const dx of [-.46,.46])column(x+dx,6.6,z,.06,.14,0xb0b0a0,M.plain,6)
+          solid(x,1,z,.24,2,.24)
         }
       }
     }
+
+    // Continuous organic terrain mesh with exact shoreline & curved dike clipping.
+    // Note: keep fx=0 on undulating terrain/banks so FX.earth's y=0 puddle plane
+    // never floods sloped dikes or low valleys with false mirror reflections.
+    for(let iz=0;iz<nz;iz++){
+      let run=-1
+      for(let ix=0;ix<nx;ix++){
+        const a=verts[ix+(iz+1)*xs.length], b=verts[ix+1+(iz+1)*xs.length]
+        const c=verts[ix+1+iz*xs.length], d=verts[ix+iz*xs.length]
+        const flatCell=a.y===b.y&&a.y===c.y&&a.y===d.y&&Math.min(a.wd,b.wd,c.wd,d.wd)>0
+        const faces=flatCell?a.y:[]
+        const mx=(a.x+b.x+c.x+d.x)*.25, mz=(a.z+b.z+c.z+d.z)*.25
+        const info=evalTerrain(cfg,mx,mz)
+        // Subtle world-space macro colour tone so adjacent tiles blend smoothly.
+        const tone=.94+.07*Math.sin((cfg.ox+mx)/11+cfg.ph.p3)*Math.cos((cfg.oz+mz)/13+cfg.ph.p1)
+        const dikeCol=vary(0x827954,tone)
+        const bankCol=vary(0x787451,tone)
+        const cropCol=vary(cropBase[info.kind],tone)
+        const cropMat=info.kind===3?M.soil:M.moss
+
+        const emitLand=poly=>{
+          if(poly.length<3)return
+          if(proxy){
+            const isDike=info.wd<.78||info.edgeDist<info.dikeHalf+.1
+            emitPoly(poly,isDike?dikeCol:cropCol,isDike?M.soil:cropMat,0)
+            return
+          }
+          // Clip smoothly along the curved Voronoi dike contour in full detail.
+          const minD=Math.min(...poly.map(p=>p.dd)), maxD=Math.max(...poly.map(p=>p.dd))
+          if(maxD<=0){
+            emitPoly(poly,dikeCol,M.soil,0)
+          }else if(minD>=0){
+            const isWaterBank=info.wd<.72
+            emitPoly(poly,isWaterBank?bankCol:cropCol,isWaterBank?M.soil:cropMat,0)
+          }else{
+            const dike=clipField(poly,'dd',false), field=clipField(poly,'dd',true)
+            emitPoly(dike,dikeCol,M.soil,0)
+            emitPoly(field,info.wd<.72?bankCol:cropCol,info.wd<.72?M.soil:cropMat,0)
+          }
+        }
+
+        for(const tri of [[a,b,c],[a,c,d]]){
+          const minW=Math.min(tri[0].wd,tri[1].wd,tri[2].wd)
+          const maxW=Math.max(tri[0].wd,tri[1].wd,tri[2].wd)
+          if(minW>=0){
+            emitLand(tri)
+            if(!flatCell)faces.push(tri)
+          }else if(maxW<=0){
+            const wTri=tri.map(p=>({x:p.x,z:p.z,y:WATER,wd:p.wd,dd:p.dd}))
+            emitPoly(wTri,0x526e64,M.plain,FX.pool)
+            if(!flatCell)faces.push(wTri)
+          }else{
+            const land=clipWater(tri,true), water=clipWater(tri,false)
+            emitPoly(land,bankCol,M.soil,0)
+            emitPoly(water,0x526e64,M.plain,FX.pool)
+            if(!flatCell){
+              if(land.length>=3)faces.push(land)
+              if(water.length>=3)faces.push(water)
+            }
+          }
+        }
+        samples[ix+iz*nx]=faces
+
+        // Water safety barriers in full detail, skipping the walkable stone bridge.
+        const submerged=Math.max(a.wd,b.wd,c.wd,d.wd)<-.06&&!(cfg.bridge&&onBridge(cfg.bridge,mx,mz))
+        if(!proxy){
+          if(submerged&&run<0)run=ix
+          if(run>=0&&(!submerged||ix===nx-1)){
+            const end=submerged&&ix===nx-1?ix+1:ix
+            const x0=xs[run], x1=xs[end], z0=zs[iz], z1=zs[iz+1]
+            solid((x0+x1)*.5,.12,(z0+z1)*.5,x1-x0,1.2,z1-z0,false)
+            run=-1
+          }
+        }
+      }
+    }
+
+    if(cfg.bridge)drawBridge(cfg.bridge,proxy)
+    for(const s of cfg.structures){
+      const by=terrainHeight(s.x,s.z)??0
+      if(s.type==='greenhouse')drawGreenhouse(s,by,proxy)
+      else if(s.type==='haystack')drawHaystack(s,by,proxy)
+      else if(s.type==='pump')drawPump(s,by,proxy)
+    }
+    if(!proxy)populateCrops(cfg,terrainHeight)
   })
-  return (x,z)=>{
-    if(x< -EDGE||x>EDGE||z< -EDGE||z>EDGE)return null
-    if(north&&z<=-EDGE+north||west&&x<=-EDGE+west)return ROAD
-    if(item.village&&x>=left&&z>=-2.7&&z<=-1.6)return .003
-    if(x<left||z<fieldTop)return 0
-    const p=plots.find(q=>inside(q,x,z))
-    return p&&!p.shed&&!p.grove?depth(p,x,z):0
-  }
+
+  return terrainHeight
 }

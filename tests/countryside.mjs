@@ -77,3 +77,12 @@ function render(outerSeed){
   return finish().meshes.map(({data,index})=>[Buffer.from(data.buffer,data.byteOffset,data.byteLength).toString('base64'),Buffer.from(index.buffer,index.byteOffset,index.byteLength).toString('base64')])
 }
 assert.deepEqual(render(1),render(900),'geometry must not depend on the caller random stream')
+
+// Adjacent open field tiles share continuous heights and dikes seamlessly across 36 m borders.
+const seamA=countryPlan({seed:101,family:7,worldSeed:731,i:4,j:2,openE:true})[0]
+const seamB=countryPlan({seed:202,family:7,worldSeed:731,i:5,j:2,openW:true})[0]
+begin(); const hA=countryGround(seamA,false); finish()
+begin(); const hB=countryGround(seamB,false); finish()
+for(let z=-17;z<=17;z+=.5){
+  assert(Math.abs(hA(18,z)-hB(-18,z))<1e-6,`seam height mismatch at z=${z}: ${hA(18,z)} vs ${hB(-18,z)}`)
+}

@@ -5,6 +5,7 @@ import {blockPlan} from './block.js'
 import {county,nearestCounty,survey,basinSite} from './region.js'
 import {blockSize as size,compass} from './town.js'
 import {landing} from './districts/lakeshore.js'
+import {countryDryPoint} from './districts/countryside.js'
 
 export function journeys(seed,a=0,b=0,{neighbours=false}={}){
   const {toWorld,fromWorld}=compass(seed)
@@ -52,7 +53,9 @@ export function journeys(seed,a=0,b=0,{neighbours=false}={}){
   const hamlet=survey(seed,home.tower,j)
   add('village',hamlet.name,home.tower+1,j,-3,15.8,-16,-1,.015)
   for(let u=channel+2;u<next.i;u++)if(survey(seed,u,j).kind==='fields'){
-    add('fields','水田埂',u,j,.71,12,15,7,-.069)
+    const ground=blockPlan(seed,u,j).plan[0]
+    const [dx,dz]=countryDryPoint(ground)
+    add('fields','水田埂',u,j,dx+18,dz+18,15,7,-.069)
     break
   }
   if(neighbours&&court.gate){

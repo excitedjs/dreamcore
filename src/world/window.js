@@ -29,13 +29,16 @@ function meshBlock(seed,{i,j,full}){
   const tile={meshes,heights:terrain(world.surfaces)}
   const {words,bounds,count}=rayPrimitives(world,16384)
   const rays={words:words.slice(0,count*16),bounds:bounds.slice(0,count*6),count}
-  const mapItems=[],trees=[]
+  const mapItems=[],trees=[],canopies=[]
   for(const p of plan){
     const item=mapDescriptor(p)
     if(item)mapItems.push(item)
-    if(p.type==='tree')trees.push([p.x,p.z])
+    if(p.type==='tree'){
+      trees.push([p.x,p.z])
+      canopies.push([p.x,p.height??7,p.z,p.width??.7])
+    }
   }
-  return {tile,collision,levels,lights,contacts,clocks,rays,roads,lot:lots[0],name,mapItems,trees}
+  return {tile,collision,levels,lights,contacts,clocks,canopies,rays,roads,lot:lots[0],name,mapItems,trees}
 }
 
 // BVH inputs stay in block space in the worker. Translate just the first
@@ -75,7 +78,7 @@ export class WindowBuilder{
   }
   build(a,b,resident,{needRays=true}={}){
     const blocks=[],parts=[],known=new Set(resident)
-    const metadata={collision:[],levels:[],lights:[],clocks:[],contacts:[]}
+    const metadata={collision:[],levels:[],lights:[],clocks:[],contacts:[],canopies:[]}
     const roads=[],mapItems=[],trees=[],entries=[]
     const transfers=[]
     for(const address of addresses(a,b,farRing)){
