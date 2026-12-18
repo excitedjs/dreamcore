@@ -1,0 +1,206 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,height=device-height,initial-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="一九九八年七月，从东风新村出门，逛过街边集市，沿河走到棉纺厂。">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23203028'/%3E%3Ccircle cx='16' cy='14' r='6' fill='%23e8b96a'/%3E%3Cpath d='M4 24c5-4 19-4 24 0v4H4z' fill='%234c6e53'/%3E%3C/svg%3E">
+<title>夏日回声 · 东风街区 · 场景光追版</title>
+<link rel="stylesheet" href="./styles.css?v=f9dbb957">
+</head>
+<body>
+<svg aria-hidden="true" style="display:none"><defs>
+<symbol id="i-arrow" viewBox="0 0 24 24"><path d="M3 12h17M14 5l7 7-7 7"/></symbol>
+<symbol id="i-map" viewBox="0 0 24 24"><path d="m2 5 6-2 8 3 6-2v15l-6 2-8-3-6 2zM8 3v15m8-12v15"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-muted" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM17 10l5 5m0-5-5 5"/></symbol>
+<symbol id="i-sound" viewBox="0 0 24 24"><path d="M3 9h4l5-4v14l-5-4H3zM16 8q4 4 0 8m3-11q7 7 0 14"/></symbol>
+<symbol id="i-sliders" viewBox="0 0 24 24"><path d="M3 6h3m4 0h11M3 12h11m4 0h3M3 18h5m4 0h9"/><circle cx="8" cy="6" r="2"/><circle cx="16" cy="12" r="2"/><circle cx="10" cy="18" r="2"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="m5 5 14 14M19 5 5 19"/></symbol>
+<symbol id="i-photo" viewBox="0 0 24 24"><path d="M4 6.5h4l1.5-2.5h5L16 6.5h4q2 0 2 2V18q0 2-2 2H4q-2 0-2-2V8.5q0-2 2-2Z"/><circle cx="12" cy="13" r="4"/></symbol>
+</defs></svg>
+<canvas id="world" tabindex="0" aria-label="东风街区 3D 场景，点击进入。按 M 打开地图，按 Esc 打开设置。"></canvas>
+<div class="veil"></div>
+<output id="stats" hidden></output>
+<div id="title">
+  <div class="date"><span id="districtName">东风街区</span><i></i>一九九八年七月</div>
+  <h1>夏日回声</h1>
+  <div class="introline"><button id="enter">进入漫游 <svg><use href="#i-arrow"/></svg></button><div class="helptext desktopHint">WASD 移动　·　鼠标环顾　·　Esc 设置</div><div class="helptext mobileHint">左手移动　右手环顾</div></div>
+</div>
+<nav id="tools" aria-label="漫游工具">
+  <button id="clock" title="时间与天气"><svg><use href="#i-clock"/></svg><span id="readout">13:30</span><span id="weatherLabel">晴朗</span></button>
+  <button id="sound" title="开启环境声 (B)" aria-label="环境声" aria-pressed="false"><svg><use href="#i-muted"/></svg></button>
+  <button id="mapBtn" title="漫游地图 (M)" aria-label="地图"><svg><use href="#i-map"/></svg></button>
+  <button id="photo" title="保存无界面照片 (K)" aria-label="拍照"><svg><use href="#i-photo"/></svg></button>
+  <button id="options" title="漫游设置 (Esc)" aria-label="设置"><svg><use href="#i-sliders"/></svg></button>
+</nav>
+<div id="touch"><div id="stick"><span></span></div><div id="flyKeys" hidden><button data-key="KeyE">升</button><button data-key="KeyQ">降</button></div></div>
+<div id="curtain" hidden></div>
+<aside class="panel" id="settings" role="dialog" aria-modal="true" aria-labelledby="settingsTitle" hidden>
+  <div class="row"><h2 id="settingsTitle">漫游设置</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <section>
+    <div class="row"><span id="timeLabel">13:30</span><button class="textbutton" id="cycle">暂停时间</button></div>
+    <input aria-label="时间" id="hours" type="range" min="0" max="1439" step="1" value="810">
+    <div class="ticks"><button data-hour="0">子夜</button><button data-hour="6.3">清晨</button><button data-hour="12">正午</button><button data-hour="17.42">黄昏</button><button data-hour="21.12">夜晚</button></div>
+    <div class="row option"><small>昼夜一轮</small><div id="period" class="row"><button data-period="180">3 分钟</button><button data-period="720">12 分钟</button><button data-period="1800">30 分钟</button></div></div>
+    <div class="row option night"><small>夜间亮度</small><div id="night" class="row" role="group" aria-label="夜间亮度"><button data-night="0.52">更暗</button><button data-night="1">默认</button><button data-night="2.2">更亮</button></div></div>
+  </section>
+  <section><h3>天气</h3><div class="segment" id="weather"><button data-weather="-1">自动</button><button data-weather="0">晴朗</button><button data-weather="1">多云</button><button data-weather="2">夏雨</button><button data-weather="3">薄雾</button></div></section>
+  <section>
+    <form id="seedForm" autocomplete="off" novalidate>
+      <div class="row"><h3><label for="seedInput">世界种子</label></h3><button id="seedReset" class="textbutton" type="button" hidden>返回东风</button></div>
+      <div class="row seedRow">
+        <input id="seedInput" type="number" min="0" max="4294967295" step="1" inputmode="numeric" placeholder="输入数字，生成一方水土" required aria-describedby="seedError">
+        <button type="submit" id="seedApply">生成</button><button type="button" id="seedRandom">换一个</button>
+      </div>
+      <small>同一个数字重现同一片山河。按 M 打开地图，可远行到邻城。</small>
+      <small id="seedError" role="alert" hidden>请输入 0 到 4294967295 之间的整数。</small>
+    </form>
+  </section>
+  <section>
+    <div class="row"><h3>移动方式</h3><button class="textbutton" id="mapLink"><svg><use href="#i-map"/></svg>地图选点</button></div>
+    <div class="segment" id="mode"><button data-fly="0">步行</button><button data-fly="1">自由飞行</button></div>
+    <div class="row option"><h3>画质</h3><small id="perf"></small></div>
+    <div class="segment" id="quality"><button data-q="-1">自动</button><button data-q="0">流畅</button><button data-q="1">均衡</button><button data-q="2">精细</button><button data-q="3" title="最高约 4K，适合独立显卡" aria-describedby="qualityNote">电影</button></div>
+    <small id="qualityNote">电影为最高画质，支持约 4K　·　<span id="reflectionMode" aria-live="polite"></span></small>
+    <div class="row option"><label class="toggle">环境遮蔽<input type="checkbox" id="ao" checked></label><label class="toggle" title="积水、窗玻璃、金属和玻璃瓶">光追反射<input type="checkbox" id="reflect" aria-describedby="reflectionMode" checked></label></div>
+    <div class="row option"><label class="toggle">环境声<input type="checkbox" id="ambient"></label><button id="screen" class="textbutton">切换全屏</button></div>
+  </section>
+  <details id="shortcuts"><summary>操作指南</summary>
+    <div class="row"><span><kbd>W A S D</kbd><kbd>Shift</kbd></span>移动 · 加速</div>
+    <div class="row"><span><kbd>←</kbd><kbd>→</kbd></span>左右环顾</div>
+    <div class="row"><span><kbd>Page Up</kbd><kbd>Page Down</kbd></span>向上看 · 向下看</div>
+    <div class="row"><span><kbd>F</kbd><kbd>E</kbd><kbd>Q</kbd></span>飞行开关 · 上升 · 下降</div>
+    <div class="row"><span><kbd>M</kbd><kbd id="mapKeys">0 – 9</kbd></span>地图 · 跳转地点</div>
+    <div class="row"><span><kbd>T</kbd><kbd>P</kbd><kbd>C</kbd></span>时段 · 暂停时间 · 天气</div>
+    <div class="row"><span><kbd>F3</kbd></span>帧率与渲染分辨率</div>
+    <div class="row"><span><kbd>B</kbd><kbd>K</kbd><kbd>H</kbd></span>声音 · 拍照 · 隐藏界面</div>
+    <div class="row"><span><kbd>Esc</kbd><kbd>Home</kbd></span>设置 · 回到起点</div>
+    <p>拖动画面也可环顾。移动端用左下摇杆行走，右侧滑动转向。</p>
+  </details>
+  <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
+</aside>
+<aside id="mapPanel" class="panel" role="dialog" aria-modal="true" aria-labelledby="mapTitle" hidden>
+  <div class="row"><h2 id="mapTitle">东风街区</h2><button class="close" aria-label="关闭"><svg><use href="#i-close"/></svg></button></div>
+  <div class="segment" id="mapMode" hidden><button id="nearby" class="selected">附近街巷</button><button id="journey">城乡远行</button></div>
+  <div id="atlas" hidden>
+    <canvas width="1080" height="550" id="countyMap" aria-label="城乡路线图，点选地图前往附近道路"></canvas>
+    <div id="stops"></div>
+  </div>
+  <div id="map">
+    <svg id="mapDrawing" aria-hidden="true"></svg>
+    <i id="pin"></i>
+  </div>
+  <small id="mapNote">红点是你的位置，点地名或按对应数字前往。</small>
+  <button class="primary resume">继续漫游 <svg><use href="#i-arrow"/></svg></button>
+</aside>
+<div id="lookHint" hidden>点击画面恢复环顾</div><div id="tips"></div><div id="toast" role="status"></div><div id="place"></div><div id="flash"></div>
+<div id="loading"><strong>夏日回声</strong><i></i><p>正在载入街巷…</p><button hidden>重新载入</button></div>
+<noscript>请在浏览器中启用 JavaScript 后打开。</noscript>
+<script src="./app.js?v=dd1a86d2" defer></script>
+</body><!--
+The MIT License
+
+Copyright © 2010-2025 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+
+Geometry material credits (Poly Haven, CC0):
+[
+ {
+  "name": "cracked_concrete_02",
+  "author": "Charlotte Baglioni"
+ },
+ {
+  "name": "asphalt_01",
+  "author": "Dario Barresi, Charlotte Baglioni"
+ },
+ {
+  "name": "concrete_pavement_02",
+  "author": "Charlotte Baglioni"
+ },
+ {
+  "name": "grey_plaster",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "worn_mossy_plasterwall",
+  "author": "Amal Kumar"
+ },
+ {
+  "name": "brick_wall_11",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "red_brick_03",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "dirty_concrete",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "leafy_grass",
+  "author": "Charlotte Baglioni"
+ },
+ {
+  "name": "bark_platanus",
+  "author": "Dimitrios Savva"
+ },
+ {
+  "name": "green_metal_rust",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "grey_roof_tiles_02",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "peeling_painted_wall",
+  "author": "Dimitrios Savva"
+ },
+ {
+  "name": "painted_metal_shutter",
+  "author": "Dario Barresi, Rico Cilliers, Charlotte Baglioni"
+ },
+ {
+  "name": "square_tiled_wall",
+  "author": "Charlotte Baglioni"
+ },
+ {
+  "name": "damaged_concrete_floor_02",
+  "author": "Rob Tuytel"
+ },
+ {
+  "name": "wood_table_worn",
+  "author": "Dimitrios Savva, Rico Cilliers"
+ },
+ {
+  "name": "wood_table_001",
+  "author": "Dimitrios Savva, Rico Cilliers"
+ }
+]
+Atmosphere and 3D procedural cloud volume generated locally.
+Moon: NASA SVS / Ernie Wright, NASA GSFC, Arizona State University, LRO WAC.
+https://polyhaven.com/license
+https://science.nasa.gov/svs/cgi-moon-kit/
+Procedural tree geometry. Shop shelves, poster motifs and interior texture art generated with the built-in image generation tool.
+-->
+</html>
