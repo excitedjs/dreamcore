@@ -16,6 +16,7 @@ export const ESTATE_LAYOUTS=Object.freeze([
   'gateSpine',     // 门卫院门居中+晾衣公告区
   'workUnitCourt', // 单位大院带乒乓球台与单车棚
 ])
+export const COURT_LANE=3.0
 
 const CIVIC_SHOP_SPECS=Object.freeze([
   {variant:0,institutionId:'post',displayName:'邮电局',plateId:'civicPost',shortLabel:'中国邮电'},
@@ -35,17 +36,23 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
   const stemName=stems[stemIdx]
 
   if(comp.kind==='estate'){
-    const layout=pick(cNode,ESTATE_LAYOUTS,'layout',0)
+    const {court}=comp
+    const nameIndex=court?(court.seed>>>0)%stems.length:stemIdx
+    const name=`${stems[nameIndex]}新村`
+    const plateId=`estate${nameIndex}`
+    const layout=court?ESTATE_LAYOUTS[(court.seed>>>8)%ESTATE_LAYOUTS.length]:pick(cNode,ESTATE_LAYOUTS,'layout',0)
     const gateZone=rec(child(cNode,'zone','gate',0))
     const courtZone=rec(child(cNode,'zone','courtyard',0))
     const serviceZone=rec(child(cNode,'zone','service',0))
 
-    // L10 Building slab (5 bays = 18.0 m x 9.4 m fits cleanly with rich Dongfeng courtyard in front!)
     const b0=rec(child(courtZone,'building',0))
-    const slots=5
-    const levels=3+Math.floor(unit(b0,'floors',0)*3) // 3..5 storeys
-    const depth=9.2+unit(b0,'depth',0)*0.6
-    const unitNum=bits(b0,'unitPlate',0)%24
+    const slots=court&&comp.w>=33.9?9:court&&comp.w>=25.9?7:5
+    const levels=court?3+(court.index+(court.seed>>>16))%3:3+Math.floor(unit(b0,'floors',0)*3)
+    const width=court?comp.w-2.04-unit(b0,'width',0)*.26:slots*3.6
+    const depth=court?Math.min(17.2,comp.d-6.79-unit(b0,'depth',0)*.20):9.2+unit(b0,'depth',0)*.6
+    const unitNum=court?court.index%64:bits(b0,'unitPlate',0)%24
+    const offset=(unit(b0,'offset',0)*2-1)*.16
+    const setback=1.07+unit(b0,'setback',0)*.31
 
     // L11 Wings -> L12 Floors -> L13 Households -> L14 Fixtures -> L15 Details/Wear (ALWAYS populated identically regardless of collectTrace!)
     const wings=[]
@@ -55,7 +62,7 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       for(let fl=0;fl<levels;fl++){
         const flNode=rec(child(wNode,'floor',fl))
         const units=[]
-        const baysPerWing=w===0?3:2
+        const baysPerWing=w===0?(slots+1)/2:(slots-1)/2
         for(let bay=0;bay<baysPerWing;bay++){
           const uNode=rec(child(flNode,'unit',w===0?'front':'rear',bay))
           const curtain=bits(uNode,'curtain',0)%9
@@ -63,7 +70,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
           const fixtures=[]
           for(const fRole of ['casement','grille','ac','rack']){
             const fNode=rec(child(uNode,'fixture',fRole,0))
-            const present=unit(fNode,'on',0)<(fRole==='casement'?1:fRole==='ac'?0.28:0.48)
+            const facadeFixture=!court||fl>0||(fRole!=='ac'&&fRole!=='rack')
+            const present=facadeFixture&&unit(fNode,'on',0)<(fRole==='casement'?1:fRole==='ac'?0.28:0.48)
             const details=[]
             if(present){
               for(const dRole of ['wear','prop']){
@@ -94,22 +102,33 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       bikes.push({id:bn.id,seed:bn.a,yaw:(unit(bn,'yaw',0)-0.5)*0.5,col:pick(bn,[0x243d3a,0x345854,0x453e36,0x50574b],'col',0)})
     }
 
+    const entry={standX:0,standZ:(comp.d??20.4)*.5+3.0,lookX:0,lookZ:4.0,lookY:3.2}
+    if(court?.gate)Object.assign(entry,{lookZ:comp.d*.5-2.2,lookY:2.8})
+    const hasBikeShed=unit(shedNode,'on',0)<0.82, hasBrickStores=unit(storeNode,'on',0)<0.68
+    const workZ=court?(setback+depth+.45-COURT_LANE-.19)*.5:0
+    const shedKind=!court||court.gate?null:
+      hasBikeShed&&(layout==='workUnitCourt'||court.index%3===1)?'bikes':
+      hasBrickStores&&court.index%3===2?'stores':null
+    const shed=shedKind?{
+      kind:shedKind,x:(court.index%2===0?-1:1)*comp.w*.25,z:workZ+.02,yaw:0,width:5.12,depth:1.76,
+    }:null
     return {
       kind:'estate',
       id:cNode.id,
-      institutionId:`estate/${cNode.a}`,
-      displayName:`${stemName}新村`,
-      plateId:`estate${stemIdx}`,
-      shortLabel:`${stemName}新村`,
+      institutionId:`estate/${court?.id??cNode.a}`,
+      displayName:name,
+      plateId,
+      shortLabel:name,
       family,
       cohortName:COHORT_NAMES[family],
       layout,
-      building:{id:b0.id,seed:b0.a,slots,levels,depth,unitNum,wings},
-      entry:{standX:0,standZ:(comp.d??20.4)*0.5+3.0,lookX:0,lookZ:4.0,lookY:3.2},
+      building:{id:b0.id,seed:b0.a,slots,width,levels,depth,unitNum,wings,...(court?{offset,setback}:{})},
+      entry,
       props:{
-        gate:{id:gateNode.id,seed:gateNode.a,plate:`estate${stemIdx}`,family},
-        hasBikeShed:unit(shedNode,'on',0)<0.82,
-        hasBrickStores:unit(storeNode,'on',0)<0.68,
+        gate:{id:gateNode.id,seed:court?.seed??gateNode.a,plate:plateId,family},
+        hasBikeShed,
+        hasBrickStores,
+        ...(court?{workZ,shed}:{}),
         hasWashStand:unit(washNode,'on',0)<0.78,
         hasYardScene:unit(chessNode,'on',0)<0.85,
         yardVariant:bits(chessNode,'var',0)%3,
@@ -126,7 +145,7 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     const prog=streetProgram(cNode.a)
     const frontZone=rec(child(cNode,'zone','frontage',0))
     const stallZone=rec(child(cNode,'zone','stalls',0))
-    // Two DISTINCT side-by-side 1990s highStreet shops matched STRICTLY to the street program / market theme!
+    // Distinct 1990s shops matched to the street program / market theme.
     // Never duplicate the same trade, never emit a second conflicting market name (marketSign='和平菜场') inside
     // a named bazaar arch ('向阳菜场'), and never put noodle/photo shops inside a 修理铺街!
     const marketPairs=[
@@ -174,9 +193,11 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     }
     const pool=programPools[prog.id]??programPools.neighborhood
     const shops=[]
-    // 2 tight shoulder-to-shoulder highStreet storefronts per 20 m Dongfeng lot (= 6 continuous storefronts per 72 m block!)
-    // with authentic Dongfeng organic depth stagger (+-0.45 m) & yaw micro-jitter (+-0.03 rad) like streets.js!
-    const shopCount=2
+    // Wider plots support three smaller rental fronts; leave room for their
+    // small rotation and the shared 0.22 m gaps at the plot edges.
+    const plotWidth=comp.w??19.8
+    const shopCount=plotWidth>=22.0?3:2
+    const availableWidth=plotWidth-1.1-0.22*(shopCount-1)
     const baseSlot=bits(frontZone,'slotBase',0)%pool.length
     const strideSlot=1+(bits(frontZone,'slotStep',0)%(pool.length-1))
     const usedSigns=new Set()
@@ -184,8 +205,9 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       const bNode=rec(child(frontZone,'building',s))
       const uNode=rec(child(bNode,'unit','shop',0))
       let t
-      if(comp.kind==='market'){
+      if(comp.kind==='market'&&s<2){
         t=marketPairs[bits(frontZone,'mp',0)%marketPairs.length][s]
+        usedSigns.add(t.sign)
       }else{
         let idx=(baseSlot+s*strideSlot)%pool.length
         while(usedSigns.has(pool[idx].sign))idx=(idx+1)%pool.length
@@ -197,7 +219,7 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       shops.push({
         id:bNode.id,
         seed:bNode.a,
-        width:comp.kind==='commerce'?(8.8+unit(bNode,'w',0)*0.9):(9.0+unit(bNode,'w',0)*0.8),
+        width:availableWidth/shopCount+(s-(shopCount-1)*0.5)*0.5*(unit(frontZone,'widthSkew',0)-0.5),
         levels:Math.min(4,Math.max(2,t.levels+(unit(bNode,'lv',0)<0.38?1:0))),
         style:t.style,
         sign:t.sign,
@@ -246,18 +268,32 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     }
   }
 
+  // Large campus zones carry stable, independently addressed semantic seeds down to L15.
+  const campusSeeds=()=>Object.fromEntries(['gate','yard','service'].map(role=>{
+    const zone=rec(child(cNode,'zone',role,0))
+    const building=rec(child(zone,'building',0))
+    const wing=rec(child(building,'wing',role,0))
+    const floor=rec(child(wing,'floor',0))
+    const unitNode=rec(child(floor,'unit',role,0))
+    const fixture=rec(child(unitNode,'fixture',role,0))
+    const detail=rec(child(fixture,'detail',role,0))
+    return [role,detail.a]
+  }))
+
   if(comp.kind==='hospital'){
     const bNode=rec(child(cNode,'building',0))
-    const large=false
+    const large=comp.large===true
+    const campus=large?campusSeeds():null
     return {
       kind:'hospital',
       id:cNode.id,
       institutionId:`hospital/${cNode.a}`,
-      displayName:`${comp.countyName}卫生院`,
-      plateId:'hospitalClinic',
-      shortLabel:'卫生院',
+      displayName:large?`${comp.countyName}人民医院`:`${comp.countyName}卫生院`,
+      plateId:large?'hospitalCounty':'hospitalClinic',
+      shortLabel:large?'人民医院':'卫生院',
       large,
-      entry:{standX:0,standZ:12.4,lookX:0,lookZ:0,lookY:4.2},
+      entry:large?{standX:0,standZ:25.5,lookX:0,lookZ:0,lookY:4.2}:{standX:0,standZ:12.4,lookX:0,lookZ:0,lookY:4.2},
+      ...(large?{campus}:{}),
       seed:bNode.a,
       trace,
     }
@@ -284,6 +320,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     const bNode=rec(child(cNode,'building',0))
     const yardZone=rec(child(cNode,'zone','playground',0))
     const central=unit(bNode,'central',0)<0.45
+    const large=comp.large===true
+    const campus=large?campusSeeds():null
     return {
       kind:'school',
       id:cNode.id,
@@ -291,10 +329,11 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       displayName:central?`${comp.countyName}中心小学`:`${comp.countyName}第一小学`,
       plateId:central?'schoolCentral':'schoolFirst',
       shortLabel:central?'中心小学':'第一小学',
-      large:false,
+      large,
       central,
-      // Aim directly at the centered schoolGate socket at local x=0, z=+11.8!
-      entry:{standX:0,standZ:16.2,lookX:0,lookZ:8.0,lookY:3.2},
+      // Aim at the entrance gate in local +Z.
+      entry:large?{standX:0,standZ:25.5,lookX:0,lookZ:20,lookY:3.2}:{standX:0,standZ:16.2,lookX:0,lookZ:8.0,lookY:3.2},
+      ...(large?{campus}:{}),
       seed:bNode.a,
       yardSeed:yardZone.a,
       trace,
@@ -320,6 +359,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
 
   if(comp.kind==='factory'){
     const bNode=rec(child(cNode,'building',0))
+    const large=comp.large===true
+    const campus=large?campusSeeds():null
     return {
       kind:'factory',
       id:cNode.id,
@@ -328,7 +369,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       displayName:'市第二棉纺织厂',
       plateId:'cotton',
       shortLabel:'市第二棉纺织厂',
-      entry:{standX:0,standZ:12.8,lookX:0,lookZ:0,lookY:4.0},
+      entry:large?{standX:0,standZ:25.5,lookX:0,lookZ:18,lookY:4.0}:{standX:0,standZ:12.8,lookX:0,lookZ:0,lookY:4.0},
+      ...(large?{large,campus}:{}),
       seed:bNode.a,
       family,
       trace,

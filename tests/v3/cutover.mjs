@@ -8,7 +8,7 @@ import {makeWorld} from '../../src/world/create-world.js'
 import {WindowBuilder} from '../../src/world/window.js'
 import {V3WindowBuilder} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
-import {v3AtlasFrame} from '../../src/app/atlas.js'
+import {v3AtlasFrame,v3FacilityStops} from '../../src/app/atlas.js'
 import {Walker} from '../../src/simulation/navigation.js'
 
 // 1. Schema 5 routing contract:
@@ -40,9 +40,9 @@ const digestAuthored=()=>{
 }
 const authoredBefore=digestAuthored()
 
-// 3. Multi-seed v3 default cutover verification: all 5 hero seeds load cleanly, 144 blocks, valid v3 tag,
+// 3. Multi-seed v3 default cutover verification: all 6 hero seeds load cleanly, 144 blocks, valid v3 tag,
 //    all landmarks supported & unobstructed, zero cross-contamination with legacy WindowBuilder!
-const SEEDS=[0,42,731,1998,2025]
+const SEEDS=[0,42,731,1998,2025,5435]
 let totalLandmarks=0
 for(const seed of SEEDS){
   const wb=new V3WindowBuilder(seed)
@@ -50,6 +50,8 @@ for(const seed of SEEDS){
   assert.equal(msg.gen,'v3',`Seed ${seed} message must carry gen='v3'`)
   assert.equal(msg.blocks.length,144,`Seed ${seed} must emit 144 window blocks`)
   assert.ok(msg.landmarks.length>=5,`Seed ${seed} expected >=5 landmarks, got ${msg.landmarks.length}`)
+  assert.match(msg.landmarks[0][0],/十字街$/)
+  assert.ok(msg.landmarks.some(([name])=>name.endsWith('新村院里')),`Seed ${seed} missing a courtyard walk`)
   const surfs=msg.blocks.filter(b=>b.tile?.support).map(b=>createSupportSampler(b.tile.support,b.x,b.z))
   const wk=new Walker({...msg,surfaces:surfs})
   for(let i=0;i<msg.landmarks.length;i++){
@@ -103,7 +105,9 @@ assert.equal(authoredAfter,authoredBefore,'Authored Dongfeng mutated after inter
 {
   const init=v3AtlasFrame(731,0,0,0,0,1080,550)
   assert.equal(init.stops.length,6)
-  for(const st of init.stops){
+  const facilities=v3FacilityStops(init)
+  assert.deepEqual(facilities.map(s=>s.code),['school','estate','factory','market','hospital','cinema'])
+  for(const st of [...init.stops,...facilities]){
     const fr=v3AtlasFrame(731,st.a,st.b,st.x,st.z,1080,550)
     const mx=fr.X(fr.curU), my=fr.Y(fr.curV)
     assert.ok(mx>=40&&mx<=1040&&my>=40&&my<=510,`Atlas marker out of bounds for stop '${st.code}': (${mx.toFixed(1)}, ${my.toFixed(1)})`)

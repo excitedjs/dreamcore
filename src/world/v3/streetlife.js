@@ -3,12 +3,12 @@
 // non-overlapping furniture reservations (>= 2.8 m), exact local grounding (finishedHeightAt),
 // globally deduplicated 30 m utility poles with EXACT rotated crossarm sockets shared across full & proxy LODs,
 // 4 unique overhead conductors (0 duplicates!), and v3-isolated grounded traffic lights!
-import {local,seeded,lod,box,flat,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
+import {local,seeded,lod,box,flat,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
 import {child,unit,bits} from './seed.js'
-import {toQ,fromQ,floorDiv} from './frame.js'
+import {toQ,fromQ} from './frame.js'
 import {valleyAxisV} from './watershed.js'
 import {roadAt,finishedHeightAt,SHELF_V,BACK_V} from './roads.js'
-import {countyPlan} from './county.js'
+import {townPlan} from './plan.js'
 import {compoundsInBounds} from './zoning.js'
 import {lamp,pole,bench,tuft} from '../props.js'
 import {busStop} from '../districts/street-furniture.js'
@@ -47,6 +47,23 @@ function v3TrafficLight(){
   }
 }
 
+// A parked, kickstand-supported roadster. Its compact footprint shares the
+// same reserved curbside space as a bench and stays off the carriageway.
+function curbBicycle(){
+  const dark=0x303934, metal=0x8e9388
+  for(const x of [-0.55,0.55]){
+    loop(x,0.35,0,0.34,0.025,0x292c29,true,12)
+    rod([x,0.35,-0.05],[x,0.35,0.05],0.03,metal,M.iron,4)
+  }
+  const a=[-0.55,0.35,0], b=[-0.18,0.82,0], c=[0.05,0.35,0], d=[0.39,0.78,0], e=[0.55,0.35,0]
+  for(const [p,q] of [[a,b],[b,c],[c,a],[b,d],[d,c],[d,e]])rod(p,q,0.025,dark,M.iron,4)
+  rod(d,[0.32,1.03,0],0.022,metal,M.iron,4)
+  rod([0.32,1.03,-0.16],[0.32,1.03,0.16],0.018,metal,M.iron,4)
+  box(-0.22,0.88,0,0.26,0.06,0.14,0x473e35,M.wood)
+  rod([-0.12,0.32,0],[0,0.01,0.14],0.015,metal,M.iron,4)
+  solid(0,0.48,0,1.55,0.95,0.34)
+}
+
 // Muted 1990s summer olive-green palettes calibrated to match vegetation/stand.js hero trees under FX.foliage translucency!
 const TREE_SPECIES={
   plane:{kind:0,tint:0x44622b,size:0.62,breadth:0.44,bark:0x6d5f4c},
@@ -57,15 +74,14 @@ const TREE_SPECIES={
 }
 const UP=[0,1,0]
 
-// Lush 3D-rolled feathery leaf-spray organic tree (ZERO cones, ZERO flat discs, ZERO winter sticks!).
-// Full LOD anchors 140+ overlapping 3D-rolled summer leaves tightly onto 9 branch nodes (primary in detail=0, secondary in lod(1)).
-// Proxy LOD uses 7 staggered multi-level deep olive-green 3D-rolled volumetric tufts (~58 tris total, matching hero trees seamlessly!).
+// The distant crown groups overlapping sprays at the ends of three forks.
+// Both levels share the same trunk dimensions, species and approximate spread.
 export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plane',height=null,spread=null}={}){
   const sp=TREE_SPECIES[species]??TREE_SPECIES.plane
   const isWillow=species==='willow', isPoplar=species==='poplar'
   seeded(seed,()=>local(lx,y,lz,rand(0,TAU),()=>{
     const h=height??(6.8+rand(0,2.2))
-    const r=(spread??(isPoplar?0.58:isWillow?1.08:0.96))*(2.0+h*0.18)
+    const r=(spread??(isPoplar?0.65:isWillow?1.18:1.16))*(2.0+h*0.18)
     const bark=vary(sp.bark,rand(0.9,1.1))
     const trunkTop=h*(isPoplar?0.42:0.46)
 
@@ -80,33 +96,38 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
     if(full)solid(0,1.2,0,0.42,2.4,0.42)
 
     if(!full){
-      // Volumetric multi-tier proxy (~38 tris): tapered trunk up into 5 irregular staggered deep-olive 3D-rolled leaf tufts!
-      for(let f=0;f<5;f++){
-        const tier=f/4 // Stagger from lower skirt (0.20) up to irregular apex (0.94) — breaks up any umbrella cap!
-        const az=f*2.39996+rand(-0.32,0.32)
-        const pitch=isWillow?rand(-0.72,-0.18):rand(-0.42,0.58)
-        const dir=vunit([Math.cos(az)*Math.cos(pitch),Math.sin(pitch),Math.sin(az)*Math.cos(pitch)])
-        const across=vunit(cross(UP,dir))
-        const norm=vunit(vadd(cross(dir,across),vmul(across,rand(-1.35,1.35))))
-        const len=r*rand(0.76,1.12)*(1.08-0.22*tier)
-        const cr=r*(0.12+0.36*(1-tier*0.65))*rand(0.75,1.15)
-        const cy=trunkTop+(h-trunkTop)*(0.18+0.74*tier+rand(-0.06,0.06))
-        const orig=[Math.cos(az+0.5)*cr-dir[0]*len*0.35,cy-dir[1]*len*0.35,Math.sin(az+0.5)*cr-dir[2]*len*0.35]
-        const tip=vadd(orig,vmul(dir,len))
-        const half=vmul(vunit(cross(norm,dir)),len*0.48)
-        const fold=vmul(norm,len*0.18)
-        const shade=(0.74+0.28*tier)*rand(0.88,1.08)
-        bladeLeaf(orig,tip,half,fold,vary(sp.tint,shade),isWillow?0.9:0.57,sp.kind)
+      // Three low boughs plus one overlapping upper crown. Every bough
+      // reaches the trunk even in the sparser silhouette seen across water.
+      for(let f=0;f<4;f++){
+        const az=f*TAU/3+rand(-.25,.25), upper=f===3
+        const cr=r*(upper?.08:rand(.40,.55)), radius=r*rand(.56,.72)
+        const x=Math.cos(az)*cr,z=Math.sin(az)*cr
+        const cy=upper?h*.87:h*rand(.64,.76)
+        const top=[x+radius*rand(-.22,.22),cy+h*(upper?.13:.16),z]
+        const base=[x,Math.max(2.7,cy-h*(isWillow?.29:.19)),z]
+        if(!upper)rod([0,trunkTop*.90,0],[x,cy,z],.082,bark,M.wood,3,.031,0,0,false)
+        const rim=[]
+        const n=upper?6:4
+        for(let i=0;i<n;i++){
+          const a=az+TAU*i/n, reach=radius*rand(.87,1.13)
+          rim.push([x+Math.cos(a)*reach,cy+rand(-.33,.33),z+Math.sin(a)*reach])
+        }
+        for(let i=0;i<n;i++){
+          const a=rim[i],b=rim[(i+1)%n]
+          triangle(top,b,a,vary(sp.tint,rand(.9,1.19)),M.moss,FX.leaf)
+          triangle(base,a,b,vary(sp.tint,rand(.66,.88)),M.moss,FX.leaf)
+        }
       }
       return
     }
 
-    // Full LOD: 4 forked primary limbs + 9 branch nodes emitting 135 tightly-anchored lush 3D-rolled olive summer leaves!
-    const nLimbs=4
+    // Connected, overlapping sprays extend across the crown rather than
+    // ending in isolated tufts. All foliage stays above pedestrian headroom.
+    const nLimbs=5
     const tips=[]
     for(let b=0;b<nLimbs;b++){
       const a=b*TAU/nLimbs+rand(-0.36,0.36)
-      const reach=r*rand(0.42,0.68), tipY=h*rand(0.62,0.90)
+      const reach=r*rand(0.48,0.73), tipY=h*rand(0.66,0.91)
       const mid=[Math.cos(a)*reach*0.48,trunkTop+(tipY-trunkTop)*0.46,Math.sin(a)*reach*0.48]
       const tip=[Math.cos(a)*reach,tipY,Math.sin(a)*reach]
       rod([0,trunkTop*0.86,0],mid,0.082,bark,M.bark,5,0.05)
@@ -118,20 +139,23 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
     for(let ti=0;ti<tips.length;ti++){
       const [rootPt,baseAz,tier]=tips[ti]
       for(let sIdx=0;sIdx<3;sIdx++){
-        const nLeaves=5
+        const nLeaves=24
         const emitShoot=()=>{
           const shootAz=baseAz+sIdx*2.15+rand(-0.48,0.48)
           const shootPitch=isWillow?rand(-0.82,-0.22):isPoplar?rand(0.12,0.62):rand(-0.26,0.46)
           const fwd=vunit([Math.cos(shootAz),shootPitch,Math.sin(shootAz)])
-          // Keep shoots tightly anchored onto each branch node (0.16..0.34*r) so leaves form a lush connected crown (no floating specks!)
-          const shootLen=r*rand(0.16,0.34)
+          const shootLen=r*rand(0.38,0.62)
+          const shootEnd=vadd(rootPt,vmul(fwd,shootLen))
+          shootEnd[1]=Math.max(2.85,shootEnd[1])
+          rod(rootPt,shootEnd,0.018,bark,M.bark,3,0.008)
           for(let j=0;j<nLeaves;j++){
             const t=0.05+0.95*(j/(nLeaves-1))
-            const orig=vadd(rootPt,vmul(fwd,shootLen*t))
+            const orig=rootPt.map((v,i)=>v+(shootEnd[i]-v)*t)
             const la=shootAz+(j%2?-1:1)*rand(0.55,1.85)
             const dir=vunit([Math.cos(la),rand(-0.68,0.62)+(isWillow?-1.10:0.06),Math.sin(la)])
-            const len=sp.size*rand(0.82,1.32)*(1.08-0.16*t)
+            const len=sp.size*rand(0.75,1.16)*(1.08-0.16*t)
             const tip=vadd(orig,vmul(dir,len))
+            tip[1]=Math.max(2.65,tip[1])
             const across=vunit(cross(UP,dir))
             const norm=vunit(vadd(cross(dir,across),vmul(across,rand(-1.25,1.25))))
             const half=vmul(vunit(cross(norm,dir)),len*sp.breadth)
@@ -140,7 +164,7 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
             bladeLeaf(orig,tip,half,fold,vary(sp.tint,shade),isWillow?0.95:0.57,sp.kind)
           }
         }
-        if(sIdx>=1)lod(1,emitShoot)
+        if(sIdx>=2)lod(1,emitShoot)
         else emitShoot()
       }
     }
@@ -165,9 +189,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
   // Check whether a sidewalk coordinate (u, v) falls inside ANY compound entrance / landmark sightline corridor!
   const blocksSightlineIn=(u,v,list)=>{
     for(const c of list){
-      const fv=c.faceV??1
-      const frontV=c.sv+fv*(c.d*0.5)
-      if(Math.abs(u-c.su)<5.2&&Math.abs(v-(frontV+fv*4.2))<6.8)return true
+      if(c.court&&!c.court.gate)continue
+      const fu=c.faceU??0, fv=c.faceV??(fu?0:1)
+      const du=u-c.su,dv=v-c.sv
+      const along=du*fv-dv*fu, forward=du*fu+dv*fv
+      if(Math.abs(along)<5.2&&Math.abs(forward-(c.d*0.5+4.2))<6.8)return true
     }
     return false
   }
@@ -193,21 +219,38 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
   }
 
   for(const rib of ribbons){
+    if(rib.axis==='cross'&&rib.pts.length>=2){
+      const first=rib.pts[0], last=rib.pts[rib.pts.length-1]
+      const lo=Math.min(first.v,last.v), hi=Math.max(first.v,last.v), u=first.u
+      for(let n=Math.ceil((lo+3)/22);n*22<hi-3;n++){
+        const v=n*22
+        // Require the same cross street on both sides of the station, so a
+        // tree never occupies an intersection or the end of the road.
+        if(roadAt(root,u,v-6).id!==rib.id||roadAt(root,u,v+6).id!==rib.id)continue
+        const node=child(streetNode,'crossTree',Math.round(u*1024),n)
+        const side=bits(node,'side',0)%2?1:-1
+        const tu=u+side*((first.halfW??2.8)+0.9)
+        const o=ownsPt(tu,v)
+        if(!o||!tryReserve(tu,v,1.35))continue
+        const species=['plane','camphor','pagoda'][bits(node,'species',0)%3]
+        emitOrganicTree(o.lx,finishedHeightAt(root,tu,v)-0.02,o.lz,node.a,full,{whitewash:true,species})
+      }
+      continue
+    }
     const isEW=rib.axis==='ew', isBack=rib.axis==='back'
     if(!isEW&&!isBack)continue
     const rowJ=Number(rib.id.split('/')[isEW?2:3])
     if(!Number.isFinite(rowJ))continue
-    const offsetV=isEW?SHELF_V:BACK_V
+    const offsetV=isEW?SHELF_V:(rib.offsetV??BACK_V)
     const uMinRib=Math.min(rib.pts[0].u,rib.pts[rib.pts.length-1].u)
     const uMaxRib=Math.max(rib.pts[0].u,rib.pts[rib.pts.length-1].u)
 
     const isUrbanAt=u=>{
-      const k=floorDiv(Math.floor(u),P)
-      for(let kk=k-1;kk<=k+1;kk++){
-        const c=countyPlan(root,kk,rowJ)
-        if(Math.abs(u-c.seatU)<=c.coreRadiusU-4)return true
-      }
-      return false
+      // Back ribbons are emitted only for planned urban streets; their new
+      // extents need not coincide with the older county core radius.
+      if(isBack)return true
+      const main=townPlan(root,Math.round(u/P),rowJ).streets.find(s=>s.v===SHELF_V)
+      return !!main&&u>=main.lo&&u<=main.hi
     }
     const nearJunc=(u,side)=>{
       if(!rib.juncs)return false
@@ -292,14 +335,28 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     // proxy and full street trees reserve the EXACT SAME spots (zero LOD tree pop-in/mismatch!).
     const tlSpots=[], lampSpots=[], busSpots=[], benchSpots=[]
     if(isEW&&rib.juncs){
+      const seenSignals=new Set()
       for(const jn of rib.juncs){
         if(jn.hw!==2.8)continue
-        const tu=jn.u+4.6
-        if(tu<uMinRib+1||tu>uMaxRib-1||!isUrbanAt(tu))continue
-        const ef=ewFrame(rowJ,tu,SHELF_V)
-        const tv=ef.v+ef.nv*(4.2+0.96), tU=ef.u+ef.nx*(4.2+0.96)
-        const o=ownsPt(tU,tv)
-        if(o&&tryReserve(tU,tv,1.6))tlSpots.push({tU,tv,o,ef})
+        const key=Math.round(jn.u*1024)
+        if(seenSignals.has(key))continue
+        seenSignals.add(key)
+        for(const side of [-1,1]){
+          for(const distance of [5.5,7,8.5,10,12,14]){
+            const tu=jn.u+side*distance
+            if(tu<uMinRib+1||tu>uMaxRib-1||!isUrbanAt(tu))continue
+            const ef=ewFrame(rowJ,tu,SHELF_V)
+            const tv=ef.v+side*ef.nv*(4.2+1.02), tU=ef.u+side*ef.nx*(4.2+1.02)
+            // Select before tile ownership so adjacent tiles make the same choice.
+            const rd=roadAt(root,tU,tv)
+            if(rd.kind!=='none'&&rd.dist<rd.halfW+0.75)continue
+            if(blocksSightlineIn(tU,tv,nearCompounds))continue
+            const o=ownsPt(tU,tv)
+            if(!tryReserve(tU,tv,1.6))continue
+            if(o)tlSpots.push({tU,tv,o,ef,side})
+            break
+          }
+        }
       }
     }
     const s0=Math.floor(uMinRib/18), s1=Math.ceil(uMaxRib/18)
@@ -314,13 +371,13 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         const o=ownsPt(lu,lv)
         if(o&&tryReserve(lu,lv,1.4))lampSpots.push({sIdx,lu,lv,o,ef,lampSide})
       }
-      const dNode=child(streetNode,'curb',rowJ,sIdx,isEW?0:1)
+      const dNode=child(streetNode,'curb',rowJ,sIdx,isEW?0:Math.round(offsetV*1024))
       if(isEW&&Math.abs(sIdx)%4===2&&u-5>=uMinRib+1&&!nearJunc(u-5,-1)){
         const efB=ewFrame(rowJ,u-5,SHELF_V)
         const bu=efB.u-efB.nx*(hw+1.05), bv=efB.v-efB.nv*(hw+1.05)
         const o=ownsPt(bu,bv)
         if(o&&tryReserve(bu,bv,2.2))busSpots.push({dNode,bu,bv,o,efB})
-      }else if(unit(dNode,'bench',0)<0.22&&u+5<=uMaxRib-1&&!nearJunc(u+5,-1)){
+      }else if(unit(dNode,'bench',0)<0.36&&u+5<=uMaxRib-1&&!nearJunc(u+5,-1)){
         const efB=ewFrame(rowJ,u+5,offsetV)
         const bu=efB.u-efB.nx*(hw+0.95), bv=efB.v-efB.nv*(hw+0.95)
         const o=ownsPt(bu,bv)
@@ -330,30 +387,94 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
 
     // 4. Continuous 1990s Whitewashed-Trunk Urban Street Trees (涂白行道树) matching identically in BOTH full & proxy!
     // Sightline clearance is enforced inside tryReserve() for ALL street trees, poles, lamps, benches & bus stops!
-    const t0=Math.floor(uMinRib/16), t1=Math.ceil(uMaxRib/16)
+    const treeStep=isEW?12:16
+    const t0=Math.floor(uMinRib/treeStep), t1=Math.ceil(uMaxRib/treeStep)
     for(let tIdx=t0;tIdx<=t1;tIdx++){
-      const u=tIdx*16+4
+      const u=tIdx*treeStep+4
       if(u<uMinRib+1||u>uMaxRib-1||!isUrbanAt(u))continue
       const ef=ewFrame(rowJ,u,offsetV)
       const hw=isEW?4.2:2.6
-      for(const side of (isEW?[-1,1]:[-1])){
+      for(const side of [-1,1]){
         if(nearJunc(u,side))continue
         const tu=ef.u+side*ef.nx*(hw+0.88), tv=ef.v+side*ef.nv*(hw+0.88)
         const o=ownsPt(tu,tv)
         if(!o||!tryReserve(tu,tv,1.35))continue
         const ty=finishedHeightAt(root,tu,tv)
-        const tNode=child(streetNode,'stree',rowJ,tIdx,side>0?1:0,isEW?0:1)
-        emitStreetTree(o.lx,ty-0.02,o.lz,tNode.a,full)
+        const tNode=child(streetNode,'stree',rowJ,tIdx,side>0?1:0,isEW?0:Math.round(offsetV*1024))
+        const species=['plane','camphor','pagoda'][bits(tNode,'species',0)%3]
+        emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,species})
       }
     }
 
     if(!full)continue
 
+    // Painted markings follow the curved road and are owned by their tile.
+    // Small pieces conform to the finished road height on sloping approaches.
+    const paintAt=(u,normalOffset,w,d)=>{
+      for(const part of [-1,0,1]){
+        const ef=ewFrame(rowJ,u+part*d/3,offsetV)
+        const pu=ef.u+ef.nx*normalOffset, pv=ef.v+ef.nv*normalOffset
+        const rd=roadAt(root,pu,pv)
+        if(rd.kind==='none'||rd.dist>rd.halfW-0.35)continue
+        const o=ownsPt(pu,pv)
+        if(!o)continue
+        const [tx,tz]=frame.vecToDisplay(ef.tx,ef.tz)
+        local(o.lx,finishedHeightAt(root,pu,pv)+0.025,o.lz,Math.atan2(tx,tz),()=>flat(0,0,0,w,d/3+0.01,0xd4d0bb,M.paint))
+      }
+    }
+    if(isEW){
+      for(let n=Math.ceil((uMinRib+2)/10);n*10<uMaxRib-2;n++){
+        const u=n*10
+        if(isUrbanAt(u)&&!nearJunc(u,1)&&!nearJunc(u,-1))paintAt(u,0,0.12,2.4)
+      }
+    }
+    if(rib.juncs){
+      const seenCrossings=new Set()
+      const seenMouths=new Set()
+      for(const jn of rib.juncs){
+        if(jn.hw!==2.8)continue
+        const key=Math.round(jn.u*1024)
+        if(!seenCrossings.has(key)){
+          seenCrossings.add(key)
+          for(const approach of [-1,1]){
+            const u=jn.u+approach*5.2
+            if(u<uMinRib+0.5||u>uMaxRib-0.5||!isUrbanAt(u))continue
+            const count=isEW?11:7, step=isEW?0.68:0.64
+            for(let i=0;i<count;i++)paintAt(u,(i-(count-1)/2)*step,0.38,2.35)
+          }
+        }
+        // At each actual cross-street mouth, paint bars parallel to its
+        // north-south traffic. Road identity and both ends must agree, so
+        // clipped segments and absent branches never acquire stray paint.
+        const side=isBack?jn.backSide:jn.side
+        const center=ewFrame(rowJ,jn.u,offsetV)
+        const hw=isEW?4.2:2.6
+        for(const s of (side===0?[-1,1]:[side])){
+          if(s!==1&&s!==-1)continue
+          const mouthKey=`${key}/${s}`
+          if(seenMouths.has(mouthKey))continue
+          seenMouths.add(mouthKey)
+          const v=center.v+s*(hw+3.15)
+          for(let i=-4;i<=4;i++){
+            const u=jn.u+i*0.55
+            const a=roadAt(root,u,v-1.05), b=roadAt(root,u,v+1.05)
+            if(!a.id?.startsWith('urban/cross/')||a.id!==b.id||a.dist>a.halfW-0.22||b.dist>b.halfW-0.22)continue
+            const [tx,tz]=frame.vecToDisplay(0,1)
+            for(const part of [-1,0,1]){
+              const pv=v+part*0.7, o=ownsPt(u,pv)
+              if(!o)continue
+              local(o.lx,finishedHeightAt(root,u,pv)+0.025,o.lz,Math.atan2(tx,tz),()=>flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint))
+            }
+          }
+        }
+      }
+    }
+
     // 2. Traffic Lights (pre-reserved above!)
-    for(const {tU,tv,o,ef} of tlSpots){
+    for(const {tU,tv,o,ef,side} of tlSpots){
       const ty=finishedHeightAt(root,tU,tv)
       const [txD,tzD]=frame.vecToDisplay(ef.tx,ef.tz)
-      local(o.lx,ty-0.06,o.lz,Math.atan2(txD,tzD),()=>v3TrafficLight())
+      local(o.lx,ty-0.06,o.lz,Math.atan2(txD,tzD)+(side<0?Math.PI:0),()=>v3TrafficLight())
     }
 
     // 3. Street Lamps, Bus Stops, Benches, Storm Drains, Manholes & Curb Tufts!
@@ -377,7 +498,10 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     for(const {dNode,bu,bv,o,efB} of benchSpots){
       const by=finishedHeightAt(root,bu,bv)
       const [nxD,nzD]=frame.vecToDisplay(efB.nx,efB.nv)
-      local(o.lx,by-0.04,o.lz,Math.atan2(nxD,nzD),()=>seeded(dNode.a,()=>bench(0,0,0)))
+      local(o.lx,by-0.04,o.lz,Math.atan2(nxD,nzD),()=>{
+        if(unit(dNode,'bike',0)<0.32)curbBicycle()
+        else seeded(dNode.a,()=>bench(0,0,0))
+      })
     }
     for(let sIdx=s0;sIdx<=s1;sIdx++){
       const u=sIdx*18+9

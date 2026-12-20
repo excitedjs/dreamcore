@@ -25,7 +25,7 @@ export function countyNode(root,k,j){
   return child(basinNode(root,k,j),'county',k,j)
 }
 
-// Evaluate and select the dry-shelf county seat for basin (k, j) in bounded O(1) work (<= 16 candidates).
+// Evaluate and select the dry-shelf county seat for basin (k, j) in bounded O(1) work (8 candidates).
 export function countyPlan(root,k,j){
   const ck=`${root.id}/${k}/${j}`
   const hit=countyCache.get(ck)
@@ -42,24 +42,29 @@ export function countyPlan(root,k,j){
   const fallbackU=k*P
   const fallbackV=valleyAxisV(root,j,fallbackU)+120
 
-  // Score up to 8 candidate seats along the dry shelf U in [k*P - 180, k*P + 180], V offset in [+108, +144].
+  // Sites lie on the trunk, leaving space east of town for both pass roads.
   let best={u:fallbackU,v:fallbackV,score:Infinity,sample:slopeAt(root,fallbackU,fallbackV),isFallback:true}
+  const surveyed=new Set()
   for(let idx=0;idx<8;idx++){
-    const du=idx===0?0:Math.round((unit(cn,'seatU',idx)*2-1)*144/12)*12
-    const dvOff=idx===0?120:108+Math.floor(unit(cn,'seatV',idx)*4)*12 // 108, 120, 132, 144
+    const du=idx===0?0:Math.round(unit(cn,'seatU',idx)*7)*12-72
+    // Repeated candidates cannot beat the earlier index. Stop surveying
+    // as soon as the distance penalty or a sampled slope exceeds the best.
+    const penalty=Math.abs(du)*0.002+idx*0.0001
+    if(surveyed.has(du)||penalty>=best.score)continue
+    surveyed.add(du)
     const u=k*P+du
-    const v=valleyAxisV(root,j,u)+dvOff
-    const s=slopeAt(root,u,v)
-    if(s.wet||s.bedY<s.floodY+0.65||s.grad12>0.09)continue
+    const v=valleyAxisV(root,j,u)+120
+    const s=idx===0?best.sample:slopeAt(root,u,v)
+    if(s.wet||s.bedY<s.floodY+0.65||s.grad12>0.09||s.grad12*100+penalty>=best.score)continue
     // Verify 4 surrounding 36 m corners are dry and gentle.
     let ok=true, maxG=s.grad12
     for(const [ou,ov] of [[-36,-36],[36,-36],[-36,36],[36,36]]){
       const c=slopeAt(root,u+ou,v+ov)
-      if(c.wet||c.bedY<c.floodY+0.4||c.grad12>0.12){ok=false;break}
+      if(c.wet||c.bedY<c.floodY+0.4||c.grad12>0.12||c.grad12*100+penalty>=best.score){ok=false;break}
       if(c.grad12>maxG)maxG=c.grad12
     }
     if(!ok)continue
-    const score=maxG*100+Math.abs(dvOff-120)*0.08+Math.abs(du)*0.002+idx*0.0001
+    const score=maxG*100+penalty
     if(score<best.score)best={u,v,score,sample:s,isFallback:idx===0}
   }
 
@@ -85,9 +90,6 @@ export function countyPlan(root,k,j){
     lakeU:prof.lakeU,
     saddleNorthU,
     saddleSouthU,
-    // Urban core ellipse along dry shelf: ~260 m along valley U, ~130 m across V.
-    coreRadiusU:126+Math.floor(unit(cn,'radU',0)*54),
-    coreRadiusV:68+Math.floor(unit(cn,'radV',0)*28),
   })
 
   if(countyCache.size>=256)countyCache.delete(countyCache.keys().next().value)

@@ -1,11 +1,12 @@
 import {browserTest} from '../tools/browser.mjs'
-import {v3AtlasFrame} from '../src/app/atlas.js'
+import {v3AtlasFrame,v3FacilityStops} from '../src/app/atlas.js'
 import {journeys} from '../src/world/journeys.js'
 import assert from 'node:assert/strict'
 
 const seed=731
 await browserTest(async p=>{
-  // 1. Default Phase 4 v3 regional atlas travel (#seed=731): verify all 6 v3 stops (including bridge & prev),
+  // 1. Default Phase 4 v3 regional atlas travel (#seed=731): verify the six
+  //    regional stops and actual home-county facility stops (including bridge & prev),
   //    dynamic atlas marker framing inside 1080x550, direct chart click, and Home return with 0 GL errors!
   await p.goto(p.url().split('#')[0]+'#seed='+seed)
   await p.reload()
@@ -17,11 +18,15 @@ await browserTest(async p=>{
     return {a:t.a,b:t.b,x:w.x,z:w.z,gen:t.gen,level:w.floorY,delta:Math.hypot(x-w.x,z-w.z),
       gl:v.r.getContext().getError(),epoch:performance.timeOrigin}
   })
-  const v3Stops=v3AtlasFrame(seed,0,0,0,0,1080,550).stops
+  const initial=v3AtlasFrame(seed,0,0,0,0,1080,550)
+  const facilities=v3FacilityStops(initial)
+  assert.deepEqual(facilities.map(s=>s.code),['school','estate','factory','market','hospital','cinema'])
+  const v3Stops=[...initial.stops,...facilities]
   for(const dest of v3Stops){
     await p.keyboard.press('KeyM')
     await p.click('#journey')
-    assert.equal(await p.locator('[data-stop]').count(),v3Stops.length)
+    await p.waitForFunction(n=>document.querySelectorAll('#stops [data-stop]').length===n,v3Stops.length,{timeout:30000})
+    assert.deepEqual(await p.locator('#stops [data-stop]').evaluateAll(nodes=>nodes.map(node=>node.dataset.stop)),v3Stops.map(stop=>stop.code))
     await p.click('[data-stop="'+dest.code+'"]')
     await p.waitForFunction(()=>!__tour.stream.destination,null,{timeout:30000})
     const pos=await position()

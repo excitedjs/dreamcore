@@ -10,12 +10,57 @@ import {toQ,fromQ} from '../../src/world/v3/frame.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
 import {emitEstateCompound} from '../../src/world/v3/programs/estate.js'
 import {emitCommerceCompound} from '../../src/world/v3/programs/commerce.js'
-import {emitCivicCompound} from '../../src/world/v3/programs/civic.js'
+import {emitCivicCompound,hamletCottageLayouts} from '../../src/world/v3/programs/civic.js'
 import {COMPOUNDS,compoundsInBounds,isUrbanPavedAt} from '../../src/world/v3/zoning.js'
+import {townPlan} from '../../src/world/v3/plan.js'
+import {valleyAxisV,watershedAt} from '../../src/world/v3/watershed.js'
+import {roadAt} from '../../src/world/v3/roads.js'
 import {plateUV} from '../../src/world/plates.js'
 
 const root=world(731)
 const survey=createSurvey(731,root)
+
+// Search the actual seat plan rather than assuming a particular tile owns a site.
+function findCompound(kind,predicate=()=>true){
+  for(let seed=0;seed<24;seed++){
+    const r=world(seed), sv=createSurvey(seed,r)
+    const h=sv.home
+    const c=compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)
+      .find(c=>c.kind===kind&&predicate(c))
+    if(c)return {seed,sv,c}
+  }
+  assert.fail(`Missing ${kind} fixture matching requested layout`)
+}
+function location(sv,c,x=0,z=0){
+  const [xq,zq]=sv.frame.pointToDisplay(toQ(c.su),toQ(c.sv))
+  const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+  return [fromQ(xq)+fz*x+fx*z,fromQ(zq)-fx*x+fz*z]
+}
+function owner(sv,c){
+  const [x,z]=location(sv,c)
+  return [Math.floor(x/36),Math.floor(z/36)]
+}
+function roadAtDisplay(sv,x,z){
+  const [u,v]=sv.frame.pointToSurvey(toQ(x),toQ(z))
+  return roadAt(sv.root,fromQ(u),fromQ(v))
+}
+// Sample a through crossing or the missing arm of a planned T junction.
+function trunkProbe(seed,crossing){
+  const r=world(seed),sv=createSurvey(seed,r),plan=townPlan(r,0,0)
+  const crosses=plan.crossings.filter(c=>c.from===120||c.to===120)
+  const mouths=[...new Set(crosses.map(c=>c.u))].sort((a,b)=>a-b)
+  const mouth=mouths.find(u=>{
+    const at=crosses.filter(c=>c.u===u)
+    return crossing?at.some(c=>c.from===120)&&at.some(c=>c.to===120):at.length===1
+  })
+  assert.notEqual(mouth,undefined,`Seed ${seed} lacks ${crossing?'through':'T'} junction fixture`)
+  const arm=crosses.find(c=>c.u===mouth)
+  const u=mouth+1.23
+  const v=valleyAxisV(r,0,u)+120+(crossing?.31:arm.from===120?-.31:.31)
+  const [xq,zq]=sv.frame.pointToDisplay(toQ(u),toQ(v)),x=fromQ(xq),z=fromQ(zq)
+  const ti=Math.floor(x/36),tj=Math.floor(z/36)
+  return {sv,ti,tj,lx:x-(ti*36+18),lz:z-(tj*36+18)}
+}
 
 // 1. Assemble ALL 10 compound kinds in BOTH full and proxy LOD across all 4 rotations!
 for(const kind of COMPOUNDS){
@@ -62,7 +107,42 @@ const budgetTiles=[
   [42,0,0],[42,-1,0],[2025,0,0],
   [268,0,1],[103,0,-3],[244,-2,-3],[93,-1,2],[254,1,-1],[207,1,0],
 ]
+// Add dense owner tiles and large civic sites discovered from each actual plan.
+for(const seed of [0,42,731]){
+  const r=world(seed),sv=createSurvey(seed,r),h=sv.home
+  const cs=compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)
+  const counts=new Map()
+  for(const c of cs){
+    const [i,j]=owner(sv,c),key=`${i},${j}`
+    counts.set(key,(counts.get(key)??0)+1)
+    if(c.large&&['school','hospital','factory'].includes(c.kind))budgetTiles.push([seed,i,j])
+  }
+  const busiest=[...counts].sort((a,b)=>b[1]-a[1])[0]
+  assert.ok(busiest&&busiest[1]>=4,`Seed ${seed} lacks a four-compound tile`)
+  budgetTiles.push([seed,...busiest[0].split(',').map(Number)])
+}
+// Exercise market and park in dense four-owner tiles, not merely whatever
+// happened to occupy the historical worst-case tile coordinates.
+for(const kind of ['market','park']){
+  let found=false
+  for(let seed=0;seed<24&&!found;seed++){
+    const r=world(seed),sv=createSurvey(seed,r),h=sv.home,byTile=new Map()
+    for(const c of compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)){
+      const [i,j]=owner(sv,c),key=`${i},${j}`
+      if(!byTile.has(key))byTile.set(key,[])
+      byTile.get(key).push(c.kind)
+    }
+    for(const [key,kinds] of byTile)if(kinds.length>=4&&kinds.includes(kind)){
+      budgetTiles.push([seed,...key.split(',').map(Number)]);found=true;break
+    }
+  }
+  assert.ok(found,`Expected a four-compound tile containing ${kind}`)
+}
+const seenBudget=new Set()
 for(const [seed,i,j] of budgetTiles){
+  const tileKey=`${seed}:${i},${j}`
+  if(seenBudget.has(tileKey))continue
+  seenBudget.add(tileKey)
   const sv=createSurvey(seed,world(seed))
   const pt=compileV3Tile(sv,i,j,false)
   assert.equal(pt.tile.meshes.length,1,`Phase 3 proxy (${seed}:${i},${j}) must merge to 1 mesh`)
@@ -91,13 +171,14 @@ for(const [seed,i,j] of budgetTiles){
 assert.ok(totalLights>0,'Expected Dongfeng streetlife & compound lights in urban core!')
 
 // 3. Real adversarial regressions (actually checking full-ring compounds, school gallery, curbs, wires, drains & signage!):
-let checkedCompounds=0
+let checkedCompounds=0, checkedCourtGates=0, checkedCourtPassages=0
 for(const sd of [4,16,42,51,731]){
   const wb=new V3WindowBuilder(sd)
   const msg=wb.build(0,0,[],{needRays:false}).message
   const surfs=[]
   for(const b of msg.blocks)if(b.tile?.support)surfs.push(createSupportSampler(b.tile.support,b.x,b.z))
   const wk=new Walker({...msg,surfaces:surfs})
+  const recentered=new Map()
   const sv=wb.survey
   const cs=compoundsInBounds(sv.root,sv.home.seatU-140,sv.home.seatU+140,sv.home.seatV-140,sv.home.seatV+140)
   for(const c of cs){
@@ -111,38 +192,49 @@ for(const sd of [4,16,42,51,731]){
     const px=dx+fx*zLoc, pz=dz+fz*zLoc
     const fy=wk.floor(px,pz,Infinity)
     assert.ok(Number.isFinite(fy)&&fy>=c.padY-0.02&&fy<=c.padY+0.55,`Seed ${sd} ${c.kind} terrace foot sink: padY=${c.padY} vs fy=${fy}`)
-    const gZ=c.kind==='estate'?(c.d*0.5-1.2):c.kind==='school'?11.8:c.kind==='cinema'?9.2:c.kind==='hospital'?5.2:c.kind==='civicShop'?4.8:c.kind==='commerce'?7.8:6.0
-    const gx=dx+fx*gZ, gz=dz+fz*gZ
-    const gfy=wk.floor(gx,gz,Infinity)
-    const [grx,,grz]=wk.resolve(gx,gz,gfy)
-    assert.ok(Math.hypot(grx-gx,grz-gz)<=0.05,`Seed ${sd} ${c.kind} gate/threshold blocked: disp=${Math.hypot(grx-gx,grz-gz)}`)
+    const gZ=c.large&&['school','hospital','factory'].includes(c.kind)?21.8:c.kind==='estate'?(c.d*0.5-1.2):c.kind==='school'?11.8:c.kind==='cinema'?9.2:c.kind==='hospital'?5.2:c.kind==='civicShop'?4.8:c.kind==='commerce'?7.8:6.0
+    let probes=[[0,gZ,'gate/threshold']]
+    if(c.court){
+      const b=buildCompoundSpec(c).building
+      probes=[[b.offset,b.setback+(b.depth-c.d)*.5,'slab passage']]
+      checkedCourtPassages++
+      if(c.court.gate){probes.push([0,c.d*.5-.17,'court gate']);checkedCourtGates++}
+    }
+    for(const [x,z,label] of probes){
+      const gx=dx+fz*x+fx*z, gz=dz-fx*x+fz*z
+      // Walker clamps to the current window; recenter a probe near its edge.
+      let testWk=wk, qx=gx, qz=gz
+      if(Math.abs(gx)>68||Math.abs(gz)>68){
+        const key=`${ta},${tb}`
+        if(!recentered.has(key)){
+          const m=wb.build(ta,tb,[],{needRays:false}).message
+          const surfaces=m.blocks.filter(b=>b.tile?.support).map(b=>createSupportSampler(b.tile.support,b.x,b.z))
+          recentered.set(key,new Walker({...m,surfaces}))
+        }
+        testWk=recentered.get(key); qx-=ta*36; qz-=tb*36
+      }
+      const gfy=testWk.floor(qx,qz,Infinity)
+      const [grx,,grz]=testWk.resolve(qx,qz,gfy)
+      assert.ok(Math.hypot(grx-qx,grz-qz)<=0.05,`Seed ${sd} ${c.kind} ${label} blocked: disp=${Math.hypot(grx-qx,grz-qz)}`)
+    }
   }
 }
 assert.ok(checkedCompounds>=40,`Dense urban layout expected >=40 checked interior compounds across 5 seeds, got ${checkedCompounds}`)
+assert.ok(checkedCourtGates>0&&checkedCourtPassages>0,'Expected real shared-court gate and passage fixtures')
 
-// Dynamic school teaching gallery check: gallery stays completely clear of collision!
-{
-  let checkedGallery=0
-  for(let sd=0;sd<24&&!checkedGallery;sd++){
-    const r=world(sd), sv=createSurvey(sd,r)
-    const cs=compoundsInBounds(r,sv.home.seatU-180,sv.home.seatU+180,sv.home.seatV-120,sv.home.seatV+120)
-    const sc=cs.find(c=>c.kind==='school')
-    if(!sc)continue
-    const [dxQ,dzQ]=sv.frame.pointToDisplay(toQ(sc.su),toQ(sc.sv))
-    const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
-    const wb=new V3WindowBuilder(sd)
-    const msg=wb.build(ti,tj,[],{needRays:false}).message
-    const surfs=[]
-    for(const b of msg.blocks)if(b.tile?.support)surfs.push(createSupportSampler(b.tile.support,b.x,b.z))
-    const wk=new Walker({...msg,surfaces:surfs})
-    const [fx,fz]=sv.frame.vecToDisplay(sc.faceU,sc.faceV)
-    const gx=fromQ(dxQ)+fx*(-6.6+4.2)-ti*36, gz=fromQ(dzQ)+fz*(-6.6+4.2)-tj*36
-    const fy=wk.floor(gx,gz,Infinity)
-    const [rx,,rz]=wk.resolve(gx,gz,fy)
-    assert.ok(Math.hypot(rx-gx,rz-gz)<0.01,`Seed ${sd} school gallery collision push: ${Math.hypot(rx-gx,rz-gz)}`)
-    checkedGallery++
-  }
-  assert.ok(checkedGallery>0)
+// Sample the actual ground-floor teaching corridor in both campus sizes.
+for(const large of [false,true]){
+  const {seed,sv,c}=findCompound('school',c=>!!c.large===large)
+  const [ti,tj]=owner(sv,c), wb=new V3WindowBuilder(seed)
+  const msg=wb.build(ti,tj,[],{needRays:false}).message
+  const surfs=msg.blocks.filter(b=>b.tile?.support).map(b=>createSupportSampler(b.tile.support,b.x,b.z))
+  const wk=new Walker({...msg,surfaces:surfs})
+  // Center of an unobstructed bay: school building offset plus gallery midpoint.
+  const [wx,wz]=location(sv,c,large?2.625:2.75,large?-15.2+4.575:-6.6+4.175)
+  const gx=wx-ti*36,gz=wz-tj*36,fy=wk.floor(gx,gz,Infinity)
+  assert.ok(Number.isFinite(fy)&&Math.abs(fy-(c.padY+.24))<.08,`Seed ${seed} ${large?'large':'small'} school gallery lacks support: ${fy}`)
+  const [rx,,rz]=wk.resolve(gx,gz,fy)
+  assert.ok(Math.hypot(rx-gx,rz-gz)<.01,`Seed ${seed} school gallery collision push: ${Math.hypot(rx-gx,rz-gz)}`)
 }
 
 // Program-coherent commerce trades (3 distinct signs!), market purity, factory sign match & zero pairwise compound overlaps!
@@ -157,12 +249,14 @@ for(let sd=0;sd<24;sd++){
     if(Math.abs(fromQ(dxQ))<=54&&Math.abs(fromQ(dzQ))<=54)totalCoreCompounds++
     for(let j=i+1;j<cs.length;j++){
       const o=cs[j]
-      assert.ok(!(Math.abs(c.su-o.su)<(c.w+o.w)*0.5&&Math.abs(c.sv-o.sv)<(c.d+o.d)*0.5),`Seed ${sd} overlapping compounds: ${c.kind} & ${o.kind}`)
+      const extents=p=>[(Math.abs(p.faceV)*p.w+Math.abs(p.faceU)*p.d)*.5,(Math.abs(p.faceU)*p.w+Math.abs(p.faceV)*p.d)*.5]
+      const [cu,cv]=extents(c), [ou,ov]=extents(o)
+      assert.ok(!(Math.abs(c.su-o.su)<cu+ou-1e-6&&Math.abs(c.sv-o.sv)<cv+ov-1e-6),`Seed ${sd} overlapping compounds: ${c.kind} & ${o.kind}`)
     }
     const sp=buildCompoundSpec(c)
     if(sp.kind==='commerce'){
-      assert.equal(sp.shops.length,2,`Expected 2 tight storefronts per 20 m Dongfeng commerce lot`)
-      assert.equal(new Set(sp.shops.map(s=>s.sign)).size,2,`Seed ${sd} commerce duplicated signs: ${sp.shops.map(s=>s.sign)}`)
+      assert.equal(sp.shops.length,(c.w??19.8)>=22?3:2,`Unexpected shop count for ${c.w} m lot`)
+      assert.equal(new Set(sp.shops.map(s=>s.sign)).size,sp.shops.length,`Seed ${sd} commerce duplicated signs: ${sp.shops.map(s=>s.sign)}`)
       if(sp.programId==='workshop'){
         for(const sh of sp.shops)assert.ok(workshopSigns.has(sh.sign),`Seed ${sd} 修理铺街 emitted incompatible sign '${sh.sign}'`)
       }
@@ -186,6 +280,8 @@ assert.ok(totalCoreCompounds/24>=10,`Expected dense urban core (>=10 compounds p
 {
   const t224=compileV3Tile(createSurvey(224,world(224)),0,1,true)
   const lx=2.806055-18, lz=37.333984-54
+  const junction=roadAtDisplay(createSurvey(224,world(224)),2.806055,37.333984)
+  assert.ok(junction.kind==='lane'&&junction.dist<=junction.halfW+.1,'Expected a lane at the curb regression fixture')
   let minCurbY=Infinity
   for(const m of t224.tile.meshes){
     if(m.detail)continue
@@ -202,6 +298,8 @@ assert.ok(totalCoreCompounds/24>=10,`Expected dense urban core (>=10 compounds p
 // (b) Seed 731 (0,0) seam curb top vertex at x=+18 matches top-slab packed Float32 coordinates directly (< 1e-5 m)!
 {
   const urban00=compileV3Tile(survey,0,0,true)
+  const seam=roadAtDisplay(survey,36,2.799805)
+  assert.ok(seam.kind==='lane'&&seam.dist<=seam.halfW+.1,'Expected a lane at the curb seam fixture')
   const topVerts=[]
   let seamCurbVerts=0
   for(const m of urban00.tile.meshes){
@@ -231,34 +329,56 @@ assert.ok(totalCoreCompounds/24>=10,`Expected dense urban core (>=10 compounds p
   }
   assert.ok(seamCurbVerts>0,'Expected curb seam vertex on Seed 731 (0,0) east border')
 }
-// (c) Streetlife: Seed 731 (-1,0) check ALL actual dark-tinted M.plain (-1) overhead conductor triangles (exact count & 0 dupes!)
-// & Seed 731 (1,-3) zero drains on bare moss!
+// (c) Check dense overhead conductors for duplicates and roadside moss for stray drains.
 {
-  const tW=compileV3Tile(survey,-1,0,true)
-  const seenW=new Set()
-  let wireTris=0
-  for(const m of tW.tile.meshes){
-    const d=m.data, idx=m.index
-    for(let k=0;k<idx.length;k+=3){
-      const ia=idx[k]*16, ib=idx[k+1]*16, ic=idx[k+2]*16
-      // wire() uses M.plain (-1) with dark conductor tint (r,g,b < 0.25) above 12.5 m!
-      if(d[ia+1]>12.5&&d[ib+1]>12.5&&d[ic+1]>12.5&&Math.round(d[ia+11])===M.plain&&d[ia+8]<0.25&&d[ia+9]<0.25&&d[ia+10]<0.25){
-        wireTris++
-        const key=[[d[ia],d[ia+1],d[ia+2]],[d[ib],d[ib+1],d[ib+2]],[d[ic],d[ic+1],d[ic+2]]]
-          .map(p=>p.map(v=>Math.round(v*1000)).join(',')).sort().join('|')
-        assert.equal(seenW.has(key),false,'Duplicate overhead conductor triangle in Seed 731 (-1,0)!')
-        seenW.add(key)
+  // Search planned core tiles for a genuine dense conductor span.
+  let wireTris=0, wireTile=null
+  for(const [ti,tj] of [[-1,-1],[-1,0],[0,0],[0,-1],[1,0],[-2,0]]){
+    const tW=compileV3Tile(survey,ti,tj,true), seenW=new Set()
+    let count=0
+    for(const m of tW.tile.meshes){
+      const d=m.data, idx=m.index
+      for(let k=0;k<idx.length;k+=3){
+        const ia=idx[k]*16, ib=idx[k+1]*16, ic=idx[k+2]*16
+        // wire() uses M.plain (-1) with dark conductor tint (r,g,b < 0.25) above 12.5 m!
+        if(d[ia+1]>12.5&&d[ib+1]>12.5&&d[ic+1]>12.5&&Math.round(d[ia+11])===M.plain&&d[ia+8]<0.25&&d[ia+9]<0.25&&d[ia+10]<0.25){
+          count++
+          const key=[[d[ia],d[ia+1],d[ia+2]],[d[ib],d[ib+1],d[ib+2]],[d[ic],d[ic+1],d[ic+2]]]
+            .map(p=>p.map(v=>Math.round(v*1000)).join(',')).sort().join('|')
+          assert.equal(seenW.has(key),false,`Duplicate overhead conductor triangle in Seed 731 (${ti},${tj})!`)
+          seenW.add(key)
+        }
       }
     }
+    if(count>=256){wireTris=count;wireTile=[ti,tj];break}
   }
-  assert.ok(wireTris>=256,`Expected real dark-tinted overhead conductor triangles in Seed 731 (-1,0), got ${wireTris}`)
-  const tD=compileV3Tile(survey,1,-3,true)
-  const lx=51.802734-54, lz=-98.933594-(-90)
-  for(const m of tD.tile.meshes){
-    const d=m.data, idx=m.index
+  assert.ok(wireTile&&wireTris>=256,`Expected dense dark-tinted overhead conductor span, got ${wireTris}`)
+  // Select an actual moss triangle beside a road; the old coordinate is now paving.
+  let moss=null
+  for(const [ti,tj] of [[-3,-4],[-4,-4],[-3,-3],[-4,-3],[-2,-4]]){
+    const tile=compileV3Tile(survey,ti,tj,true).tile
+    for(const m of tile.meshes){
+      if(m.detail)continue
+      const d=m.data,idx=m.index
+      for(let k=0;k<idx.length;k+=3){
+        const a=idx[k]*16,b=idx[k+1]*16,c=idx[k+2]*16
+        if(Math.round(d[a+11])!==M.moss||d[a+5]<.8)continue
+        const x=(d[a]+d[b]+d[c])/3,z=(d[a+2]+d[b+2]+d[c+2])/3
+        if(Math.abs(x)>16.8||Math.abs(z)>16.8)continue
+        const [u,v]=survey.frame.pointToSurvey(toQ(x+ti*36+18),toQ(z+tj*36+18))
+        const rd=roadAt(root,fromQ(u),fromQ(v))
+        if(rd.kind!=='none'&&rd.dist>rd.halfW+.4&&rd.dist<rd.halfW+5){moss={tile,x,z};break}
+      }
+      if(moss)break
+    }
+    if(moss)break
+  }
+  assert.ok(moss,'Expected an actual moss surface beside a road')
+  for(const m of moss.tile.meshes){
+    const d=m.data,idx=m.index
     for(let k=0;k<idx.length;k+=3){
       const ia=idx[k]*16
-      assert.ok(!(Math.hypot(d[ia]-lx,d[ia+2]-lz)<1.0&&Math.round(d[ia+11])===M.iron),'Storm drain landed on bare moss in Seed 731 (1,-3)!')
+      assert.ok(!(Math.hypot(d[ia]-moss.x,d[ia+2]-moss.z)<1.0&&Math.round(d[ia+11])===M.iron),'Storm drain landed on roadside moss!')
     }
   }
 }
@@ -323,43 +443,76 @@ const vertRayTop=(tile,lx,lz)=>{
 
 // Regression guards for trunk clearance, curved-county factory parity, 2-storey hamlet proxy & signed urban paving!
 {
-  for(const [sd,ti,tj,wx,wz] of [[2589,5,1,206.1582,50.1543],[5797,-6,-1,-195.6846,-27.6785],[4929,1,-4,54.8799,-117.7871]]){
+  for(const sd of [2589,5797,4929]){
+    const probe=trunkProbe(sd,true),{sv,ti,tj,lx,lz}=probe
+    const [uq,vq]=sv.frame.pointToSurvey(toQ(lx+ti*36+18),toQ(lz+tj*36+18))
+    const rd=roadAt(sv.root,fromQ(uq),fromQ(vq))
+    assert.equal(rd.kind,'trunk',`Seed ${sd} clearance fixture is no longer on trunk`)
+    assert.ok(rd.dist<rd.halfW,`Seed ${sd} clearance fixture is outside road`)
     const msg=new V3WindowBuilder(sd).build(ti,tj,[],{needRays:false}).message
     const surfs=msg.blocks.filter(b=>b.tile?.support).map(b=>createSupportSampler(b.tile.support,b.x,b.z))
     const wk=new Walker({...msg,surfaces:surfs})
-    const lx=wx-ti*36, lz=wz-tj*36, fy=wk.floor(lx,lz,Infinity)
-    const [rx,,rz]=wk.resolve(lx,lz,fy)
-    assert.ok(Math.hypot(rx-lx,rz-lz)<0.01,`Seed ${sd} trunk road obstructed by compound!`)
+    const x=lx+18,z=lz+18,fy=wk.floor(x,z,Infinity)
+    const [rx,,rz]=wk.resolve(x,z,fy)
+    assert.ok(Math.hypot(rx-x,rz-z)<0.01,`Seed ${sd} trunk road obstructed by compound!`)
   }
-  // Seed 44 (34,-25) proxy MUST emit the visible factory redbrick + chimney matching window collision!
-  const p44=compileV3Tile(createSurvey(44,world(44)),34,-25,false).tile.meshes[0]
-  let red44=0
-  for(let k=0;k<p44.index.length;k+=3)if(Math.round(p44.data[p44.index[k]*16+11])===M.redbrick)red44++
-  assert.ok(red44>0,'Seed 44 (34,-25) proxy missed visible factory!')
-  // Seed 731 (-7,-2) opposite river bank MUST NOT receive urban paving!
-  const [u731,v731]=survey.frame.pointToSurvey((-7*36+18)*1024,(-2*36+18)*1024)
-  assert.equal(isUrbanPavedAt(root,fromQ(u731),fromQ(v731)),false,'Opposite river bank received unintended urban paving!')
+  // Check the actual factory shell and chimney, in both campus sizes.
+  for(const large of [false,true]){
+    const {seed,sv,c}=findCompound('factory',c=>!!c.large===large)
+    const [ti,tj]=owner(sv,c), tile=compileV3Tile(sv,ti,tj,false).tile
+    const [x,z]=location(sv,c,large?22:21.2*.38,large?-14:-2-12.4*.28)
+    const [cx,cz]=location(sv,c),[fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+    const lx=x-(ti*36+18),lz=z-(tj*36+18)
+    let redWall=0,chimney=0
+    for(const m of tile.meshes){
+      const d=m.data,idx=m.index
+      for(let k=0;k<idx.length;k+=3){
+        const a=idx[k]*16
+        if(Math.round(d[a+11])!==M.redbrick)continue
+        const dx=d[a]+ti*36+18-cx,dz=d[a+2]+tj*36+18-cz
+        const localX=fz*dx-fx*dz,localZ=fx*dx+fz*dz
+        if(Math.abs(localX)<(large?24.1:10.7)&&localZ>(large?-20.1:-8.3)&&localZ<(large?2.1:4.3)&&d[a+1]<c.padY+9)redWall++
+        if(Math.hypot(d[a]-lx,d[a+2]-lz)<2&&d[a+1]>c.padY+10)chimney++
+      }
+    }
+    assert.ok(redWall>0&&chimney>0,`Seed ${seed} ${large?'large':'small'} proxy factory missing redbrick shell or chimney`)
+  }
+  // An undeveloped stretch of the opposite river bank stays unpaved.
+  const bankU=survey.home.seatU+240, bankV=valleyAxisV(root,0,bankU)-240
+  const bank=watershedAt(root,bankU,bankV)
+  assert.ok(bank.v<0&&bank.d>bank.halfW+18,'Expected a dry opposite-bank fixture')
+  assert.equal(isUrbanPavedAt(root,bankU,bankV),false,'Undeveloped opposite bank received urban paving!')
 
-  // Worst-case 2-market+2-park proxy tiles stay strictly <= 3500 tris (RFC §6.4)!
+  // Retain the historical proxy-tile budget regressions as additional samples.
   for(const [sd,ti,tj] of [[249,0,1],[116,-1,5]]){
     const pTris=compileV3Tile(createSurvey(sd,world(sd)),ti,tj,false).tile.meshes[0].index.length/3
     assert.ok(pTris<=3500,`Proxy (${sd}:${ti},${tj}) exceeded 3500 tris: ${pTris}`)
   }
-  // Seed 4845 (0,-3) area-prioritized structural reflections preserve the -25.18 brick wall!
+  // A real small-factory front wall must survive area-prioritized reflection selection.
   {
-    const t4845=compileV3Tile(createSurvey(4845,world(4845)),0,-3,true)
-    const b=t4845.rays.bounds
-    let bestZ=-Infinity
-    for(let p=0;p<t4845.rays.count;p++){
-      if(20.7>=b[p*6]&&20.7<=b[p*6+3]&&6>=b[p*6+1]&&6<=b[p*6+4]&&b[p*6+5]<-23.5&&b[p*6+5]>bestZ)bestZ=b[p*6+5]
+    const {seed,sv,c}=findCompound('factory',c=>!c.large)
+    const [ti,tj]=owner(sv,c),t=compileV3Tile(sv,ti,tj,true)
+    const [x,z]=location(sv,c,7.1,-2+12.4*.5)
+    const lx=x-(ti*36+18),lz=z-(tj*36+18), y=c.padY+3
+    const b=t.rays.bounds
+    let hit=false
+    for(let p=0;p<t.rays.count;p++){
+      if(((t.rays.words[p*16+7]&255)-3)!==M.redbrick)continue
+      if(lx>=b[p*6]-.01&&lx<=b[p*6+3]+.01&&y>=b[p*6+1]-.01&&y<=b[p*6+4]+.01&&lz>=b[p*6+2]-.01&&lz<=b[p*6+5]+.01){hit=true;break}
     }
-    assert.ok(bestZ>-25.5,`Seed 4845 (0,-3) structural brick wall dropped from rays: bestZ=${bestZ}`)
+    assert.ok(hit,`Seed ${seed} factory front wall dropped from reflection rays`)
   }
-  // Seed 1 (-1,3) double-cottage proxy roof covers stone box completely (bit-exact RNG eaves)!
+  // Tall hamlet roofs must cover their proxy wall box at the actual cottage.
   {
-    const p1=compileV3Tile(createSurvey(1,world(1)),-1,3,false)
-    const top=vertRayTop(p1.tile,-31.966337-(-1*36+18),134.760023-(3*36+18))
-    assert.equal(top.mat,M.roof,`Seed 1 (-1,3) hamlet proxy roof pierced by mat=${top.mat}`)
+    const {seed,sv,c}=findCompound('hamlet',c=>c.w>=18&&hamletCottageLayouts(c,buildCompoundSpec(c)).some(x=>x.tall))
+    const ct=hamletCottageLayouts(c,buildCompoundSpec(c)).find(x=>x.tall)
+    const [ti,tj]=owner(sv,c),t=compileV3Tile(sv,ti,tj,false)
+    // Offset from the ridge and compose cottage yaw with compound orientation.
+    const x=ct.cx+Math.cos(ct.cyaw)*ct.offset+Math.sin(ct.cyaw)*1.1
+    const z=ct.cz-Math.sin(ct.cyaw)*ct.offset+Math.cos(ct.cyaw)*1.1
+    const [wx,wz]=location(sv,c,x,z)
+    const top=vertRayTop(t.tile,wx-(ti*36+18),wz-(tj*36+18))
+    assert.equal(top.mat,M.roof,`Seed ${seed} tall hamlet proxy roof pierced by mat=${top.mat}`)
   }
   // Seed 25 (0,3) landmark 0 sightline approach (along actual eye->look vector) stays clear of utility poles!
   {
@@ -374,10 +527,11 @@ const vertRayTop=(tile,lx,lz)=>{
       assert.ok(Math.hypot(rx-px,rz-pz)<0.01,`Seed 25 (0,3) landmark approach blocked at d=${d}: push=${Math.hypot(rx-px,rz-pz)}`)
     }
   }
-  // Seed 4929 (1,-4) back-street saddle trunk junction: single asphalt layer, zero sidewalk over trunk!
+  // Planned through junction: single asphalt layer, no sidewalk over the trunk.
   {
-    const t4929=compileV3Tile(createSurvey(4929,world(4929)),1,-4,true)
-    const lx=38.335938-(1*36+18), lz=-117.787109-(-4*36+18)
+    const probe=trunkProbe(4929,true)
+    const t4929=compileV3Tile(probe.sv,probe.ti,probe.tj,true)
+    const {lx,lz}=probe
     let asph=0, stone=0
     for(const m of t4929.tile.meshes){
       if(m.detail)continue
@@ -396,9 +550,9 @@ const vertRayTop=(tile,lx,lz)=>{
         }
       }
     }
-    assert.equal(asph,1,`Seed 4929 (1,-4) trunk centerline expected 1 asphalt layer, got ${asph}`)
-    assert.equal(stone,0,`Seed 4929 (1,-4) sidewalk crossed trunk centerline: ${stone} stone hits`)
-    // Also verify ZERO asphalt T-junctions across the shared saddle-trunk x back-street rail!
+    assert.equal(asph,1,`Seed 4929 planned trunk crossing trunk centerline expected 1 asphalt layer, got ${asph}`)
+    assert.equal(stone,0,`Seed 4929 planned trunk crossing sidewalk crossed trunk centerline: ${stone} stone hits`)
+    // Also verify zero asphalt T-junctions across the shared road rail.
     const aTris=[]
     for(const m of t4929.tile.meshes){
       if(m.detail)continue
@@ -419,12 +573,13 @@ const vertRayTop=(tile,lx,lz)=>{
         if(s>0.002&&s<0.998&&Math.hypot(v[0]-(p0[0]+s*dx),v[2]-(p0[2]+s*dz))<0.005)tJuncs++
       }
     }
-    assert.equal(tJuncs,0,`Seed 4929 (1,-4) back-street saddle junction had ${tJuncs} asphalt T-junctions!`)
+    assert.equal(tJuncs,0,`Seed 4929 planned trunk crossing had ${tJuncs} asphalt T-junctions!`)
   }
-  // Seed 6767 (-1,3) suppressed cross-street: single asphalt layer, zero curb over trunk!
+  // Planned T junction: the absent cross-street arm must not cover the trunk.
   {
-    const t6767=compileV3Tile(createSurvey(6767,world(6767)),-1,3,true)
-    const lx=-25.502930-(-1*36+18), lz=141.989258-(3*36+18)
+    const probe=trunkProbe(731,false)
+    const t6767=compileV3Tile(probe.sv,probe.ti,probe.tj,true)
+    const {lx,lz}=probe
     let asph=0, stone=0
     for(const m of t6767.tile.meshes){
       if(m.detail)continue
@@ -443,8 +598,8 @@ const vertRayTop=(tile,lx,lz)=>{
         }
       }
     }
-    assert.equal(asph,1,`Seed 6767 (-1,3) trunk expected 1 asphalt layer, got ${asph}`)
-    assert.equal(stone,0,`Seed 6767 (-1,3) sidewalk crossed trunk: ${stone}`)
+    assert.equal(asph,1,`Seed 731 T junction trunk expected 1 asphalt layer, got ${asph}`)
+    assert.equal(stone,0,`Seed 731 T junction sidewalk crossed trunk: ${stone}`)
   }
 }
 

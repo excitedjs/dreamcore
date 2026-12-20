@@ -15,7 +15,7 @@ export function ecologyInBounds(root,uMin,uMax,vMin,vMax,compounds,{needShrubs=t
   const trees=[], rocks=[], shrubs=[]
   const clearOfCompounds=(u,v,pad)=>{
     for(const c of compounds){
-      if(Math.abs(u-c.su)<c.w*0.5+pad&&Math.abs(v-c.sv)<c.d*0.5+pad)return false
+      if(Math.abs(u-c.su)<(c.faceU?c.d:c.w)*0.5+pad&&Math.abs(v-c.sv)<(c.faceU?c.w:c.d)*0.5+pad)return false
     }
     return true
   }

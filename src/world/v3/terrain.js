@@ -1,7 +1,7 @@
 // L0 Continuous Base Terrain & Ecology Field (pure O(1) query, strictly upstream of towns & roads).
 import {smooth,mix,geologyAt,smoothNoise2D} from './geology.js'
 import {watershedAt} from './watershed.js'
-import {REGION_PITCH} from './limits.js'
+import {BASIN_PITCH,REGION_PITCH} from './limits.js'
 
 const clamp=(x,a,b)=>x<a?a:x>b?b:x
 
@@ -21,6 +21,15 @@ function knotRidgeF(root,U,V,knot){
   return clamp(0.65*f1+0.25*f2+0.10*f3,0,1)
 }
 
+// Broad south-facing alluvial fans around divides narrow towards the lake.
+// The north bank, shoreline and watershed stay untouched. Blend to a common
+// mountain field well before the midpoint between successive valleys.
+export function shelfStart(U,ws){
+  if(ws.v<=0)return 208
+  const du=U-Math.round(U/BASIN_PITCH)*BASIN_PITCH
+  return 208+137*smooth((du+535)/175)*smooth((410-du)/192)
+}
+
 function evalScalarHeight(root,U,V,geo,ws){
   // Smooth soil undulation strictly bounded: |eta| <= 0.21 m, |grad eta| < 0.008 everywhere!
   const eta=0.14*smoothNoise2D(root,'eta1',U,V,120)+0.07*smoothNoise2D(root,'eta2',U,V,72)
@@ -36,7 +45,8 @@ function evalScalarHeight(root,U,V,geo,ws){
   }
 
   // Seamless blend across gap (at equidistant boundary d >= 536, S((d-208)/222) === 1 exactly).
-  const tRange=smooth((ws.d-208)/222)
+  const start=shelfStart(U,ws)
+  const tRange=smooth((ws.d-start)/(430+(start-208)*0.62-start))
   const p=tRange>0?smooth((ws.minSaddleDist-30)/180):0
   let ridgeH=0
   if(tRange>0&&p>0){

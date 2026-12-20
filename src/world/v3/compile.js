@@ -3,7 +3,7 @@
 // emitting exact shared-vertex ground meshes, exact 0%-crossfall clipped road ribbons & bridges,
 // grounded 1990s building shells with full-ring halo colliders, globally addressed ecology,
 // exact transferable support index, exact 164x164 lighting ground raster, certified landmarks & ray trees.
-import {begin,finish,triangle,quad,box,column,solid,local,light,vary,seeded,rand,stride,M,FX,TAU} from '../geometry.js'
+import {begin,finish,triangle,quad,box,solid,local,vary,seeded,rand,stride,M,FX,TAU} from '../geometry.js'
 import {plant} from '../vegetation/stand.js'
 import {grassFan,shrubSpray} from '../vegetation/understory.js'
 import {addresses,blockSize,farRing,nearRing} from '../town.js'
@@ -12,7 +12,7 @@ import {townFields} from '../../resources/town-light.js'
 import {rayPrimitives} from '../../render/reflections/rayworld.js'
 import {buildRayTree,MAX_PRIMITIVES} from '../../render/reflections/raytree.js'
 import {Q,TILE_SIZE,TILE_TICKS} from './limits.js'
-import {world} from './seed.js'
+import {world,pick} from './seed.js'
 import {toQ,fromQ} from './frame.js'
 import {clipConvexPolyToTile,clipSegment3DToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
 import {packSupport,createSupportSampler,transferListOf} from './support.js'
@@ -22,10 +22,12 @@ import {heightAt} from './terrain.js'
 import {smooth,mix} from './geology.js'
 import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
 import {compoundsInBounds,isUrbanPavedAt} from './zoning.js'
+import {createFarmland} from './farmland.js'
+import {emitRiverLife} from './river-life.js'
 import {ecologyInBounds} from './ecology.js'
 import {buildCompoundSpec} from './programs/spec.js'
 import {emitEstateCompound} from './programs/estate.js'
-import {emitCommerceCompound,commerceShopLayouts} from './programs/commerce.js'
+import {emitCommerceCompound,commerceShopLayouts,rearBuildings} from './programs/commerce.js'
 import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
 import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
 
@@ -41,27 +43,11 @@ const MAX_ROCKS_FULL=12
 const MAX_SHRUBS_FULL=20
 const MAX_WALKABLE_NAT_GRAD=0.345 // Strictly below RFC 35% natural walkable slope limit
 
-// 1990s muted architectural palettes by cohort (RFC §5.3 & 1990s reference dossier).
-const COHORT_WALL=[0xb8a995,0xa77865,0x8f8a82,0xc5c0b6,0xbfb293,0x9e7d6c]
-const COHORT_TRIM=[0x8c867c,0x7d766b,0x747068,0x98958e,0x8f8574,0x7c7469]
-const COHORT_ROOF=[0x645c56,0x7b5649,0x585754,0x6d6a64,0x6b5c50,0x5f5953]
 const ROCK_COLORS={
   sandstone:[0x8c7f6c,0x7a6f5e],
   limestone:[0x827f77,0x6e6c65],
   granite:[0x77746d,0x63615b],
   shale:[0x696861,0x585751],
-}
-
-const COMPOUND_LABEL={
-  estate:'建设新村',
-  commerce:'人民商街',
-  school:'第一小学',
-  hospital:'人民医院',
-  park:'街心公园',
-  cinema:'人民影院',
-  factory:'棉纺织厂',
-  market:'中心菜场',
-  hamlet:'村落',
 }
 
 function clamp(x,a,b){return x<a?a:x>b?b:x}
@@ -186,6 +172,9 @@ function terrainCellStyle(role,base,urbanPaved=false){
   if(urbanPaved&&base.grad12<=0.14){
     return {col:0x838077,mat:M.paving,fx:FX.wet}
   }
+  // Dark wet soil at the water line fades into the grass on the upper bank.
+  const bank=base.bedY-base.stageY
+  if(bank<.5)return {col:mixColor(0x665644,0x706b48,clamp(bank*2,0,1)),mat:M.soil,fx:FX.wet}
   const dryEarth=0x82785e
   const lushGrass=0x5d723b
   const hillBrush=0x4e6438
@@ -251,110 +240,6 @@ function extractCompoundPhysics(comp,spec,yawDisplay){
   return {collision:built.collision,levels:built.levels}
 }
 
-// Emit Phase 2 1990s compound shell (full or compact 1-mesh proxy) grounded cleanly on sloped terrain.
-function emitCompoundShell(lx,lz,comp,yawDisplay,proxy){
-  const wallCol=COHORT_WALL[comp.cohort%COHORT_WALL.length]
-  const trimCol=COHORT_TRIM[comp.cohort%COHORT_TRIM.length]
-  const roofCol=COHORT_ROOF[comp.cohort%COHORT_ROOF.length]
-  const w=comp.w, d=comp.d, y=comp.padY
-  const floorH=comp.kind==='commerce'?3.25:comp.kind==='factory'?4.2:comp.kind==='cinema'?4.0:3.02
-  const h=comp.kind==='park'?0:Math.max(3.2,comp.floors*floorH)
-
-  local(lx,y,lz,yawDisplay,()=>{
-    if(comp.kind==='park'){
-      // Shaded 1990s park pavilion: solid plinth from -1.0..+0.15 m, pillars rooted at +0.12 m up to eave 2.95 m!
-      box(0,-0.42,0,4.8,1.15,4.8,0x858074,M.stone)
-      if(!proxy){
-        for(const [px,pz] of [[-1.7,-1.7],[1.7,-1.7],[-1.7,1.7],[1.7,1.7]]){
-          // column(x, baseY, z, radius, height) -> sits flush on plinth (+0.12) and meets eave (2.95) cleanly!
-          column(px,0.12,pz,0.14,2.83,0x7d3a32,M.wood,8)
-        }
-        // Horizontal wooden tie-beams under roof eaves.
-        box(0,2.84,-1.7,3.5,0.16,0.16,0x6e352e,M.wood)
-        box(0,2.84,1.7,3.5,0.16,0.16,0x6e352e,M.wood)
-        box(-1.7,2.84,0,0.16,0.16,3.5,0x6e352e,M.wood)
-        box(1.7,2.84,0,0.16,0.16,3.5,0x6e352e,M.wood)
-      }else{
-        // Proxy corner posts so pavilion never appears to float from afar!
-        for(const [px,pz] of [[-1.7,-1.7],[1.7,-1.7],[-1.7,1.7],[1.7,1.7]]){
-          box(px,1.54,pz,0.22,2.82,0.22,0x7d3a32,M.wood)
-        }
-      }
-      const r=2.92, yEave=2.95, yPeak=4.45
-      const c=[[-r,yEave,-r],[r,yEave,-r],[r,yEave,r],[-r,yEave,r]]
-      const apex=[0,yPeak,0]
-      for(let k=0;k<4;k++)triangle(c[(k+1)%4],c[k],apex,0x5f4e45,M.roof)
-      // Underside soffit so roof isn't hollow from below.
-      quad(c[0],c[1],c[2],c[3],0x4c4038,M.wood)
-      return
-    }
-
-    // Solid foundation plinth extending 1.5 m below padY so buildings NEVER float on sloped shelves!
-    box(0,-0.65,0,w+0.4,1.55,d+0.4,0x726e64,M.stone)
-
-    // Main building body (hospital pale tile, cinema brick hall, factory sawtooth, etc.).
-    const bodyCol=comp.kind==='hospital'?0xc8cbc4:comp.kind==='cinema'?0xa87664:comp.kind==='school'?0xc2b8a3:wallCol
-    const bodyMat=comp.kind==='hospital'?M.tile:comp.kind==='factory'||comp.kind==='cinema'?M.brick:M.plaster
-    box(0,h*0.5+0.12,0,w,h,d,bodyCol,bodyMat)
-
-    // Roof silhouette by compound kind.
-    if(comp.kind==='hamlet'||comp.kind==='market'){
-      const ridgeH=comp.kind==='market'?1.8:1.45, yE=h+0.12, hw=w*0.5+0.35, hd=d*0.5+0.35
-      quad([-hw,yE,hd],[hw,yE,hd],[hw,yE+ridgeH,0],[-hw,yE+ridgeH,0],roofCol,M.roof)
-      quad([hw,yE,-hd],[-hw,yE,-hd],[-hw,yE+ridgeH,0],[hw,yE+ridgeH,0],vary(roofCol,0.92),M.roof)
-      triangle([hw,yE,hd],[hw,yE,-hd],[hw,yE+ridgeH,0],bodyCol,bodyMat)
-      triangle([-hw,yE,-hd],[-hw,yE,hd],[-hw,yE+ridgeH,0],bodyCol,bodyMat)
-    }else if(comp.kind==='factory'){
-      const bays=3, bw=w/bays, yE=h+0.12
-      for(let b=0;b<bays;b++){
-        const x0=-w*0.5+b*bw, x1=x0+bw
-        quad([x0,yE,d*0.5],[x1,yE,d*0.5],[x1,yE+1.6,-d*0.5],[x0,yE+1.6,-d*0.5],roofCol,M.roof)
-      }
-      // column takes base-Y: chimney rooted inside roof at h - 0.5 up to h + 8.0!
-      if(!proxy)column(w*0.36,h-0.5,-d*0.25,0.62,8.5,0x8f6658,M.brick,8)
-    }else{
-      box(0,h+0.36,0,w+0.35,0.48,d+0.35,trimCol,M.stone)
-    }
-
-    if(proxy)return
-
-    // Street-facing entrance hood & fascia band on ground floor.
-    if(comp.kind==='commerce'||comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'){
-      box(0,3.15,d*0.5+0.55,Math.min(w*0.72,11),0.26,1.15,trimCol,M.stone)
-      const signCol=comp.kind==='hospital'?0xd6d9d2:comp.kind==='cinema'?0x8c352c:0x435b70
-      box(0,3.62,d*0.5+0.55,Math.min(w*0.48,6.5),0.68,0.16,signCol,M.paint)
-    }
-
-    // Regular 1990s steel-casement window bays on front, back, AND side facades (no blank white monoliths!).
-    const bays=Math.max(2,Math.min(7,Math.floor((w-1.4)/3.1)))
-    const pitch=(w-1.6)/bays
-    const sideBays=Math.max(1,Math.min(3,Math.floor((d-1.4)/3.4)))
-    const sidePitch=(d-1.6)/sideBays
-    for(let fl=0;fl<comp.floors;fl++){
-      const wy=0.12+fl*floorH+floorH*0.55
-      for(let b=0;b<bays;b++){
-        const wx=-w*0.5+0.8+(b+0.5)*pitch
-        for(const s of [-1,1]){
-          box(wx,wy,s*(d*0.5+0.03),1.55,1.38,0.08,0x3d484d,M.glass,FX.glass)
-          box(wx,wy-0.74,s*(d*0.5+0.08),1.68,0.1,0.16,trimCol,M.stone)
-        }
-      }
-      for(let b=0;b<sideBays;b++){
-        const wz=-d*0.5+0.8+(b+0.5)*sidePitch
-        for(const s of [-1,1]){
-          box(s*(w*0.5+0.03),wy,wz,0.08,1.32,1.35,0x3d484d,M.glass,FX.glass)
-          box(s*(w*0.5+0.08),wy-0.70,wz,0.16,0.1,1.48,trimCol,M.stone)
-        }
-      }
-    }
-
-    // Valid geometry.js::light(localX, localY, localZ, power, kind) — local y=0 IS padY (never double padY!).
-    if(y+3.0<24.0){
-      light(0,2.9,d*0.5+1.2,0.85,0)
-    }
-  })
-}
-
 // Extract exact exposed non-building solid OBBs (in compound-local space, yaw=0) so proxy compounds
 // render EVERY exposed collision-bearing prop/pillar/bench/shelter/wares/gate 1:1 with shared physics!
 // A solid is skipped ONLY if its ENTIRE occupied XZ volume [sx+-ex, sz+-ez] lies strictly inside an already-rendered
@@ -368,6 +253,7 @@ function extractProxyPropSolids(comp,spec){
   const slabHalfW=k==='estate'?spec.building.slots*1.8:0
   const slabHalfD=k==='estate'?spec.building.depth*0.5:0
   const estSlabZ=padD<19.0?-2.3:-3.2
+  const rear=k==='commerce'?rearBuildings(comp):null
   const shopLayouts=(k==='commerce'||k==='market')?commerceShopLayouts(comp,spec).layouts:null
   const cottageLayouts=k==='hamlet'?hamletCottageLayouts(comp,spec):null
   // Transform a compound-local OBB [sx,sz,hx,hz,c,s] into a sub-building local frame (ox,oz,yaw) and return its local AABB half-extents.
@@ -398,10 +284,10 @@ function extractProxyPropSolids(comp,spec){
           if(Math.abs(lf.lx)+lf.ex<=sh.w*0.5+0.02&&Math.abs(lf.lz)+lf.ez<=3.54){covered=true;break}
         }
       }
-      // Commerce rear pitched-roof annex (-4.4,-5.2, 8.2x4.6) & rear brickStores (4.8,-5.26, 8.62x3.88) are rendered in proxy!
+      // Only cull solids actually covered by the rear buildings.
       if(!covered&&k==='commerce'){
-        const inAnnex=(sx-ex>=-8.55&&sx+ex<=-0.25&&sz-ez>=-7.55&&sz+ez<=-2.85&&sy+hy<=comp.padY+3.1)
-        const inStore=(sx-ex>=0.40&&sx+ex<=9.20&&sz-ez>=-7.25&&sz+ez<=-3.28&&sy+hy<=comp.padY+2.35)
+        const inAnnex=(Math.abs(sx-rear.x)+ex<=rear.width*.5+.05&&sz-ez>=-7.55&&sz+ez<=-2.85&&sy+hy<=comp.padY+3.1)
+        const inStore=(Math.abs(sx-rear.storeX)+ex<=4.36&&sz-ez>=-7.25&&sz+ez<=-3.28&&sy+hy<=comp.padY+2.35)
         if(inAnnex||inStore)covered=true
       }
       if(covered)continue
@@ -507,6 +393,8 @@ export function compileV3Tile(survey,i,j,full=true){
   const bridges=bridgesInBounds(root,uMin-6,uMax+6,vMin-6,vMax+6)
   const {ribbons,junctions}=roadRibbonsInBounds(root,uMin-8,uMax+8,vMin-8,vMax+8)
   const compoundsAll=compoundsInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
+  const farm=createFarmland(survey,bounds,compoundsAll,full)
+  const dryFaces=[]
   const eco=ecologyInBounds(root,uMin-2,uMax+2,vMin-2,vMax+2,compoundsAll,{needShrubs:!proxy})
 
   const ownsDisplay=(u,v)=>{
@@ -527,18 +415,21 @@ export function compileV3Tile(survey,i,j,full=true){
   const ownedTrees=[], ownedRocks=[], ownedShrubs=[]
   const treeCap=proxy?MAX_PROXY_TREES:MAX_FULL_TREES
   for(const tr of eco.trees){
+    if(farm.plantedAt(tr.u,tr.v))continue
     if(ownedTrees.length>=treeCap)break
     const o=ownsDisplay(tr.u,tr.v)
     if(o)ownedTrees.push({...tr,...o})
   }
   const rockCap=proxy?MAX_ROCKS_PROXY:MAX_ROCKS_FULL
   for(const rk of eco.rocks){
+    if(farm.plantedAt(rk.u,rk.v))continue
     if(ownedRocks.length>=rockCap)break
     const o=ownsDisplay(rk.u,rk.v)
     if(o)ownedRocks.push({...rk,...o})
   }
   if(!proxy){
     for(const sh of eco.shrubs){
+      if(farm.plantedAt(sh.u,sh.v))continue
       if(ownedShrubs.length>=MAX_SHRUBS_FULL)break
       const o=ownsDisplay(sh.u,sh.v)
       if(o)ownedShrubs.push({...sh,...o})
@@ -551,7 +442,7 @@ export function compileV3Tile(survey,i,j,full=true){
   for(const comp of ownedCompounds){
     const spec=buildCompoundSpec(comp)
     compoundSpecs.set(comp.id,spec)
-    if(proxy)proxyPropMap.set(comp.id,extractProxyPropSolids(comp,spec))
+    if(proxy&&!comp.large&&!comp.court)proxyPropMap.set(comp.id,extractProxyPropSolids(comp,spec))
   }
 
   // 3. Emit geometry via geometry.js + collect exact structural support triangles.
@@ -654,7 +545,8 @@ export function compileV3Tile(survey,i,j,full=true){
         const {dry,wet}=splitWetDryTri(va,vb,vc)
         const dryRole=(baseMid.grad12>0.38||baseMid.exposure>0.58)?'rock':'natural'
         const midU=(va.u+vb.u+vc.u)/3, midV=(va.v+vb.v+vc.v)/3
-        const stDry=terrainCellStyle(dryRole,baseMid,isUrbanPavedAt(root,midU,midV))
+        const paved=isUrbanPavedAt(root,midU,midV)
+        const stDry=(!paved&&dryRole==='natural'?farm.styleAt(midU,midV,baseMid):null)??terrainCellStyle(dryRole,baseMid,paved)
         const stBed=terrainCellStyle('riverbed',baseMid)
 
         for(const [d0,d1,d2] of dry){
@@ -662,6 +554,7 @@ export function compileV3Tile(survey,i,j,full=true){
           const area2=Math.abs((p1[0]-p0[0])*(p2[2]-p0[2])-(p1[2]-p0[2])*(p2[0]-p0[0]))
           if(area2<1)continue
           const triGrad=triSlopeFromQ(p0,p1,p2)
+          if(!wet.length&&!paved&&dryRole==='natural')dryFaces.push([p0,p1,p2])
           pushGroundTri(p0,p1,p2,stDry.col,stDry.mat,stDry.fx,triGrad<=MAX_WALKABLE_NAT_GRAD)
         }
         for(const [w0,w1,w2] of wet){
@@ -675,6 +568,8 @@ export function compileV3Tile(survey,i,j,full=true){
       }
     }
   }
+
+  farm.emit(dryFaces)
 
   // 3b. Exact Clipped Continuous Road Ribbons (globally anchored, full-quad clipped -> crossfall < 0.2%!).
   const roads=[]
@@ -922,6 +817,7 @@ export function compileV3Tile(survey,i,j,full=true){
   }
   // Emit urban streetscape (full detail + matching proxy utility poles & sightline-clear street trees!).
   emitUrbanStreetlife(survey,bounds,ribbons,full,compoundsAll)
+  emitRiverLife(survey,bounds,full,compoundsAll)
 
   // 3e. Globally Addressed Ecology with hard detail-byte reservation (<= 5 MiB including 65*verts+indexBytes!).
   // Tiles hosting rich Dongfeng compounds reserve their detail budget for buildings & streetlife first.
@@ -966,7 +862,7 @@ export function compileV3Tile(survey,i,j,full=true){
       comp.kind==='factory'?'textileMill':
       comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'||comp.kind==='civicShop'?comp.kind:'highStreet'
     mapItems.push({
-      type:mType,
+      type:mType,kind:comp.kind,
       x:comp.lx,z:comp.lz,yaw:Math.atan2(fx,fz),width:comp.w,depth:comp.d,
     })
   }
@@ -1092,22 +988,25 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   }
 
   // Find exact dry, collision-clear standing position near (wx0, wz0) using tiny spiral nudges.
-  const findSafeStand=(wx0,wz0)=>{
+  const findSafeStand=(wx0,wz0,level)=>{
     for(const [ox,oz] of [[0,0],[1.2,0],[-1.2,0],[0,1.2],[0,-1.2],[2.2,1.5],[-2.2,1.5],[2.2,-1.5],[-2.2,-1.5]]){
       const wx=wx0+ox, wz=wz0+oz
       if(Math.max(Math.abs(wx),Math.abs(wz))>64)continue
-      const fy=exactFloorAt(wx,wz)
-      if(!Number.isFinite(fy))continue
+      const groundY=exactFloorAt(wx,wz)
+      if(!Number.isFinite(groundY))continue
+      // A court is one common raised terrace. Its emitted walkable level
+      // participates in Walker.floor separately from the terrain sampler.
+      const fy=Math.max(groundY,level??-Infinity)
       if(clearOfCollisions(wx,fy,wz))return [wx,fy,wz]
     }
     return null
   }
 
-  const addStop=(name,d2,u,v,lookU,lookV,lookYOff=1.5)=>{
+  const addStop=(name,d2,u,v,lookU,lookV,lookYOff=1.5,level)=>{
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
     const wx0=fromQ(dxQ-originXQ), wz0=fromQ(dzQ-originZQ)
     if(Math.max(Math.abs(wx0),Math.abs(wz0))>64)return
-    const safe=findSafeStand(wx0,wz0)
+    const safe=findSafeStand(wx0,wz0,level)
     if(!safe)return
     const [wx,floorY,wz]=safe
     const [lxQ,lzQ]=frame.pointToDisplay(toQ(lookU),toQ(lookV))
@@ -1121,24 +1020,39 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
 
   // Always emit home county seat crossing when inside window (guaranteed dry on E-W trunk!).
   const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
-  addStop(`${home.name}十字街`,-1,home.seatU,seatV,home.seatU+22,seatV+2,2.2)
+  // Keep Home on the crossing, but look across one of its actual corners.
+  const du=pick(home.node,[-23,-18,17,21],'viewAlong')
+  const dv=pick(home.node,[-11,-7,8,12],'viewAcross')
+  addStop(`${home.name}十字街`,-1,home.seatU,seatV,home.seatU+du,seatV+dv,3.2)
 
-  // Named compounds inside the active full window, standing cleanly at the compound's entrance socket facing the gate/sign!
+  // One interior view per work-unit compound. Look along the shared cycle
+  // lane from the central passage so residents can walk to the next slab.
+  const yards=new Map()
   for(const {x,z,compounds} of fullEntries){
     for(const c of compounds){
       if(c.kind==='hamlet')continue
       const wx=x+c.lx, wz=z+c.lz
-      if(Math.max(Math.abs(wx),Math.abs(wz))>56)continue
+      if(Math.max(Math.abs(wx),Math.abs(wz))>70)continue
       const spec=buildCompoundSpec(c)
       const ent=spec.entry??{standX:0,standZ:c.d*0.5+4.2,lookX:0,lookZ:0,lookY:3.2}
       // Rotate local entrance socket by compound's survey facing yaw (yaw=0 -> +V, yaw=PI -> -V)!
       const cosY=Math.cos(c.yaw??0), sinY=Math.sin(c.yaw??0)
       const toSurvey=(lx0,lz0)=>[c.su+lx0*cosY+lz0*sinY,c.sv-lx0*sinY+lz0*cosY]
+      const dist=wx*wx+wz*wz
+      if(c.court){
+        const [u,v]=toSurvey(0,c.d*.5-1.6)
+        const [tu,tv]=toSurvey(c.court.right?-12:12,c.d*.5-4.9)
+        if(!yards.has(c.court.id)||yards.get(c.court.id)[1]>dist)
+          yards.set(c.court.id,[spec.displayName+'院里',dist,u,v,tu,tv,3.4,c.padY+.012])
+        if(!c.court.gate)continue
+      }
       const [standU,standV]=toSurvey(ent.standX,ent.standZ)
       const [lookU,lookV]=toSurvey(ent.lookX,ent.lookZ)
       addStop(spec.displayName,wx*wx+wz*wz,standU,standV,lookU,lookV,ent.lookY)
     }
   }
+
+  for(const yard of yards.values())addStop(...yard)
 
   // Guaranteed supported dry & collision-clear fallback when out in open water/mountains!
   if(!stops.length){
@@ -1164,7 +1078,14 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   }
 
   const seen=new Map()
-  return stops.sort((p,q)=>p.d-q.d).slice(0,9).map(({name,eye,target})=>{
+  const unique=[],extra=[]
+  const names=new Set()
+  for(const s of stops.sort((p,q)=>p.d-q.d)){
+    const key=s.name.endsWith('新村院里')?'院里':s.name
+    if(names.has(key))extra.push(s)
+    else {names.add(key);unique.push(s)}
+  }
+  return unique.concat(extra).slice(0,Math.max(5,Math.min(9,unique.length))).map(({name,eye,target})=>{
     const n=(seen.get(name)??0)+1
     seen.set(name,n)
     return [n>1?`${name}·${n}`:name,eye,target]
@@ -1257,7 +1178,7 @@ export class V3WindowBuilder{
       const ti=Math.floor(dxQ/TILE_TICKS), tj=Math.floor(dzQ/TILE_TICKS)
       if(fullTiles.has(`${ti},${tj}`))continue // Owned by an active full tile -> real colliders & levels already emitted!
       const wx=fromQ(dxQ-originXQ), wz=fromQ(dzQ-originZQ)
-      if(Math.max(Math.abs(wx),Math.abs(wz))>96)continue
+      if(Math.max(Math.abs(wx),Math.abs(wz))>nearRing*blockSize+Math.max(comp.w,comp.d)*0.5+2)continue
       let phys=this.proxyPhysicsCache.get(comp.id)
       if(phys){
         // Refresh LRU recency on hit!

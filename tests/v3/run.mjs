@@ -16,15 +16,24 @@ const phases={
   2:[
     'tests/v3/terrain.mjs',
     'tests/v3/roads.mjs',
+    'tests/v3/street-network.mjs',
+    'tests/v3/farmland.mjs',
+    'tests/v3/river-life.mjs',
     'tests/v3/window.mjs',
     'tests/v3/cost.mjs',
   ],
   3:[
     'tests/v3/inheritance.mjs',
+    'tests/v3/courts.mjs',
+    'tests/v3/campus.mjs',
+    'tests/v3/commerce-isolated.mjs',
+    'tests/v3/streetlife.mjs',
+    'tests/v3/morphology.mjs',
     'tests/v3/programs.mjs',
   ],
   4:[
     'tests/v3/cutover.mjs',
+    'tests/v3/atlas-stops.mjs',
   ],
 }
 

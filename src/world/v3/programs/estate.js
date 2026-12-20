@@ -1,14 +1,16 @@
 // Phase 3 Residential Estate Compound Emitter (L08..L15 — Dongfeng-Grade Courtyard Living!).
 // Actively consumes ALL 15 seed levels: 6 distinct cohorts, 4 distinct courtyard layouts,
 // and per-unit wings/floors/units/fixtures/details (mutating any leaf visibly updates ONLY that bay!).
-import {local,seeded,box,flat,panel,quad,triangle,ground,solid,M,FX} from '../../geometry.js'
-import {estateIdentity} from '../../architecture.js'
+import {local,seeded,rand,vary,box,flat,panel,quad,triangle,ground,solid,column,wire,light,lod,M,FX} from '../../geometry.js'
+import {estateIdentity,balconyBay} from '../../architecture.js'
 import {house,houseFinish} from '../../districts/houses.js'
 import {estateGate,yardScene} from '../../districts/estate-life.js'
-import {bikeShed,washStand,brickStores} from '../../districts/outbuildings.js'
+import {bikeShed,washStand} from '../../districts/outbuildings.js'
 import {pingPongTable} from '../../districts/park.js'
 import {bench,bicycle,notice,laundry,pot,tuft} from '../../props.js'
 import {emitOrganicTree} from '../streetlife.js'
+import {COURT_LANE} from './spec.js'
+import {toQ,fromQ} from '../frame.js'
 
 // Grounded terrace plinth with walkable ground() support + 2-step front entrance apron (0 mm foot sinking!).
 export function emitTerracePlinth(w,d,col=0x87837a,proxy=false,entryX=0){
@@ -76,7 +78,468 @@ function emitUnitInheritanceDetails(building,slabX,slabZ){
   }
 }
 
+const COURT_FLOOR=.012, COURT_FOUNDATION=-2.35, PASSAGE=3.55
+
+function courtyardBounds({w,d,su=0,sv=0,faceU=0,faceV=1}){
+  // Tile ownership snaps each centre separately. Snap the common edge in
+  // survey coordinates, so both pads end on the same tick as well.
+  const edge=(center,axis,x)=>fromQ(axis*(toQ(center+axis*x+1e-8)-toQ(center)))
+  const xCenter=faceV?su:sv, xAxis=faceV||-faceU
+  const zCenter=faceU?su:sv, zAxis=faceU||faceV
+  return {
+    left:edge(xCenter,xAxis,-w/2),right:edge(xCenter,xAxis,w/2),
+    rear:edge(zCenter,zAxis,-d/2),front:edge(zCenter,zAxis,d/2),
+  }
+}
+
+function courtBlock(proxy,x,y,z,w,h,d,color,mat,fx=0){
+  box(x,y,z,w,h,d,color,mat,fx)
+  if(!proxy)solid(x,y,z,w,h,d)
+}
+
+function courtyardGate(z,identity,plate,proxy){
+  const pier=identity.material===M.brick?0x898d83:0x9a795f
+  for(const x of [-2.17,2.17]){
+    courtBlock(proxy,x,1.48,z,.66,2.96,.68,pier,M.brick,FX.wall)
+    if(!proxy){
+      box(x,.17,z,.75,.34,.74,0x79796e,M.stone)
+      box(x,2.93,z,.79,.15,.79,0x99988c,M.stone)
+      box(x,3.08,z,.38,.17,.36,0xc9be9a,M.paint,FX.lamp,1.5)
+      light(x,3.02,z-.16,.88)
+      panel(x,1.63,z+.343,.26,.42,'notice',0xd7c6a2)
+    }
+  }
+  const truss=identity.gate===1
+  const color=truss?0x4f5c51:identity.entry
+  box(0,3.46,z,4.64,.83,truss?.19:.43,color,truss?M.iron:M.stone)
+  if(!proxy)box(0,3.46,z+.19,3.43,.86,.10,0x775c42,M.wood)
+  panel(0,3.46,z+.242,3.3,.8,plate)
+  if(!truss){
+    if(!proxy)box(0,3.92,z,4.91,.12,.63,0x827d70,M.stone)
+    if(identity.roof)for(const s of [-1,1]){
+      const edge=z+s*.34
+      quad([-s*2.47,3.98,edge],[s*2.47,3.98,edge],[s*2.47,4.30,z],[-s*2.47,4.30,z],0x7b5747,M.roof)
+    }
+  }
+}
+
+function courtyardBoundary(court,bounds,spec,identity,proxy){
+  const {left,right,rear,front}=bounds
+  const {plate}=spec.props.gate
+  const brick=identity.type===2||identity.type===3
+  const mat=brick?M.brick:M.redbrick, color=brick?0x888a80:0x92735e
+  const wallH=identity.wallStyle===1?1.78:1.62
+  const wall=(start,end,z)=>{
+    const w=end-start
+    if(w<.01)return
+    const x=(start+end)/2
+    courtBlock(proxy,x,wallH/2,z,w,wallH,.24,color,mat,FX.wall)
+    if(!proxy){
+      box(x,wallH+.045,z,w,.09,.32,0x8a897e,M.stone)
+      box(x,.19,z,w,.36,.255,identity.base,M.brick,FX.wall)
+    }
+  }
+  for(const side of [-1,1]){
+    if(!(side===-1?court.left:court.right))continue
+    const x=side===-1?left:right, a=side===-1?rear:front, b=side===-1?front:rear
+    const start=side===-1?rear:-front, end=side===-1?front:-rear
+    local(x-side*.17,0,0,side*Math.PI/2,()=>wall(start,end,0))
+    quad([x,COURT_FOUNDATION,a],[x,COURT_FOUNDATION,b],
+      [x,COURT_FLOOR,b],[x,COURT_FLOOR,a],0x767268,M.stone)
+  }
+  const start=left+(court.left?.33:0), end=right-(court.right?.33:0)
+  for(const side of [-1,1]){
+    if(!(side===-1?court.rear:court.front))continue
+    const edge=side===-1?rear:front, z=edge-side*.17
+    const a=side===-1?right:left, b=side===-1?left:right
+    if(side===1&&court.gate){
+      wall(start,-2.17,z)
+      courtyardGate(z,identity,plate,proxy)
+      wall(2.17,end,z)
+    }else wall(start,end,z)
+    quad([a,COURT_FOUNDATION,edge],[b,COURT_FOUNDATION,edge],
+      [b,COURT_FLOOR,edge],[a,COURT_FLOOR,edge],0x767268,M.stone)
+  }
+}
+
+function courtyardSlabRoof(w,d,h,identity,col,seed,proxy){
+  const {roof,material,entry}=identity
+  box(0,h+.12,0,w+.54,.24,d+.55,0xa7a394,M.stone)
+  if(roof){
+    const x=w/2+.27,z=d/2+.25,rise=(roof===1?1.38:.79)+(seed>>>25)*.0055
+    const tint=roof===1?0x855c49:0x5f6560
+    for(const s of [-1,1]){
+      const edge=z*s
+      quad([-s*x,h+.24,edge],[s*x,h+.24,edge],[s*x,h+.24+rise,0],[-s*x,h+.24+rise,0],tint,M.roof)
+      triangle([s*x,h+.24,-s*z],[s*x,h+.24,s*z],[s*x,h+.24+rise,0],col,material,FX.wall)
+      if(!proxy)seeded(seed^(s*0x3492f0c),()=>{
+        for(let strip=0;strip<5;strip++){
+          const center=rand(-x*.8,x*.8), wide=rand(.28,1.24)
+          const near=rand(.18,.56), far=Math.min(.99,near+rand(.15,.42))
+          const a=center-s*wide,b=center+s*wide
+          const y=t=>h+.254+rise*(1-t), dz=t=>edge*t
+          quad([a,y(far),dz(far)],[b,y(far),dz(far)],[b,y(near),dz(near)],[a,y(near),dz(near)],
+            vary(tint,rand(.68,.86)),M.roof)
+        }
+      })
+    }
+    box(0,h+.24+rise,0,w+.62,.11,.20,tint,M.roof)
+  }else{
+    for(const s of [-1,1]){
+      box(0,h+.53,s*(d/2-.06),w,.58,.18,col,material,FX.wall)
+      box(s*(w/2-.08),h+.53,0,.16,.58,d-.31,col,material,FX.wall)
+      box(0,h+.83,s*(d/2-.06),w+.12,.09,.25,0x999a8e,M.stone)
+    }
+    seeded(seed^0x41751636,()=>{
+      const x=w*rand(-.31,.31), z=d*rand(-.19,.19)
+      if((seed&3)!==0){
+        const top=rand(1.26,2.08), wide=rand(2.34,3.6), deep=rand(1.96,2.82)
+        box(x,h+(top+.24)*.5,z,wide,top-.24,deep,col,material,FX.wall)
+        box(x,h+top+.055,z,wide+.21,.11,deep+.28,entry,M.stone)
+        if(!proxy)panel(x,h+top*.70,z+deep*.5+.003,1.5,.62,'curtain3',0x60706d,FX.glass)
+      }else{
+        const r=.64
+        box(x,h+.48,z,1.1,.48,1.1,0x747b74,M.stone)
+        column(x,h+.72,z,r,1.04,0x929992,M.paint,8,r,FX.metal)
+        column(x,h+1.76,z,r+.06,.11,0x676e67,M.iron,8)
+      }
+      if(!proxy){
+        for(let patch=0;patch<6;patch++){
+          const px=w*rand(-.40,.40),pz=d*rand(-.33,.33)
+          flat(px,h+.246+patch*.0008,pz,rand(1.1,3.7),rand(.42,1.9),vary(0x62685d,rand(.82,1.07)),M.asphalt)
+        }
+        const sx=x>0?-w*.31:w*.31
+        for(let n=0;n<1+(seed>>>10)%3;n++){
+          const z2=d*.25-n*1.7
+          box(sx,h+.93,z2,1.54,.29,.33,0xa4aba5,M.iron,FX.metal)
+          quad([sx-.77,h+.29,z2+.85],[sx+.77,h+.29,z2+.85],[sx+.77,h+.87,z2+.09],[sx-.77,h+.87,z2+.09],0x50636c,M.iron,FX.glass,.07)
+        }
+      }
+    })
+  }
+  for(const s of [-1,1]){
+    const x=s*w*(.26+((seed>>>(2+s))&7)*.009)
+    const chimney=roof===1?1.45+(s===1?.31:0):.98+(s===1?.36:0)
+    box(x,h+chimney/2,-d*.25,.68,chimney,.65,identity.base,M.brick)
+    if(!proxy)box(x,h+chimney+.04,-d*.25,.86,.08,.81,0x77756a,M.stone)
+  }
+  const ax=w*((seed&2)?-.31:.33), top=h+2.54
+  box(ax,h+1.3,0,.048,2.6,.048,0x56564b,M.iron)
+  box(ax,top,0,1.6,.035,.035,0x4c4f45,M.iron)
+  if(!proxy)for(let i=-2;i<=2;i++)box(ax+i*.31,top,0,.022,.025,.65-Math.abs(i)*.09,0x656659,M.iron)
+}
+
+function courtyardWindow(unit,x,y,width,stair,balcony,identity,proxy){
+  const height=stair?1.9:1.57
+  const trim=identity.frame, sill=0xaba798
+  const figure=proxy?0x7a8981:unit.occupied?0x929f96:0x65736e
+  panel(x,y,.096,width,height,proxy?'curtain0':`curtain${unit.curtain%9}`,figure,FX.glass,
+    !proxy&&unit.occupied&&unit.curtain%3===0?.38:0)
+  if(proxy)return
+  // The shallow jambs leave glazing visibly behind the forward masonry edges.
+  for(const s of [-1,1])box(x+s*(width*.5+.065),y,.056,.13,height+.12,.19,0x959286,M.stone)
+  box(x,y+height*.5+.06,.060,width+.26,.121,.18,0x959286,M.stone)
+  box(x,y-height*.5-.07,.104,width+.27,.123,.26,sill,M.stone)
+  lod(1,()=>{
+    for(const k of [-1,1])box(x+k*(width/2+.045),y,.104,.065,height,.12,trim,M.iron)
+    for(const dy of [-.47,.24,.47])panel(x,y+height*dy,.112,width,.055,M.iron,trim)
+    for(const k of [-1,1])panel(x+k*width*.178,y,.114,.048,height,M.iron,trim)
+  })
+  for(const fx of unit.fixtures){
+    if(!fx.present)continue
+    const wear=fx.details[0]?.v??.5, prop=fx.details[1]?.v??.5
+    if(fx.role==='casement'){
+      panel(x+(prop-.5)*.65,y-height*.53-.09,.027,.36+prop*.26,.14+wear*.12,M.moss,vary(0x848678,.77+wear*.37))
+    }else if(fx.role==='grille'){
+      const n=5+Math.floor(prop*4)
+      for(let i=0;i<=n;i++)box(x+width*(i/n-.5),y,.217,.019,height,.028,vary(0x535e53,.8+wear*.32),M.iron)
+      box(x,y-.29,.224,width+.11,.031,.031,trim,M.iron)
+    }else if(fx.role==='ac'){
+      const dx=stair?x+(prop-.5)*.27:x+(prop<.5?-1:1)*(width/2+.31), ay=y-(stair?1.32:.62)
+      const az=balcony?1.37:.27
+      box(dx,ay,az,.58,.39,.38,vary(0xc7c6b8,.88+wear*.18),M.paint)
+      panel(dx-.058,ay,az+.193,.314,.28,M.iron,0x414740)
+      for(let i=-2;i<=2;i++)panel(dx-.058,ay+i*.043,az+.196,.279,.012,M.iron,0x747b70)
+      box(dx,ay-.231,az-.024,.62,.058,.47,0x6d6e61,M.iron)
+    }else if(fx.role==='rack'){
+      const front=balcony?1.23:.37
+      const cloth=[0xc8d2d0,0xd6c7a8,0x895448,0x51757b][Math.floor(prop*4)%4]
+      const dx=x+(prop-.5)*.74
+      box(dx,y+.35,front,1.09,.031,.042,0x666e64,M.iron)
+      quad([dx-.32,y-.32,front+.041],[dx+.34,y-.30,front+.066],
+        [dx+.35,y+.34,front],[dx-.35,y+.34,front],vary(cloth,.87+wear*.23),M.plain,FX.cloth)
+    }
+  }
+}
+
+function courtyardBalcony(x,y,width,identity,closed,proxy){
+  const depth=1.24, z=.55, railZ=1.14
+  if(proxy){
+    flat(x,y+.11,z,width,depth,0xa5a294,M.stone)
+    panel(x,y+.47,railZ,width,.99,M.paint,identity.paint)
+    if(closed)panel(x,y+1.69,railZ,width,1.24,'curtain4',0x82968d,FX.glass)
+    return
+  }
+  box(x,y+.02,z,width,.19,depth,0xa5a294,M.stone)
+  box(x,y+.99,railZ,width+.07,.087,.13,0x7f8980,M.iron)
+  for(const s of [-1,1])box(x+s*(width/2-.065),y+.52,z,.13,.91,depth,identity.paint,M.paint,FX.wall)
+  if(closed||identity.rail===2){
+    box(x,y+.52,railZ,width,.91,.12,identity.paint,M.tile,FX.wall)
+    if(closed){
+      box(x,y+1.67,railZ,width,1.38,.12,identity.frame,M.paint)
+      panel(x,y+1.70,railZ+.062,width-.13,1.24,'curtain4',0x82968d,FX.glass)
+      for(const dx of [-.32,0,.32])box(x+dx*width,y+1.68,railZ+.076,.058,1.35,.038,identity.frame,M.iron)
+    }
+  }else{
+    const count=12
+    for(let k=0;k<=count;k++)box(x+(k/count-.5)*width,y+.53,railZ,.031,.88,.042,identity.railPaint,M.iron)
+  }
+}
+
+function courtyardSlab(building,identity,slabX,slabZ,proxy){
+  const {slots,width:w,levels,depth,seed,unitNum,wings}=building
+  const pitch=w/slots,h=3.05*levels
+  const color=vary(identity.wall,identity.finish*(.95+(seed&127)/1600))
+  const mat=identity.material
+  local(slabX,COURT_FLOOR,slabZ,0,()=>{
+    const wing=(w-PASSAGE)/2
+    for(const s of [-1,1]){
+      const xx=s*(w+PASSAGE)/4
+      courtBlock(proxy,xx,1.525,0,wing,3.05,depth,color,mat,FX.wall)
+      if(!proxy)box(xx,.56,0,wing,1.12,depth+.04,identity.base,M.brick,FX.wall)
+    }
+    box(0,(h+3.05)/2,0,w,h-3.05,depth,color,mat,FX.wall)
+    courtyardSlabRoof(w,depth,h,identity,color,seed,proxy)
+    flat(0,.005,0,PASSAGE,depth,0x777c73,M.stone,FX.wet)
+    if(!proxy){
+      for(const z of [-depth*.33,0,depth*.33]){
+        box(0,2.99,z,PASSAGE,.11,.23,0xaaa595,M.stone)
+        box(0,2.91,z,.86,.07,.17,0xd8d7b5,M.plain,FX.lamp,1.7)
+        light(0,2.82,z,.61)
+      }
+      for(const s of [-1,1])local(s*PASSAGE/2,0,0,-s*Math.PI/2,()=>{
+        for(const z of [-2.19,2.19]){
+          box(z,1.06,.021,1.08,2.12,.051,0x41574e,M.paint)
+          box(z,2.16,.065,1.16,.12,.14,identity.entry,M.stone)
+          panel(z,1.61,.05,.32,.35,'door')
+        }
+        panel(0,1.5,.002,.64,.45,'notice',0xc5bea5)
+      })
+    }
+    for(const side of [1,-1])local(0,0,side*depth/2,side>0?0:Math.PI,()=>{
+      const bay=(slots-1)/2
+      const entryPierD=side>0?.38:.16
+      for(const s of [-1,1]){
+        courtBlock(proxy,s*2.02,1.50,entryPierD*.5,.32,3,entryPierD,identity.entry,M.stone)
+      if(!proxy)box(s*1.26,(h+3.05)/2,.071,.17,h-3.05,.18,identity.entry,M.stone)
+        if(!proxy){
+          column(s*(w/2-.24),.09,.124,.051,h-.06,0x85887a,M.iron,5)
+          for(let floor=1;floor<levels;floor++)box(s*(w/2-.24),floor*3.05,.125,.16,.056,.17,0x5b5e51,M.iron)
+        }
+      }
+      box(0,3.15,.40,4.76,.21,.83,identity.entry,M.stone)
+      panel(0,3.15,.817,.79,.17,'enter')
+      panel(-2.51,1.63,.026,.57,.45,'notice',0xd0cab2)
+      panel(2.56,2.23,.026,.71,.39,`unit${unitNum}`)
+      for(let floor=0;floor<levels;floor++){
+        const y=3.05*floor
+        if(!proxy)box(0,y+2.91,.036,w+.06,.111,.14,identity.band,M.stone)
+        const units=wings.flatMap(wing=>wing.floors[floor].units)
+        for(let j=0;j<slots;j++){
+          const x=(j-bay)*pitch, stair=j===bay
+          if(stair&&floor===0)continue
+          const unit=units[side===1?j:slots-1-j]
+          const balcony=side===1&&floor>0&&balconyBay(identity.balconies,j,slots)
+          const closed=balcony&&((seed>>>((j+floor*5)%24))&7)<Math.round(identity.closed*8)
+          if(balcony)courtyardBalcony(x,y+.02,pitch-.48,identity,closed,proxy)
+          // The rear uses a quieter finish. It still has a full inhabited elevation.
+          const window=side===1?unit:{...unit,fixtures:[],curtain:(unit.curtain+floor+3)%9}
+          courtyardWindow(window,x,y+(stair?1.48:1.62),stair?1.38:balcony?2.15:identity.window,stair,balcony,identity,proxy)
+        }
+      }
+      if(!proxy)seeded(seed^(side*0x541ae0c8),()=>{
+        // Repointed bricks, repaired plaster and damp below the gutter.
+        const repair=mat===M.plaster?0x9d947d:identity.base
+        for(let j=0;j<slots;j++){
+          const x=(j-bay)*pitch+rand(-.95,.95)
+          panel(x,h-rand(.27,.40),.007,rand(.45,1.45),rand(.17,.29),mat,vary(repair,rand(.85,1.12)),FX.wall)
+          if(j%2===0)panel(x,h-rand(.92,1.27),.005,rand(.15,.26),rand(.62,1.14),M.moss,vary(0x878873,rand(.76,1.1)))
+          if(j!==bay)panel(x,rand(.36,.64),.024,rand(.24,.94),rand(.09,.32),M.brick,vary(repair,rand(.75,1.15)))
+        }
+      })
+    })
+    for(const side of [-1,1])local(side*w/2,0,0,side*Math.PI/2,()=>{
+      if(!proxy)box(0,h*.5,.046,.81,h,.105,identity.entry,M.stone)
+      panel(0,h-1.04,.102,1.36,.81,`unit${unitNum}`)
+      for(let floor=0;floor<levels;floor++){
+        const y=3.05*floor+1.62
+        for(const x of [-depth*.27,depth*.27]){
+          panel(x,y,.009,1.16,1.24,'curtain2',0x849089,FX.glass)
+          if(!proxy){
+            box(x,y-.67,.053,1.32,.089,.14,identity.band,M.stone)
+            panel(x,y,.016,.046,1.24,M.iron,identity.frame)
+          }
+        }
+      }
+    })
+  })
+}
+
+function courtWashCorner(proxy){
+  courtBlock(proxy,0,.36,0,2.27,.72,.91,0x938e7f,M.stone)
+  box(0,.73,0,2.37,.13,1.01,0xb3b2a0,M.stone)
+  if(proxy)return
+  for(const x of [-.56,.56]){
+    box(x,.813,-.016,.89,.035,.69,0x747e77,M.paint,FX.wet)
+    for(const z of [-.45,.45])box(x,.86,z,1.13,.13,.09,0xb8b6a4,M.stone)
+    box(x,.97,-.41,.049,.27,.049,0x68756c,M.iron)
+    box(x,1.10,-.33,.045,.05,.19,0x969a8b,M.iron)
+  }
+  column(-.52,.838,.075,.195,.083,0xe2e5d4,M.paint,9,.23)
+  column(-.52,.918,.075,.213,.018,0x6c8e91,M.paint,9)
+  box(.93,.947,.23,.21,.056,.33,0xa29477,M.wood)
+}
+
+function courtWorkShed(proxy,locked,bike,identity){
+  const wood=0x726658, metal=0x68736a
+  // Deep eaves shade the bench or bicycle. The saturated sliding doors belong to the store variant.
+  if(locked)courtBlock(proxy,0,1.06,-.16,4.92,2.12,1.26,identity.base,M.brick,FX.wall)
+  else{
+    courtBlock(proxy,0,.47,-.75,4.87,.94,.12,wood,M.wood)
+    for(const x of [-2.34,2.34])courtBlock(proxy,x,1.04,.66,.125,2.08,.13,metal,M.iron)
+  }
+  const a=2.56, r=-.86, f=.90
+  quad([-a,2.15,f],[a,2.15,f],[a,2.48,r],[-a,2.48,r],0x7a8077,M.roof)
+  box(0,2.13,f,a*2,.071,.077,metal,M.iron)
+  if(!proxy)for(let i=-12;i<=12;i++){
+    const x=i*.20
+    quad([x,2.153,f],[x+.043,2.153,f],[x+.043,2.483,r],[x,2.483,r],i%3?0x858880:0x6d766d,M.roof)
+  }
+  if(locked){
+    for(const s of [-1,1]){
+      if(proxy)panel(s*1.21,.99,.508,1.58,1.8,M.wood,0x546d61)
+      else box(s*1.21,.99,.50,1.58,1.8,.072,0x546d61,M.wood)
+      if(!proxy){
+        for(let i=-3;i<=3;i++)box(s*1.21+i*.213,.99,.539,.025,1.74,.016,0x616f5d,M.wood)
+        box(s*1.21,.98,.566,.17,.08,.047,0x484e46,M.iron)
+      }
+    }
+  }else if(bike){
+    if(proxy)local(-.72,0,.07,bike.yaw,()=>box(0,.49,0,1.68,.91,.366,bike.col,M.iron))
+    else bicycle(-.72,.07,bike.yaw,bike.col,bike.seed)
+  }
+}
+
+function courtNotice(proxy){
+  for(const x of [-.96,.96])courtBlock(proxy,x,1.05,0,.074,2.1,.086,0x4c665c,M.iron)
+  courtBlock(proxy,0,1.62,0,2.04,.91,.115,0x4c665c,M.paint)
+  box(0,2.13,.006,2.14,.11,.30,0x5e7170,M.roof)
+  panel(0,1.93,.06,.70,.18,'courtTitle')
+  panel(-.46,1.55,.06,.83,.56,'notice')
+  panel(.52,1.55,.06,.68,.55,'ad5',0xdfd6bd)
+}
+
+function courtHouseholdWork(comp,spec,slabFront,identity,proxy){
+  const {w,court}=comp, {props,layout}=spec
+  const left=-w*.25, right=w*.25
+  const z=props.workZ
+  const side=(court.index%2===0)?1:-1
+  local(0,COURT_FLOOR,0,0,()=>{
+    if(props.shed){
+      const {x,z,yaw,kind}=props.shed
+      local(x,0,z-.02,yaw,()=>courtWorkShed(proxy,kind==='stores',props.bikes[0],identity))
+    }else local(side*left,0,z,0,()=>{
+      if(court.gate||layout==='gateSpine')courtNotice(proxy)
+      else courtWashCorner(proxy)
+    })
+    local(side*right,0,z,0,()=>{
+      if(props.hasLaundry||layout==='staggeredYard'){
+        for(const x of [-1.58,1.58])courtBlock(proxy,x,.94,0,.081,1.88,.081,0x777e72,M.iron)
+        if(proxy)box(0,1.85,0,3.16,.022,.02,0x777e72,M.iron)
+        else seeded(props.yardSeed,()=>laundry(0,1.88,0,3.16,0))
+        courtBlock(proxy,0,.13,.48,.58,.26,.51,0x7b9183,M.paint)
+        if(!proxy)flat(0,.263,.48,.46,.41,0x586f64,M.paint,FX.wet)
+      }else{
+        const y=.443
+        courtBlock(proxy,0,y/2,0,1.94,y,.48,0x8d8c7e,M.stone)
+        box(0,y,.02,1.96,.058,.51,0x817055,M.wood)
+      }
+    })
+    if(court.gate||court.index%3===0){
+      const bike=props.bikes[1], x=side*(right+2.09), angle=side*Math.PI/2+bike.yaw*.21
+      if(proxy)local(x,0,z,angle,()=>box(0,.49,0,1.68,.91,.366,bike.col,M.iron))
+      else bicycle(x,z,angle,bike.col,bike.seed)
+    }
+    const treeX=side*(w*.5-.99)
+    const planterZ=z+.29
+    courtBlock(proxy,treeX,.145,planterZ,1.30,.29,1.22,0x898a7c,M.stone)
+    flat(treeX,.291,planterZ,1.10,1.02,0x605645,M.soil)
+    if(court.index%3!==2){
+      emitOrganicTree(treeX,.30,planterZ,props.yardSeed^0x92,!proxy,{
+        whitewash:false,species:court.index%2===0?'poplar':'pagoda',
+        height:6.55+(props.yardSeed&7)*.18,spread:.51,
+      })
+    }else if(!proxy)for(let i=-1;i<=1;i++)tuft(treeX+.31*i,.301,planterZ,.44,props.yardSeed^i)
+    if(!proxy)for(let i=-1;i<=1;i++){
+      const sx=treeX-.16*side, sz=planterZ+i*.33
+      tuft(sx,.301,sz,.31,props.yardSeed^(i+17))
+    }
+  })
+  const poleX=-side*(w*.5-.65)
+  courtBlock(proxy,poleX,2.36,z,.086,4.72,.086,0x7f8171,M.iron)
+  if(!proxy)lod(1,()=>{
+    const {width,offset}=spec.building
+    const meterX=offset-side*(width*.5-.13), frontZ=slabFront+.045
+    box(meterX,3.42,frontZ,.24,.52,.08,0x5e6860,M.iron)
+    panel(meterX,3.44,frontZ+.042,.15,.16,'notice')
+    box(poleX,4.71,z,.099,.13,.33,0x7c8073,M.iron)
+    for(const dz of [-.115,.115])wire([poleX,4.65,z+dz],[meterX,3.66+dz,frontZ],.13,.014,0x514f47,6)
+  })
+}
+
+function emitSharedCourtyard(lx,lz,comp,spec,yaw,proxy){
+  const {d,court}=comp
+  const {building,family}=spec
+  const identity=estateIdentity(family)
+  const roofPattern=(court.index+(court.seed>>>27))%4
+  const slabIdentity={...identity,roof:roofPattern===3?identity.roof:roofPattern}
+  const slabZ=building.setback+(building.depth-d)*.5
+  const slabFront=slabZ+building.depth*.5
+  const bounds=courtyardBounds(comp)
+  const {left,right,rear,front}=bounds
+  const laneStart=front-COURT_LANE, span=right-left, midX=(left+right)*.5
+  local(lx,comp.padY,lz,yaw,()=>{
+    // Matching pad edge and elevation keep the lane continuous across streamed owners.
+    flat(midX,COURT_FLOOR,(laneStart+rear)*.5,span,laneStart-rear,identity.court[2],M.paving,FX.wet)
+    flat(midX,COURT_FLOOR,(laneStart+front)*.5,span,COURT_LANE,0x85877e,M.stone,FX.wet)
+    if(!proxy)ground(midX,COURT_FLOOR,(rear+front)*.5,span,front-rear)
+    courtyardBoundary(court,bounds,spec,identity,proxy)
+    if(court.gate){
+      for(const [z,h,width,depth] of [[.31,-.134,3.58,.62],[.91,-.28,3.82,.58]]){
+        box(0,(COURT_FOUNDATION+h)*.5,front+z,width,h-COURT_FOUNDATION,depth,0x817e71,M.stone)
+        if(!proxy)ground(0,h,front+z,width,depth)
+      }
+    }
+    const pathZ=(slabFront+laneStart)*.5
+    flat(building.offset,COURT_FLOOR+.003,pathZ,3.55,laneStart-slabFront,0x91948a,M.stone)
+    if(!proxy)seeded(spec.props.yardSeed,()=>{
+      for(const s of [-1,1]){
+        const x=midX+s*span*.25,z=laneStart+.10
+        flat(x,COURT_FLOOR+.003,z,1.18,.15,0x6d7168,M.iron)
+        for(let i=-4;i<=4;i++)flat(x+i*.12,COURT_FLOOR+.004,z,.041,.094,0x4b4f47,M.plain)
+        flat(x+s*.84,COURT_FLOOR+.003,z+.36,rand(.46,1.25),rand(.16,.32),0x6b7165,M.stone,FX.wet)
+      }
+    })
+    courtyardSlab(building,slabIdentity,building.offset,slabZ,proxy)
+    courtHouseholdWork(comp,spec,slabFront,identity,proxy)
+  })
+}
+
 export function emitEstateCompound(lx,lz,comp,spec,yawDisplay,proxy){
+  if(comp.court){
+    emitSharedCourtyard(lx,lz,comp,spec,yawDisplay,proxy)
+    return
+  }
   const {building,family,layout,props}=spec
   const {slots,levels,depth,seed,unitNum}=building
   const w=slots*3.6 // 18.0 m

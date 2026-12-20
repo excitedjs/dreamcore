@@ -8,7 +8,7 @@
     "build": "node tools/build.mjs",
     "build:world": "node tools/build.mjs --world",
     "build:web": "node tools/build.mjs --web",
-    "deploy:pages": "node tools/deploy-pages.mjs",
+    "deploy:pages": "gh workflow run pages.yml --ref main",
     "build:preview": "node tools/build.mjs --preview",
     "build:test": "node tools/build.mjs --test",
     "bake": "node tools/bake/ensure.mjs --bake",

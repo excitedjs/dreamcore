@@ -34,8 +34,137 @@ export function hamletCottageLayouts(comp,spec){
   return out
 }
 
+// All campus structural masses are emitted in both LODs; physics belongs to the full pass.
+function campusWall(x,z,w,d,proxy){
+  box(x,1.1,z,w,2.2,d,0xa37159,M.redbrick,FX.wall)
+  box(x,2.24,z,w+.05,.12,d+.05,0x999383,M.stone)
+  if(!proxy)solid(x,1.1,z,w,2.2,d)
+}
+function campusBoundary(spec,proxy){
+  campusWall(-30.3,0,.35,43.6,proxy)
+  campusWall(30.3,0,.35,43.6,proxy)
+  campusWall(0,-21.8,60.8,.35,proxy)
+  const wallCenter=spec.kind==='school'?19.3:17
+  const wallWidth=spec.kind==='school'?22:26.4
+  campusWall(-wallCenter,21.8,wallWidth,.35,proxy)
+  campusWall(wallCenter,21.8,wallWidth,.35,proxy)
+  if(spec.kind==='school'){
+    // The reused gate includes its own flanking walls, from x=2.7 to 8.3.
+    local(0,0,21.8,0,()=>schoolGate({central:spec.central},proxy))
+  }else{
+    for(const x of [-3.5,3.5]){
+      box(x,1.65,21.8,.65,3.3,.65,0xc2baa7,M.plaster)
+      if(!proxy)solid(x,1.65,21.8,.65,3.3,.65)
+    }
+    box(0,3.6,21.8,7.6,.7,.5,0xc3baa7,M.plaster)
+    panel(0,3.6,22.07,6.2,.58,spec.kind==='hospital'?'hospitalCounty':'cotton',0xffffff)
+  }
+}
+function trackRing(cx,cz,outerX,outerZ,width){
+  // Elliptical running lanes, split into short chords to keep proxy geometry bounded.
+  for(let lane=0;lane<3;lane++){
+    const rx=outerX-lane*width,rz=outerZ-lane*width
+    for(let i=0;i<24;i++){
+      const a=i*Math.PI/12,b=(i+1)*Math.PI/12
+      quad([cx+rx*Math.cos(a),.022,cz+rz*Math.sin(a)],
+        [cx+rx*Math.cos(b),.022,cz+rz*Math.sin(b)],
+        [cx+(rx-.055)*Math.cos(b),.022,cz+(rz-.055)*Math.sin(b)],
+        [cx+(rx-.055)*Math.cos(a),.022,cz+(rz-.055)*Math.sin(a)],0xdfd7c5,M.paint)
+    }
+  }
+}
+function campusBikeShed(seed,proxy){
+  if(!proxy){seeded(seed,()=>bikeShed());return}
+  for(const x of [-3.57,0,3.57])for(const z of [-1.12,1.12]){
+    const h=z<0?2.47:2.12
+    box(x,h/2,z,.11,h,.11,0x6e5b49,M.wood)
+  }
+  box(0,.61,-1.24,7.34,1.15,.079,0x8d7860,M.wood)
+  box(0,2.32,0,7.6,.14,2.74,0x858c86,M.roof)
+}
+function emitLargeCampus(comp,spec,proxy){
+  emitTerracePlinth(62,46,0x9a9588,proxy,0)
+  campusBoundary(spec,proxy)
+  if(spec.kind==='school'){
+    local(0,0,-15.2,0,()=>school({large:true,central:spec.central},proxy))
+    if(!proxy)ground(0,.24,-15.2,42.2,11.4)
+    flat(0,.012,5,52,27,0xa77860,M.soil)
+    trackRing(0,5,24,12,1.1)
+    flat(0,.025,5,25,13,0x929087,M.stone)
+    if(!proxy){
+      for(const z of [-1,11])flat(0,.03,z,24,.06,0xe2dbc9,M.paint)
+      for(const x of [-12,0,12])flat(x,.03,5,.06,12,0xe2dbc9,M.paint)
+    }
+    local(-12.8,0,5,Math.PI/2,()=>basketballHoop({},proxy))
+    local(12.8,0,5,-Math.PI/2,()=>basketballHoop({},proxy))
+    local(0,0,-8.2,0,()=>flagPole({},proxy))
+    if(!proxy){
+      ground(0,.38,-8.2,1.4,1.4)
+    }
+    local(-27,0,10,Math.PI/2,()=>campusBikeShed(spec.campus.service,proxy))
+    local(26,0,-5,Math.PI/2,()=>pingPongTable({},proxy))
+  }else if(spec.kind==='hospital'){
+    local(0,0,-13.7,0,()=>hospital({large:true},proxy))
+    // A small admission and pharmacy wing around an open forecourt.
+    for(const x of [-25.5,25.5]){
+      box(x,2.6,1.5,6.8,5.2,14,0xd1ccc0,M.tile,FX.wall)
+      if(!proxy)solid(x,2.6,1.5,6.8,5.2,14)
+      for(const z of [-3,1,5])local(x>0?x-3.41:x+3.41,0,z,x>0?-Math.PI/2:Math.PI/2,()=>{
+        panel(0,2.7,0,1.8,1.5,'curtain2',0xa8b8ae,FX.glass)
+        if(!proxy)box(0,1.9,.04,2,.12,.18,0xaaa79a,M.stone)
+      })
+    }
+    flat(0,.014,8,36,24,0xaaa79c,M.paving)
+    for(const x of [-18,18]){
+      emitOrganicTree(x,0,11,spec.campus.yard^(x+20),!proxy,{species:'camphor',height:6.5})
+      if(proxy)local(x,0,15,x<0?Math.PI/2:-Math.PI/2,()=>box(0,.465,0,2,.9,.53,0x805d43,M.wood))
+      else seeded(spec.campus.yard^(x+31),()=>bench(x,15,x<0?Math.PI/2:-Math.PI/2))
+    }
+    local(-25,0,14,0,()=>campusBikeShed(spec.campus.service,proxy))
+  }else{
+    // Four sawteeth run along the workshop depth; each has a real vertical glazed riser.
+    const left=-24,right=16,z0=-20,z1=2,h=6,pitch=10
+    box((left+right)/2,h/2,(z0+z1)/2,right-left,h,z1-z0,0x9d6b57,M.redbrick,FX.wall)
+    if(!proxy)solid((left+right)/2,h/2,(z0+z1)/2,right-left,h,z1-z0)
+    for(let i=0;i<4;i++){
+      const x=left+i*pitch,peak=x+pitch
+      quad([x,h,z1],[peak,h+2,z1],[peak,h+2,z0],[x,h,z0],0x575955,M.roof)
+      quad([peak,h,z0],[peak,h+2,z0],[peak,h+2,z1],[peak,h,z1],0x708482,M.plain,FX.glass)
+      triangle([x,h,z1],[peak,h,z1],[peak,h+2,z1],0x9d6b57,M.redbrick)
+      triangle([peak,h,z0],[x,h,z0],[peak,h+2,z0],0x9d6b57,M.redbrick)
+    }
+    // Chimney and elevated water tank remain recognizable beyond the roofs.
+    column(22,0,-14,1.2,18,0x8e5d4c,M.redbrick,8,.75)
+    if(!proxy)solid(22,9,-14,2.4,18,2.4)
+    for(const x of [20,25])for(const z of [2,7]){
+      box(x,3.6,z,.4,7.2,.4,0x88877e,M.stone)
+      if(!proxy)solid(x,3.6,z,.4,7.2,.4)
+    }
+    box(22.5,7.4,4.5,6.2,.4,6.2,0x89877c,M.stone)
+    column(22.5,7.6,4.5,2.7,3.6,0xa49d8d,M.stone,10)
+    if(!proxy){
+      for(let x=-20;x<=12;x+=4){
+        box(x,3,2.05,2.2,1.8,.08,0x6d817d,M.plain,FX.glass)
+      }
+      box(-4,1.6,2.06,4,3.2,.12,0x45594e,M.iron)
+    }
+    local(-23,0,14,0,()=>campusBikeShed(spec.campus.service,proxy))
+    local(20,0,14,-.2,()=>{
+      if(proxy){
+        box(-.825,.464,0,1.505,.928,1.26,0x953836,M.iron)
+        box(.567,.976,0,1.269,1.952,1.072,0x953836,M.iron)
+        box(1.379,.537,0,.445,1.074,.282,0x424340,M.iron)
+      }else seeded(spec.campus.yard,()=>deliveryTrike({style:1,cab:true}))
+    })
+  }
+}
+
 export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
   local(lx,comp.padY,lz,yawDisplay,()=>{
+    if(comp.large===true && (spec.kind==='hospital'||spec.kind==='school'||spec.kind==='factory')){
+      emitLargeCampus(comp,spec,proxy)
+      return
+    }
     if(spec.kind==='hospital'){
       emitTerracePlinth(23.4,17.2,0x8b8880,proxy,0)
       local(0,0,-1.8,0,()=>{
@@ -147,7 +276,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
         for(let b=0;b<bays;b++){
           const x0=-w*0.5+b*bw, x1=x0+bw
           quad([x0,h,d*0.5],[x1,h,d*0.5],[x1,h+1.8,-d*0.5],[x0,h+1.8,-d*0.5],0x5c5b57,M.roof)
-          if(!proxy)quad([x0,h+1.8,-d*0.5],[x1,h+1.8,-d*0.5],[x1,h,-d*0.5],[x0,h,-d*0.5],0x48585c,M.glass,FX.glass)
+          if(!proxy)quad([x0,h+1.8,-d*0.5],[x1,h+1.8,-d*0.5],[x1,h,-d*0.5],[x0,h,-d*0.5],0x48585c,M.plain,FX.glass)
         }
         column(w*0.38,h-0.4,-d*0.28,0.68,9.2,0x8e5d4c,M.redbrick,proxy?6:10,0.46)
         // Prominent 1990s factory enamel signboard ('cotton') above main workshop gate canopy (fixes Seed 731 (0,1)!)
@@ -158,7 +287,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
           for(let b=0;b<5;b++){
             const wx=-w*0.5+2.2+b*4.2
             if(b===2)continue
-            box(wx,3.2,d*0.5+0.04,2.4,2.2,0.08,0x3d4b4f,M.glass,FX.glass)
+            box(wx,3.2,d*0.5+0.04,2.4,2.2,0.08,0x3d4b4f,M.plain,FX.glass)
             box(wx,2.05,d*0.5+0.08,2.55,0.12,0.16,0x8c877c,M.stone)
           }
           box(0,1.9,d*0.5+0.06,3.4,3.8,0.12,0x3c5c50,M.iron)

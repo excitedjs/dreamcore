@@ -7,6 +7,7 @@ import {Q,TILE_SIZE,TILE_TICKS,TRUNK_MAX_GRADE,LANE_MAX_GRADE} from '../../src/w
 import {toQ,fromQ} from '../../src/world/v3/frame.js'
 import {valleyAxisV,gapSaddleU} from '../../src/world/v3/watershed.js'
 import {createSurvey} from '../../src/world/v3/county.js'
+import {townPlan} from '../../src/world/v3/plan.js'
 import {roadAt,saddlePassY,bridgesInBounds,SHELF_V,BRIDGE_HALF} from '../../src/world/v3/roads.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
@@ -136,8 +137,8 @@ for(const seed of SEEDS){
   }
 
   // Packed support triangles on seed 731 (0,-6), (7,-3), seed 482 (7,30), seed 78 (7,0), seed 20 (-2,-5):
-  // EVERY walkable triangle MUST obey <= 35% natural slope, and Seed 78 (7,0) asphalt crossfall <= 2%!
-  for(const [sd,ti,tj,cap] of [[731,0,-6,0.35],[731,7,-3,0.35],[482,7,30,0.35],[78,7,0,0.02],[20,-2,-5,0.35]]){
+  // Every walkable triangle must obey the 35% natural-slope limit.
+  for(const [sd,ti,tj] of [[731,0,-6],[731,7,-3],[482,7,30],[78,7,0],[20,-2,-5]]){
     const sv=createSurvey(sd,world(sd))
     const ct=compileV3Tile(sv,ti,tj,true)
     const {xyzQ,kind}=ct.tile.support
@@ -149,30 +150,46 @@ for(const seed of SEEDS){
       const e2x=xyzQ[b+6]-xyzQ[b], e2y=xyzQ[b+7]-xyzQ[b+1], e2z=xyzQ[b+8]-xyzQ[b+2]
       const nx=e1y*e2z-e1z*e2y, ny=e1z*e2x-e1x*e2z, nz=e1x*e2y-e1y*e2x
       const grad=Math.hypot(nx,nz)/Math.max(1e-6,Math.abs(ny))
-      assert.ok(grad<=cap,`Seed ${sd} (${ti},${tj}) walkable triangle ${t} exceeded ${(cap*100).toFixed(0)}%: ${(grad*100).toFixed(2)}%`)
+      assert.ok(grad<=0.35,`Seed ${sd} (${ti},${tj}) walkable triangle ${t} exceeded 35%: ${(grad*100).toFixed(2)}%`)
     }
   }
-  // Seed 20 (-2,-5): roadbed blendT MUST be 1.0 under asphalt (zero moss burial!).
-  const s20=createSurvey(20,world(20))
-  const [u20Q,v20Q]=s20.frame.pointToSurvey(toQ(-45.32),toQ(-146.52))
-  assert.equal(roadAt(s20.root,fromQ(u20Q),fromQ(v20Q)).blendT,1,'Seed 20 (-2,-5) roadbed under-blended!')
 
-  // Seed 100 (-25,-1): full-quad min-slope triangulation MUST keep ALL emitted asphalt slopes <= 2%!
-  const s100=createSurvey(100,world(100))
-  const c100=compileV3Tile(s100,-25,-1,true)
-  for(const m of c100.tile.meshes){
-    if(m.detail)continue
-    const d=m.data, idx=m.index
-    for(let k=0;k<idx.length;k+=3){
-      const i0=idx[k]*16
-      if(d[i0+11]!==M.asphalt)continue
-      const i1=idx[k+1]*16, i2=idx[k+2]*16
-      const e1x=d[i1]-d[i0], e1y=d[i1+1]-d[i0+1], e1z=d[i1+2]-d[i0+2]
-      const e2x=d[i2]-d[i0], e2y=d[i2+1]-d[i0+1], e2z=d[i2+2]-d[i0+2]
-      const nx=e1y*e2z-e1z*e2y, ny=e1z*e2x-e1x*e2z, nz=e1x*e2y-e1y*e2x
-      const g=Math.hypot(nx,nz)/Math.max(1e-6,Math.abs(ny))
-      assert.ok(g<=0.02,`Seed 100 (-25,-1) asphalt slope ${(g*100).toFixed(3)}% > 2%`)
+  // Exercise the asphalt near both terminal crossings, including the extension past each crossing centre.
+  const terminalProbes=survey=>{
+    const street=townPlan(survey.root,0,0).streets.find(s=>s.v>SHELF_V)
+    return [street.lo-3.2,street.hi+3.2].flatMap(u=>{
+      const v=valleyAxisV(survey.root,0,u)+street.v
+      const rd=roadAt(survey.root,u,v)
+      assert.ok(rd.id?.startsWith('urban/back/0/0/'),`missing terminal asphalt at U=${u}`)
+      const [tu,tv]=rd.tangent
+      return [-0.85,0.85].map(t=>[u-t*street.halfW*tv,v+t*street.halfW*tu])
+    })
+  }
+  const s20=createSurvey(20,world(20))
+  for(const [u,v] of terminalProbes(s20)){
+    assert.equal(roadAt(s20.root,u,v).blendT,1,`Seed 20 terminal roadbed under-blended at ${u}, ${v}`)
+  }
+
+  // Full-quad min-slope triangulation keeps every asphalt triangle in these tiles below 2%.
+  for(const [seed,i,j] of [[78,7,0],[100,-25,-1]]){
+    const {tile}=compileV3Tile(createSurvey(seed,world(seed)),i,j,true)
+    let triangles=0
+    for(const m of tile.meshes){
+      if(m.detail)continue
+      const d=m.data, idx=m.index
+      for(let k=0;k<idx.length;k+=3){
+        const i0=idx[k]*16
+        if(d[i0+11]!==M.asphalt)continue
+        triangles++
+        const i1=idx[k+1]*16, i2=idx[k+2]*16
+        const e1x=d[i1]-d[i0], e1y=d[i1+1]-d[i0+1], e1z=d[i1+2]-d[i0+2]
+        const e2x=d[i2]-d[i0], e2y=d[i2+1]-d[i0+1], e2z=d[i2+2]-d[i0+2]
+        const nx=e1y*e2z-e1z*e2y, ny=e1z*e2x-e1x*e2z, nz=e1x*e2y-e1y*e2x
+        const g=Math.hypot(nx,nz)/Math.max(1e-6,Math.abs(ny))
+        assert.ok(g<=0.02,`Seed ${seed} (${i},${j}) asphalt slope ${(g*100).toFixed(3)}% > 2%`)
+      }
     }
+    assert.ok(triangles>0,`Seed ${seed} (${i},${j}) missing asphalt`)
   }
 
   // Helper: vertical ray hits against detail-0 base meshes in tile-local coordinates.
@@ -232,12 +249,21 @@ for(const seed of SEEDS){
   const c864=compileV3Tile(s864,-9,1,true)
   assert.ok(c864.tile.support.kind.length>0)
 
-  // Seed 160 (3,1) display (141.23, 48.27): asphalt MUST sit cleanly above moss!
-  const c160=compileV3Tile(createSurvey(160,world(160)),3,1,true)
-  const h160=rayHits(c160.tile,141.23-(3*36+18),48.27-(1*36+18))
-  const topAsph=Math.max(...h160.filter(h=>h.mat===M.asphalt).map(h=>h.y))
-  const topMoss=Math.max(...h160.filter(h=>h.mat===M.moss).map(h=>h.y))
-  assert.ok(topAsph>topMoss+0.02,`Seed 160 (3,1) moss ${topMoss} poked above asphalt ${topAsph}`)
+  // Terminal asphalt must sit at least 2 cm above its underlying terrain.
+  const s160=createSurvey(160,world(160))
+  for(const [u,v] of terminalProbes(s160)){
+    const [xQ,zQ]=s160.frame.pointToDisplay(toQ(u),toQ(v))
+    const [i,j]=s160.frame.tileOfDisplay(xQ,zQ)
+    const [x,z]=s160.frame.toTileLocalM(xQ,zQ,i,j)
+    const {tile}=compileV3Tile(s160,i,j,true)
+    const hits=rayHits(tile,x,z)
+    const asphalt=hits.filter(h=>h.mat===M.asphalt)
+    const ground=hits.filter(h=>h.mat===M.moss||h.mat===M.paving)
+    assert.equal(asphalt.length,1,`Seed 160 expects continuous terminal asphalt at ${u}, ${v}`)
+    assert.ok(ground.length>0,`Seed 160 missing ground beneath road at ${u}, ${v}`)
+    const topGround=Math.max(...ground.map(h=>h.y))
+    assert.ok(asphalt[0].y>topGround+0.02,`Seed 160 ground ${topGround} poked above asphalt ${asphalt[0].y}`)
+  }
 }
 
 console.log('v3 Phase 2 Gate 2 (roads, bridges & traversal) PASS')

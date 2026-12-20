@@ -7,8 +7,9 @@ import {world as v3World} from '../world/v3/seed.js'
 import {createSurvey as createV3Survey,countyPlan} from '../world/v3/county.js'
 import {valleyAxisV,gapSaddleU,basinProfileAt} from '../world/v3/watershed.js'
 import {heightAt} from '../world/v3/terrain.js'
-import {finishedGroundAt,SHELF_V} from '../world/v3/roads.js'
-import {compoundsInBounds} from '../world/v3/zoning.js'
+import {finishedGroundAt,roadAt,SHELF_V} from '../world/v3/roads.js'
+import {compoundsInBounds,padExtents} from '../world/v3/zoning.js'
+import {townPlan} from '../world/v3/plan.js'
 import {ecologyInBounds} from '../world/v3/ecology.js'
 import {toQ,fromQ,floorDiv} from '../world/v3/frame.js'
 import {TILE_TICKS} from '../world/v3/limits.js'
@@ -16,7 +17,64 @@ import {TILE_TICKS} from '../world/v3/limits.js'
 const colours={flats:'#c2a078',corner:'#ac7056',shops:'#b17e61',cottages:'#c5ac83',
   market:'#ca8562',village:'#b3ac7e',river:'#aebc90'}
 const types={center:'老城',street:'商街',estate:'院门',lane:'楼间',chess:'街坊',market:'早市',bridge:'河桥',lake:'湖湾',village:'乡村',
-  fields:'稻田',pass:'山口',next:'下一城',prev:'上一城'}
+  fields:'稻田',pass:'山口',next:'下一城',prev:'上一城',school:'学校',factory:'工厂'}
+
+function clearOfPads(compounds,u,v,margin=1.2){
+  return compounds.every(c=>{
+    const [hu,hv]=padExtents(c)
+    return Math.abs(u-c.su)>=hu+margin||Math.abs(v-c.sv)>=hv+margin
+  })
+}
+
+// Optional destinations are actual home-county compounds, approached from
+// their facing side on the nearest planned street center. Do not invent a
+// landmark when its entrance has no clear adjacent road.
+export function v3FacilityStops(atlas,compounds=compoundsInBounds(atlas.root,-350,210,-245,400)){
+  const {root,home,makeStop}=atlas, plan=townPlan(root,0,0)
+  const kinds=[['school','学校'],['estate','住宅区'],['factory','工厂'],['market','集市'],['hospital','医院'],['cinema','影院']]
+  const eligible=compounds.filter(c=>c.countyName===home.name&&c.su>=-350&&c.su<=210&&c.sv>=-245&&c.sv<=400)
+  const out=[]
+  for(const [kind,label] of kinds){
+    const candidates=[]
+    for(const c of eligible){
+      if(c.kind!==kind||(c.court&&!c.court.gate))continue
+      const fu=c.faceU??0,fv=c.faceV??1
+      const gu=c.su+fu*c.d/2, gv=c.sv+fv*c.d/2
+      if(fv)for(const street of plan.streets){
+        if(gu<street.lo||gu>street.hi)continue
+        const u=gu,v=valleyAxisV(root,0,u)+street.v, distance=(v-gv)*fv
+        if(distance>=0&&distance<=24)candidates.push({c,u,v,distance})
+      }
+      if(fu)for(const cross of plan.crossings){
+        const u=cross.u,v=gv, rel=v-valleyAxisV(root,0,u), distance=(u-gu)*fu
+        if(rel>=cross.from&&rel<=cross.to&&distance>=0&&distance<=24)candidates.push({c,u,v,distance})
+      }
+    }
+    // Prefer a campus with a sports ground or a shared residential court
+    // over a compact frontage. Break ties by proximity to the town centre.
+    const rank=({c,u,v,distance})=>(c.large||c.court?0:1000)+Math.hypot(u-home.seatU,v-home.seatV)+distance
+    candidates.sort((a,b)=>rank(a)-rank(b)||a.c.su-b.c.su||a.c.sv-b.c.sv)
+    for(const {c,u,v} of candidates){
+      const road=roadAt(root,u,v), ground=finishedGroundAt(root,u,v)
+      if(road.kind==='none'||road.dist>.25||!ground.passable||!clearOfPads(compounds,u,v))continue
+      // A nearer road on the far side of another parcel is not an entrance.
+      const fu=c.faceU??0,fv=c.faceV??1
+      let approach=true
+      for(let d=1;d<Math.hypot(u-(c.su+fu*c.d/2),v-(c.sv+fv*c.d/2))-.5;d+=1){
+        const pu=u-fu*d,pv=v-fv*d
+        if(!clearOfPads(compounds,pu,pv,.35)||!finishedGroundAt(root,pu,pv).passable){approach=false;break}
+      }
+      if(!approach)continue
+      const eco=ecologyInBounds(root,u-4,u+4,v-4,v+4,compounds,{needShrubs:false})
+      if(eco.trees.some(t=>Math.hypot(u-t.u,v-t.v)<1.2)||eco.rocks.some(r=>Math.hypot(u-r.u,v-r.v)<r.size+1.2))continue
+      const stop=makeStop(kind,home.name+label,u,v,c.su,c.sv)
+      stop.compoundId=c.id
+      out.push(stop)
+      break
+    }
+  }
+  return out
+}
 
 // Pure framing & stop planner for v3 regional atlas (shared by drawV3Atlas and Phase 4 tests).
 // Dynamically re-centers viewport whenever the player travels outside the default home-to-next box (e.g. bridge / prev)!
@@ -66,9 +124,12 @@ export function v3AtlasFrame(seed,a,b,wx=0,wz=0,W=1080,H=550){
 
 // Certified v3 topographic regional atlas & dry-ground travel planner (Phase 2..4).
 function drawV3Atlas(canvas,container,stream,walker,travel){
+  canvas._atlasCleanup?.()
   const {seed,a,b}=stream
   const ctx=canvas.getContext('2d',{willReadFrequently:true}), W=canvas.width, H=canvas.height
-  const {root,curU,curV,spanU,spanV,scale,leftU,topV,X,Y,makeStop,stops}=v3AtlasFrame(seed,a,b,walker.x,walker.z,W,H)
+  const atlas=v3AtlasFrame(seed,a,b,walker.x,walker.z,W,H)
+  const {root,curU,curV,spanU,spanV,scale,leftU,topV,X,Y,makeStop,stops}=atlas
+  const allStops=[...stops]
 
   // Rasterize real v3 terrain elevation & water contours cleanly on an 8px grid.
   const stepPx=8
@@ -89,13 +150,26 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
   const k0=floorDiv(Math.floor(leftU-400),1152), k1=floorDiv(Math.floor(leftU+spanU+400),1152)
   const j0=Math.floor((topV-260)/1152), j1=Math.ceil((topV+spanV+260)/1152)
 
-  // Draw all county core zones visible in the dynamic viewport.
-  for(let jj=j0;jj<=j1;jj++)for(let kk=k0;kk<=k1;kk++){
-    const c=countyPlan(root,kk,jj)
-    ctx.fillStyle='#c2a07888'
+  // The terrain raster can skip a narrow river entirely; trace its wet banks
+  // at a finer resolution, including the widened lake reaches.
+  for(let jj=j0;jj<=j1;jj++){
+    if(jj*1152+90<topV||jj*1152-90>topV+spanV)continue
+    const banks=[[],[]], n=Math.ceil(spanU/12)
+    for(let i=0;i<=n;i++){
+      const u=leftU+spanU*i/n, axis=valleyAxisV(root,jj,u)
+      const profile=basinProfileAt(root,floorDiv(Math.floor(u),1152),jj,u)
+      for(let side=0;side<2;side++){
+        const sign=side?1:-1
+        let edge=0
+        for(let d=0;d<=profile.halfW+0.5;d+=2)if(heightAt(root,u,axis+sign*d).wet)edge=d
+        banks[side].push([X(u),Y(axis+sign*edge)])
+      }
+    }
     ctx.beginPath()
-    ctx.ellipse(X(c.seatU),Y(c.seatV),c.coreRadiusU*scale,c.coreRadiusV*scale,0,0,Math.PI*2)
-    ctx.fill()
+    for(const [i,p] of [...banks[0],...banks[1].reverse()].entries()){
+      if(i===0)ctx.moveTo(...p);else ctx.lineTo(...p)
+    }
+    ctx.closePath();ctx.fillStyle='#5c9393';ctx.fill()
   }
 
   // Draw real E-W valley trunks & N-S mountain-pass/bridge trunks across all visible rows!
@@ -119,17 +193,43 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
     }
   }
 
+  // Town streets come from the same plan used by the road generator. Their
+  // V coordinates are offsets from the curving valley axis, not world V.
+  for(let jj=j0;jj<=j1;jj++)for(let kk=k0;kk<=k1;kk++){
+    if(kk*1152+210<leftU||kk*1152-350>leftU+spanU)continue
+    if(jj*1152+400<topV||jj*1152-245>topV+spanV)continue
+    const plan=townPlan(root,kk,jj)
+    for(const street of plan.streets){
+      ctx.beginPath()
+      const n=Math.max(1,Math.ceil((street.hi-street.lo)/16))
+      for(let i=0;i<=n;i++){
+        const u=street.lo+(street.hi-street.lo)*i/n
+        const v=valleyAxisV(root,jj,u)+street.v
+        if(i===0)ctx.moveTo(X(u),Y(v));else ctx.lineTo(X(u),Y(v))
+      }
+      ctx.lineWidth=Math.max(1,street.halfW*2*scale);ctx.strokeStyle='#f6e8c7';ctx.stroke()
+    }
+    for(const cross of plan.crossings){
+      const axis=valleyAxisV(root,jj,cross.u)
+      ctx.beginPath();ctx.moveTo(X(cross.u),Y(axis+cross.from));ctx.lineTo(X(cross.u),Y(axis+cross.to))
+      ctx.lineWidth=Math.max(1,cross.halfW*2*scale);ctx.strokeStyle='#f6e8c7';ctx.stroke()
+    }
+  }
+
   function dot(x,y,col,r){
     ctx.beginPath();ctx.arc(x,y,r,0,2*Math.PI)
     ctx.fillStyle=col;ctx.fill();ctx.lineWidth=3;ctx.strokeStyle='#fff5d7';ctx.stroke()
   }
-  let baseImg=null
-  canvas._atlasCleanup=()=>{baseImg=null;canvas.onclick=null;container.replaceChildren()}
+  let baseImg=null, cancelled=false, pending=null, focused=''
+  canvas._atlasCleanup=()=>{cancelled=true;clearTimeout(pending);baseImg=null;canvas.onclick=null;container.replaceChildren()}
   const labels=[]
   function paint(code=''){
+    focused=code
     if(code&&baseImg)ctx.putImageData(baseImg,0,0)
     const placed=[]
-    for(const st of [...stops].sort((p,q)=>Number(q.code===code)-Number(p.code===code))){
+    labels.length=0
+    for(const st of [...allStops].sort((p,q)=>Number(q.code===code)-Number(p.code===code))){
+      if(st.compoundId&&st.code!==code)continue
       const x=X(st.u), y=Y(st.v)
       if(x<15||x>W-15||y<16||y>H-16)continue
       const focus=code===st.code, city=st.code==='center'||st.code==='next'||st.code==='prev'
@@ -149,7 +249,7 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
       ctx.fillStyle=col; ctx.fillRect(tx-width/2,ty-h/2,width,h)
       ctx.fillStyle='#fff3d5'; ctx.fillText(st.label,tx,ty+1)
       dot(x,y,col,7)
-      if(!code)labels.push({tx,ty,width,h,id:st.code})
+      labels.push({tx,ty,width,h,id:st.code})
     }
     dot(X(curU),Y(curV),'#cc472a',10)
     ctx.fillStyle='#2a473e'; ctx.font='20px sans-serif'; ctx.textAlign='left'
@@ -158,8 +258,57 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
   }
   baseImg=ctx.getImageData(0,0,W,H)
   paint()
+  // Query one visible county per task so the map and its travel buttons remain
+  // usable while cold compound caches are populated. Never retain world data.
+  const counties=[[-350,210,-245,400,0,0]]
+  for(let jj=j0;jj<=j1;jj++)for(let kk=k0;kk<=k1;kk++){
+    if(kk===0&&jj===0)continue
+    const u0=Math.max(leftU,kk*1152-350), u1=Math.min(leftU+spanU,kk*1152+210)
+    const v0=Math.max(topV,jj*1152-245), v1=Math.min(topV+spanV,jj*1152+400)
+    if(u0<u1&&v0<v1)counties.push([u0,u1,v0,v1,kk,jj])
+  }
+  const seen=new Set()
+  function paintCounty(){
+    if(cancelled||!counties.length)return
+    const [u0,u1,v0,v1,kk,jj]=counties.shift()
+    const compounds=compoundsInBounds(root,u0,u1,v0,v1)
+    if(kk===0&&jj===0){
+      for(const stop of v3FacilityStops(atlas,compounds)){
+        allStops.push(stop)
+        addStopButton(stop)
+      }
+    }
+    ctx.putImageData(baseImg,0,0)
+    const fills={estate:'#b78d70',commerce:'#ae785d',market:'#c5805c',school:'#d8c58e',hospital:'#e3d8c1',cinema:'#ae6652',civicShop:'#9b8062',factory:'#96867b',park:'#8daa76',hamlet:'#b6a37e'}
+    const districtNames={oldStreet:'老街',newTown:'新城区',civicEdu:'文教区',industry:'工业区',village:'城郊村落'}
+    const districts=new Map()
+    for(const c of compounds){
+      if(seen.has(c.id))continue
+      seen.add(c.id)
+      ctx.fillStyle=fills[c.kind]??'#bd9878'
+      ctx.save();ctx.translate(X(c.su),Y(c.sv))
+      ctx.rotate(-Math.atan2(c.faceU??0,c.faceV??1))
+      ctx.fillRect(-c.w*scale/2,-c.d*scale/2,Math.max(1,c.w*scale),Math.max(1,c.d*scale))
+      ctx.restore()
+      if(districtNames[c.sector]){
+        const d=districts.get(c.sector)??{u:0,v:0,n:0}
+        d.u+=c.su;d.v+=c.sv;d.n++;districts.set(c.sector,d)
+      }
+    }
+    ctx.font='12px sans-serif';ctx.textAlign='center';ctx.textBaseline='middle'
+    for(const [sector,d] of districts){
+      if(d.n<3)continue
+      const x=X(d.u/d.n),y=Y(d.v/d.n),label=districtNames[sector]
+      ctx.lineWidth=3;ctx.strokeStyle='#f4e9cb';ctx.strokeText(label,x,y)
+      ctx.fillStyle='#514a3b';ctx.fillText(label,x,y)
+    }
+    baseImg=ctx.getImageData(0,0,W,H)
+    paint(focused||'reset')
+    if(counties.length)pending=setTimeout(paintCounty,0)
+  }
+  pending=setTimeout(paintCounty,0)
   container.replaceChildren()
-  for(const stop of stops){
+  function addStopButton(stop){
     const button=document.createElement('button'), name=document.createElement('b'), detail=document.createElement('small')
     const meters=Math.round(Math.hypot(curU-stop.u,curV-stop.v))
     button.dataset.stop=stop.code
@@ -171,21 +320,19 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
     button.onmouseleave=button.onblur=()=>paint('reset')
     container.append(button)
   }
+  for(const stop of stops)addStopButton(stop)
   canvas.onclick=event=>{
     const x=event.offsetX*W/canvas.clientWidth, y=event.offsetY*H/canvas.clientHeight
     const marker=labels.find(p=>Math.abs(x-p.tx)<=p.width/2&&Math.abs(y-p.ty)<=p.h/2)
-    if(marker)return travel(stops.find(s=>s.code===marker.id))
+    if(marker)return travel(allStops.find(s=>s.code===marker.id))
     let u=leftU+x/scale, v=topV+y/scale
     // Certify arrival against water, cliffs, compounds (hospitals/houses) & ecology trees/rocks!
+    const comps=compoundsInBounds(root,u-56,u+56,v-56,v+56)
+    const eco=ecologyInBounds(root,u-44,u+44,v-44,v+44,comps,{needShrubs:false})
     const isClear=(cu,cv)=>{
       const g=finishedGroundAt(root,cu,cv)
       if(!g.passable)return false
-      const comps=compoundsInBounds(root,cu-18,cu+18,cv-18,cv+18)
-      for(const c of comps){
-        const rad=Math.hypot(c.w*0.5,c.d*0.5)+1.2
-        if(Math.hypot(cu-c.su,cv-c.sv)<rad)return false
-      }
-      const eco=ecologyInBounds(root,cu-4,cu+4,cv-4,cv+4,comps,{needShrubs:false})
+      if(!clearOfPads(comps,cu,cv))return false
       for(const t of eco.trees)if(Math.hypot(cu-t.u,cv-t.v)<1.2)return false
       for(const r of eco.rocks)if(Math.hypot(cu-r.u,cv-r.v)<r.size+1.2)return false
       return true
@@ -200,7 +347,7 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
         }
       }
       if(snapped){[u,v]=snapped}
-      else{v=valleyAxisV(root,Math.round(v/1152),u)+SHELF_V}
+      else return
     }
     travel(makeStop('custom','漫游选点',u,v,u+18,v))
   }

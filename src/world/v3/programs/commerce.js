@@ -10,25 +10,38 @@ import {iceCart} from '../../details/streetlife.js'
 import {bench,bicycle,notice,pot,laundry} from '../../props.js'
 import {emitTerracePlinth} from './estate.js'
 
-// Compact 1990s rear-alley brick/plaster pitched-roof cottage annex (authentic Dongfeng back-alley silhouette, <15 KB!).
-function emitRearAlleyAnnex(x,z,family,proxy){
+// The rear alley has a three-bay brick store and an old pitched-roof
+// workshop. Keep a metre-wide slot between them for bikes and deliveries.
+export function rearBuildings(comp){
+  const half=(comp.w??19.8)/2
+  const storeX=half-5
+  const width=2*half-11
+  return {storeX,width,x:-4.85,passageX:storeX-4.85}
+}
+
+function emitRearAlleyAnnex({x,width},family,proxy){
   const col=family%2===0?0xb3aa98:0x9c705b, mat=family%2===0?M.plaster:M.redbrick
-  local(x,0,z,Math.PI,()=>{
-    box(0,1.5,0,8.2,3.0,4.6,col,mat,FX.wall)
-    quad([-4.35,3.0,2.55],[4.35,3.0,2.55],[4.35,4.05,0],[-4.35,4.05,0],0x595e5b,M.roof)
-    quad([4.35,3.0,-2.55],[-4.35,3.0,-2.55],[-4.35,4.05,0],[4.35,4.05,0],0x595e5b,M.roof)
-    triangle([4.35,3.0,2.55],[4.35,3.0,-2.55],[4.35,4.05,0],col,mat)
-    triangle([-4.35,3.0,-2.55],[-4.35,3.0,2.55],[-4.35,4.05,0],col,mat)
+  const h=width/2, e=h+.25
+  local(x,0,-5.2,Math.PI,()=>{
+    box(0,1.5,0,width,3.0,4.6,col,mat,FX.wall)
+    quad([-e,3,2.55],[e,3,2.55],[e,4.05,0],[-e,4.05,0],0x595e5b,M.roof)
+    quad([e,3,-2.55],[-e,3,-2.55],[-e,4.05,0],[e,4.05,0],0x595e5b,M.roof)
+    triangle([h,3,2.55],[h,3,-2.55],[h,4.05,0],col,mat)
+    triangle([-h,3,-2.55],[-h,3,2.55],[-h,4.05,0],col,mat)
     if(!proxy){
-      solid(0,1.5,0,8.2,3.0,4.6)
-      box(0,0.42,2.32,8.22,0.84,0.06,0x7d7a72,M.stone)
-      // Timber plank door & flanked steel-casement windows facing the rear stone alley.
-      box(0,1.08,2.33,1.15,2.10,0.08,0x3c5243,M.wood)
-      for(const wx of [-2.45,2.45]){
-        box(wx,1.52,2.33,1.32,1.12,0.08,0x3c474c,M.glass,FX.glass)
-        box(wx,0.92,2.38,1.44,0.08,0.14,0x8c897f,M.stone)
+      solid(0,1.5,0,width,3.0,4.6)
+      box(0,0.42,2.32,width+.02,0.84,0.06,0x7d7a72,M.stone)
+      const bays=width>=11?2:1
+      for(let i=0;i<bays;i++){
+        const mid=(i+.5-bays*.5)*width/bays
+        box(mid,1.08,2.33,1.15,2.10,0.08,0x3c5243,M.wood)
+        for(const side of [-1,1]){
+          const wx=mid+side*width/bays*.28
+          box(wx,1.52,2.33,1.32,1.12,0.08,0x3c474c,M.glass,FX.glass)
+          box(wx,0.92,2.38,1.44,0.08,0.14,0x8c897f,M.stone)
+        }
       }
-      box(2.8,4.15,-0.9,0.46,1.15,0.46,0x8b6252,M.redbrick)
+      box(h-1.25,4.15,-0.9,0.46,1.15,0.46,0x8b6252,M.redbrick)
     }
   })
 }
@@ -76,10 +89,10 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       return
     }
 
-    // Commerce: 2 tight shoulder-to-shoulder highStreet shops pushed FORWARD to z=+2.2 (hugging the sidewalk at
-    // Dongfeng 15 m street canyon scale!) with organic dz/dyaw stagger + rear pitched-roof brick annex!
-    // Market: 2 shops at z=-2.6 behind open brick archway + marketTent/marketStall courtyard!
+    // Commerce shops face the pavement, with small depth and yaw changes.
+    // Market shops sit behind the arch and leave a central aisle between stalls.
     const {totalW,isMarket,layouts}=commerceShopLayouts(comp,spec)
+    const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
     emitTerracePlinth(padW,padD,0x858279,proxy,0)
 
@@ -98,8 +111,8 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
         box(0,3.65,7.6,5.2,0.92,0.28,0x934328,M.paint)
       }else{
         // Rear pitched-roof cottage annex & brick store (z=-5.26 matches rotated brickStores's local z=-0.14 exactly!)
-        emitRearAlleyAnnex(-4.4,-5.2,spec.family,true)
-        box(4.8,1.14,-5.26,8.62,2.28,3.88,0x9b6e58,M.redbrick,FX.wall)
+        emitRearAlleyAnnex(rear,spec.family,true)
+        box(rear.storeX,1.14,-5.26,8.62,2.28,3.88,0x9b6e58,M.redbrick,FX.wall)
       }
       return
     }
@@ -123,18 +136,19 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       box(0,3.65,7.6,5.2,0.92,0.28,0x934328,M.paint)
       panel(0,3.65,7.76,3.4,0.82,spec.plateId,0xffffff)
       panel(0,3.65,7.44,3.4,0.82,spec.plateId,0xffffff)
-      local(-4.8,0,4.2,0.06,()=>seeded(spec.stallSeed^0x11,()=>marketTent({style:0})))
-      local(4.8,0,4.2,-0.08,()=>seeded(spec.stallSeed^0x22,()=>marketStall({style:1})))
-      local(7.8,0,5.6,-0.35,()=>seeded(spec.stallSeed^0x33,()=>deliveryTrike({style:spec.trikeStyle,cab:false})))
+      const flip=(spec.stallSeed&1)?1:-1
+      local(-4.8,0,4.2,0.06*flip,()=>seeded(spec.stallSeed^0x11,()=>marketTent({style:(spec.stallSeed>>>1)&1})))
+      local(4.8,0,4.2,-0.08*flip,()=>seeded(spec.stallSeed^0x22,()=>marketStall({style:(spec.stallSeed>>>2)%3})))
+      if(spec.hasTrike)local(7.8,0,5.6,-0.35*flip,()=>seeded(spec.stallSeed^0x33,()=>deliveryTrike({style:spec.trikeStyle,cab:spec.trikeCab})))
     }else{
       // Rear old-town annex (pitched-roof brick cottage + brickStores + hanging laundry) facing the rear stone alley!
       // Park bicycle in the open 2.0 m rear service yard (z=-2.3) & iceCart at outer left pier so NO front display or doorway is ever touched!
-      emitRearAlleyAnnex(-4.4,-5.2,spec.family,false)
-      local(4.8,0,-5.4,Math.PI,()=>seeded(spec.stallSeed^0x72,()=>brickStores()))
+      emitRearAlleyAnnex(rear,spec.family,false)
+      local(rear.storeX,0,-5.4,Math.PI,()=>seeded(spec.stallSeed^0x72,()=>brickStores()))
       seeded(spec.stallSeed^0x66,()=>{
         if(spec.hasIceCart)local(-padW*0.5+0.95,0,7.55,0,()=>iceCart())
-        bicycle(0,-2.95,Math.PI*0.5,0x2b4d46,spec.stallSeed^1)
-        laundry(0.4,0,-2.8,3.2,0.08)
+        bicycle(rear.passageX,-2.95,Math.PI*0.5,0x2b4d46,spec.stallSeed^1)
+        laundry(rear.storeX,0,-2.6,3.2,0.08)
       })
     }
   })

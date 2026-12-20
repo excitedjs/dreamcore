@@ -1,276 +1,347 @@
-// L06 Sector -> L07 District -> L08 Compound Terrain-Responsive Zoning (RFC §3.3 & §5.2).
-// Strictly obeys L0 terrain suitability: never places buildings in floodplains, water, or steep >12% mountain slopes!
-import {child,unit,pick} from './seed.js'
-import {floorDiv} from './frame.js'
-import {BASIN_PITCH} from './limits.js'
+// Allocate whole districts between surveyed streets. A building can be owned
+// by any streaming tile; its neighbours, court and gate are planned just once.
+import {child,unit,pick,bits} from './seed.js'
+import {BASIN_PITCH as P} from './limits.js'
 import {watershedAt,valleyAxisV} from './watershed.js'
 import {slopeAt,heightAt} from './terrain.js'
 import {countyPlan} from './county.js'
-import {roadAt,SHELF_V,BACK_V} from './roads.js'
+import {townPlan} from './plan.js'
+import {roadAt,SHELF_V} from './roads.js'
 
-const P=BASIN_PITCH
+export const SECTORS=Object.freeze(['oldStreet','newTown','civicEdu','industry','village','wilderness'])
+export const COMPOUNDS=Object.freeze(['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet'])
 
-// Six semantic L06 Sectors from RFC §5.2.
-export const SECTORS=Object.freeze([
-  'oldStreet',  // 老街
-  'newTown',    // 新城区
-  'civicEdu',   // 文教区
-  'industry',   // 工业区
-  'village',    // 城郊村落
-  'wilderness', // 山野
-])
+const layouts=new WeakMap()
+const halfRoad=v=>v===SHELF_V?4.2:2.6
+const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x))
+const midpoint=(a,b)=>(a+b)/2
 
-// Ten semantic L08 Compound types from RFC §5.2.
-export const COMPOUNDS=Object.freeze([
-  'estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet'
-])
-
-// Determine L06 Sector and L07 District for a survey point (U, V) strictly from terrain + nearest county seat.
-export function sectorAt(root,U,V){
-  const ws=watershedAt(root,U,V)
-  const h=heightAt(root,U,V)
-  if(h.wet||h.bedY<h.floodY+0.55)return {sector:'wilderness',county:null,base:h,ws}
-
-  // Check nearby basins [k-1, k, k+1] so county seats with negative du (e.g. Seed 69) are NEVER orphaned across k=-1!
-  let c=null, bestR=Infinity, du=0, dv=0
-  for(let kk=ws.k-1;kk<=ws.k+1;kk++){
-    const cand=countyPlan(root,kk,ws.j)
-    const cdu=U-cand.seatU, cdv=V-cand.seatV
-    const r=Math.hypot(cdu/cand.coreRadiusU,cdv/cand.coreRadiusV)
-    if(r<bestR){bestR=r;c=cand;du=cdu;dv=cdv}
-  }
-  const rNorm=bestR
-
-  if(rNorm>2.4||ws.d<=ws.halfW+28||ws.d>=210){
-    return {sector:'wilderness',county:c,base:h,ws,node:child(c.node,'sector','wild',floorDiv(Math.floor(U),144),floorDiv(Math.floor(V),144))}
-  }
-
-  const base=slopeAt(root,U,V)
-  // Inside county core dry alluvial shelf (ws.d in [86, 202], |du| <= coreRadiusU + 36, gentle grade <= 0.14):
-  const inUrbanBand=Math.abs(du)<=c.coreRadiusU+36&&ws.d>=86&&ws.d<=202
-  if((rNorm<=1.0||inUrbanBand)&&base.grad12<=0.14){
-    const secNode=child(c.node,'sector',Math.round(du/72),Math.round(dv/48))
-    let sector='newTown'
-    if(Math.abs(du)<48&&ws.d>=92&&ws.d<=150)sector='oldStreet'
-    else if(du>42)sector='civicEdu'
-    else if(du<-52)sector='industry'
-    else if(unit(secNode,'mix',0)<0.35)sector='oldStreet'
-    return {sector,county:c,base,ws,node:secNode,inUrbanBand:true}
-  }
-  // Rural fringe / gentle valley shelves (grad <= 0.20):
-  if(rNorm<=2.4&&base.grad12<=0.20){
-    return {sector:'village',county:c,base,ws,node:child(c.node,'sector','village',floorDiv(Math.floor(U),72),floorDiv(Math.floor(V),72)),inUrbanBand:false}
-  }
-  return {sector:'wilderness',county:c,base,ws,node:child(c.node,'sector','wild',floorDiv(Math.floor(U),144),floorDiv(Math.floor(V),144)),inUrbanBand:false}
+// Use local dimensions everywhere, including the north/south end streets.
+export function padExtents(c){
+  return c.faceU?[c.d/2,c.w/2]:[c.w/2,c.d/2]
 }
 
-// Fast urban-core paving test used by compile.js so urban blocks & narrow side alleys render as authentic
-// 1990s weathered stone/concrete pavement instead of bare green lawns, while riverbanks, opposite banks, parks & hills stay green!
+function districtAt(plan,u,v){
+  return plan.bands.find(b=>v>=b.from&&v<=b.to&&u>=b.xs[0]&&u<=b.xs.at(-1))
+}
+
 export function isUrbanPavedAt(root,U,V){
-  const ws=watershedAt(root,U,V)
-  const dv=V-ws.axisV
-  if(dv<74||dv>202)return false
-  for(let kk=ws.k-1;kk<=ws.k+1;kk++){
-    const c=countyPlan(root,kk,ws.j)
-    const spanU=Math.max(72,Math.floor((c.coreRadiusU-12)/72)*72)
-    if(Math.abs(U-c.seatU)<=spanU+70)return true
-  }
-  return false
+  const k=Math.round(U/P), j=Math.round(V/P)
+  if(U-k*P < -355||U-k*P>208||Math.abs(V-j*P)>395)return false
+  const rel=V-valleyAxisV(root,j,U)
+  if(rel< -208||rel>353||Math.abs(rel)<25)return false
+  const plan=townPlan(root,k,j)
+  if(districtAt(plan,U,rel))return true
+  const quays=plan.bands[0].xs
+  if(U>=quays[0]&&U<=quays.at(-1)&&Math.abs(rel)>29&&rel>=plan.opposite&&rel<=plan.bank)return true
+  // Keep paving continuous along market corners, but follow the actual
+  // street ends at the outskirts instead of painting a rectangular apron.
+  return plan.streets.some(s=>U>=s.lo-5&&U<=s.hi+5&&Math.abs(s.v-rel)<halfRoad(s.v)+2)
 }
 
-// Bounded 16-entry per-root LRU cache of validated 5-row urban compounds per county (kk, jj).
-// Guarantees 100% deterministic tile-vs-window agreement AND 7x faster streaming window builds!
-const COUNTY_COMPOUND_CACHE=new WeakMap()
+export function sectorAt(root,U,V){
+  const ws=watershedAt(root,U,V), k=Math.round(U/P), j=ws.j
+  const c=countyPlan(root,k,j), base=slopeAt(root,U,V)
+  const dry=!base.wet&&base.bedY>=base.floodY+.55
+  const urban=dry&&isUrbanPavedAt(root,U,V)
+  let sector='wilderness'
+  if(urban){
+    const district=districtAt(townPlan(root,k,j),U,ws.v)
+    sector=district?sectorName(district.index,U-c.seatU):'oldStreet'
+  }else if(dry&&ws.d>=ws.halfW+18&&base.grad12<=.14)sector='village'
+  return {sector,county:c,base,ws,node:child(c.node,'sector',sector),inUrbanBand:urban}
+}
 
-function validateCompoundPad(root,cNode,sec,kind,su,sv,w,d,faceV){
-  // Fast-fail 5-point corner+center precheck before full 2.0 m plinth grid (identical acceptance, 4x faster!).
-  const uLo=-w*0.5-0.25, uHi=w*0.5+0.25
-  const vLo=-d*0.5-0.25, vHi=d*0.5+0.25
-  for(const [ou,ov] of [[0,0],[uLo,vLo],[uHi,vLo],[uLo,vHi],[uHi,vHi]]){
-    const b=heightAt(root,su+ou,sv+ov), r2=roadAt(root,su+ou,sv+ov)
-    if(b.wet||b.bedY<b.floodY+0.48||(r2.kind!=='none'&&r2.dist<r2.halfW+1.26))return null
+// Survey the surface before levelling a plot. Large pads share one datum,
+// including all the slabs in a housing court. The road envelope is reserved
+// at block level, so interior points need no per-metre road searches.
+function foundation(root,x,z,w,d){
+  let min=Infinity,max=-Infinity
+  for(const dx of [-w/2,0,w/2])for(const dz of [-d/2,0,d/2]){
+    const h=heightAt(root,x+dx,z+dz)
+    if(h.wet||h.bedY<h.floodY+.48)return null
+    min=Math.min(min,h.bedY)
+    max=Math.max(max,h.bedY)
   }
-  const nu=Math.max(4,Math.ceil((uHi-uLo)/2.0)), nv=Math.max(4,Math.ceil((vHi-vLo)/2.0))
-  let ok=true, hMin=Infinity, hMax=-Infinity
-  for(let iu=0;iu<=nu&&ok;iu++){
-    const ou=uLo+(uHi-uLo)*(iu/nu)
-    for(let iv=0;iv<=nv;iv++){
-      const ov=vLo+(vHi-vLo)*(iv/nv)
-      const b=heightAt(root,su+ou,sv+ov)
-      const r2=roadAt(root,su+ou,sv+ov)
-      // Plinth stays strictly clear of ALL asphalt carriageways & sidewalks (sidewalk outer edge = halfW + 1.25 m)!
-      if(b.wet||b.bedY<b.floodY+0.48||(r2.kind!=='none'&&r2.dist<r2.halfW+1.26)){ok=false;break}
-      if(b.bedY<hMin)hMin=b.bedY
-      if(b.bedY>hMax)hMax=b.bedY
-    }
+  return max-min<=1.3?max+.075:null
+}
+
+function building(c,node,sector,kind,su,sv,w,d,faceU,faceV,padY,extras={}){
+  const b=child(node,'building',0)
+  const floors=kind==='park'?0:kind==='hamlet'?1+bits(b,'levels')%2:
+    kind==='estate'?3+bits(b,'levels')%3:kind==='commerce'?2+bits(b,'levels')%2:2
+  return {id:node.id,node,buildingNode:b,sector,kind,countyName:c.name,
+    su,sv,w,d,padY,floors,cohort:bits(node,'cohort')%6,
+    faceU,faceV,yaw:Math.atan2(faceU,faceV),...extras}
+}
+
+// For a bend, use the most restrictive edge over this particular frontage.
+// The valley axis is monotone between successive half-basin knots.
+function plot(root,c,from,to,left,right){
+  const a=valleyAxisV(root,c.j,left), b=valleyAxisV(root,c.j,right)
+  const m=valleyAxisV(root,c.j,clamp(c.k*P,left,right))
+  const top=Math.max(a,b,m)+from+halfRoad(from)+1.75
+  const bottom=Math.min(a,b,m)+to-halfRoad(to)-1.75
+  return {left,right,top,bottom}
+}
+
+// Shared lanes run right through the residential block. No internal fence
+// or extra gate between building owners, even across a 36 m streaming seam.
+function court(root,c,block,rect,sideways,sign,out){
+  const {left,right,top,bottom}=rect
+  const span=right-left, depth=bottom-top
+  const width=sideways?depth:span, length=sideways?span:depth
+  const cols=Math.ceil(width/39), rows=Math.ceil(length/24)
+  if(width/cols<19.8||length/rows<17.6)return false
+  const su=midpoint(left,right),sv=midpoint(top,bottom)
+  const padY=foundation(root,su,sv,span,depth)
+  if(padY===null)return false
+  const node=child(block.node,'compound','court')
+  const faceU=sideways?sign:0, faceV=sideways?0:sign
+  const cohort=(bits(node,'housing')%3+(c.eraYear<1990?0:3))%6
+  const gate=Math.floor((cols-1)*.5+unit(node,'entrance'))
+  const cuts=[0]
+  const room=Math.min(width/cols-19.8,39-width/cols)
+  for(let i=1;i<cols;i++)cuts.push(i*width/cols+(unit(node,'width',i)-.5)*room)
+  cuts.push(width)
+  const d=length/rows
+  for(let row=0;row<rows;row++)for(let col=0;col<cols;col++){
+    const index=row*cols+col
+    const w=cuts[col+1]-cuts[col]
+    const x=midpoint(cuts[col],cuts[col+1])-width/2, z=(row+.5)*d-length/2
+    const u=su+faceV*x+faceU*z, v=sv-faceU*x+faceV*z
+    const court={id:node.id,seed:node.a,index,gate:row===rows-1&&col===gate,
+      left:col===0,right:col===cols-1,front:row===rows-1,rear:row===0}
+    out.push(building(c,child(block.node,'compound','estateSlab',index),block.sector,'estate',u,v,w,d,faceU,faceV,padY,{cohort,court}))
   }
-  if(!ok||hMax-hMin>1.30)return null
-  // Front entry apron (<= 5.2 m wide, projecting +1.14 m) stays strictly clear of ALL asphalt carriageways!
-  const apHW=Math.min(2.6,w*0.18)
-  for(const ou of [-apHW,0,apHW]){
-    for(const off of [0.65,1.15]){
-      const ov=faceV*(d*0.5+off)
-      const b=heightAt(root,su+ou,sv+ov), r2=roadAt(root,su+ou,sv+ov)
-      if(b.wet||b.bedY<b.floodY+0.40||(r2.kind!=='none'&&r2.dist<r2.halfW+0.20))return null
-    }
+  return true
+}
+
+const sizes={
+  hospital:[23.4,17.2],school:[25.6,25],factory:[23.6,18.8],cinema:[24,22.4],
+  civicShop:[23.2,14.8],hamlet:[19.4,13.4],park:[19.8,17.6],estate:[19.8,17.6],
+  commerce:[19.8,16.4],market:[19.8,16.4],
+}
+
+// Divide a street wall after reserving the corner institution. Keep local
+// alleys between the rows and bring small shops forward on curved streets.
+function frontage(root,c,block,rect,side,row,theme,anchor,out){
+  const {left,right,top,bottom}=rect
+  const width=right-left
+  const street=side===1?block.to:block.from
+  const n=Math.max(1,Math.floor((width+1-(anchor?sizes[anchor][0]-19.8:0))/20.8))
+  const main=street===SHELF_V
+  const corner=block.east<=c.seatU?n-1:0
+  const slots=[]
+  for(let i=0;i<n;i++){
+    const node=child(block.node,'compound','row',row,i)
+    let kind=anchor&&i===corner?anchor:pick(node,theme,'trade')
+    if(sizes[kind][1]>bottom-top+.00001)kind=bottom-top>=16.4?'commerce':'hamlet'
+    slots.push({node,kind,w:sizes[kind][0],d:sizes[kind][1]})
   }
-  const hFront=heightAt(root,su,sv+faceV*d*0.5).bedY
-  const padY=Math.max(hFront+0.10,hMax+0.02)
-  const cohort=Math.floor(unit(cNode,'cohort',0)*6)
-  const bNode=child(cNode,'building',0)
-  const floors=kind==='hamlet'?1+Math.floor(unit(bNode,'floors',0)*2):
-    kind==='park'?0:
-    kind==='factory'||kind==='market'||kind==='civicShop'?2:
-    kind==='school'||kind==='hospital'?2:
-    kind==='commerce'?2+Math.floor(unit(bNode,'floors',0)*2):
-    3+Math.floor(unit(bNode,'floors',0)*3)
-  return {
-    id:cNode.id,
-    node:cNode,
-    buildingNode:bNode,
-    sector:sec.sector,
-    kind,
-    countyName:sec.county.name,
-    su,sv,padY,
-    w,d,
-    floors,
-    cohort,
-    faceU:0,
-    faceV,
-    yaw:faceV>0?0:Math.PI,
+  let spare=width-slots.reduce((s,p)=>s+p.w,0)-(n-1)*.95
+  const extend=slots.filter(p=>['commerce','market','estate','park','hamlet'].includes(p.kind))
+  for(let i=0;i<extend.length;i++){
+    const p=extend[i],extra=clamp(spare/(extend.length-i),0,(p.kind==='hamlet'?21:p.kind==='estate'?24:27)-p.w)
+    p.w+=extra
+    spare-=extra
+  }
+  if(spare<-.001||bottom-top<13.4)return
+  const gap=spare/(n+1)
+  let edge=left+gap
+  for(const {node,kind,w,d} of slots){
+    const su=edge+w/2
+    const local=plot(root,c,block.from,block.to,edge,edge+w)
+    const edgeV=side===1?(row===0?local.bottom:bottom):(row===0?local.top:top)
+    const setback=Math.min(Math.max(0,bottom-top-d),unit(node,'setback')*(main?.38:.84))
+    const sv=edgeV-side*(d/2+setback)
+    const padY=foundation(root,su,sv,w,d)
+    if(padY!==null)out.push(building(c,node,block.sector,kind,su,sv,w,d,0,side,padY))
+    edge+=w+.95+gap
   }
 }
 
-function countyUrbanCompounds(root,kk,jj){
-  let map=COUNTY_COMPOUND_CACHE.get(root)
-  if(!map){map=new Map();COUNTY_COMPOUND_CACHE.set(root,map)}
-  const key=`${kk},${jj}`
-  const hit=map.get(key)
-  if(hit)return hit
-  const list=[]
-  const c=countyPlan(root,kk,jj)
-  const spanU=Math.max(72,Math.floor((c.coreRadiusU-12)/72)*72)
-  const nBlk=Math.round(spanU/72)
-  for(let blk=-nBlk-1;blk<=nBlk;blk++){
-    const uL=c.seatU+blk*72
-    const emitRow=(row,slotsU,vEdgeFn,dir,faceV,pickKindFn)=>{
-      for(let slot=0;slot<slotsU.length;slot++){
-        const su=uL+slotsU[slot]
-        const axisV=valleyAxisV(root,jj,su)
-        const vEdge=vEdgeFn(axisV)
-        const svProbe=vEdge+dir*8.0
-        const sec=sectorAt(root,su,svProbe)
-        if(sec.sector==='wilderness'||!sec.county)continue
-        const dNode=child(sec.node,'district',blk,row)
-        const cNode=child(dNode,'compound',blk*3+slot,row)
-        const {kind,w,d}=pickKindFn(cNode,sec,slot)
-        const sv=vEdge+dir*(d*0.5)
-        const pad=validateCompoundPad(root,cNode,sec,kind,su,sv,w,d,faceV)
-        if(pad)list.push(pad)
+function neighbourhood(root,c,b,out){
+  const r=b.rect
+  const {left,right,top,bottom}=r
+  const {node,sector}=b
+  const side=b.to===SHELF_V?1:-1
+  const onMain=b.from===SHELF_V||b.to===SHELF_V
+  const sign=unit(node,'face')<.5?-1:1
+  const old=sector==='oldStreet'
+  const shops=old&&!b.corner?['commerce','commerce','commerce','market']:['commerce']
+  const homes=old?['hamlet','hamlet','estate']:['estate','estate','commerce']
+  const roll=unit(node,'block')
+  if(!onMain&&!b.corner&&roll<.74){
+    const cross=unit(node,'turn')<.62
+    if(court(root,c,b,r,cross,sign,out)||court(root,c,b,r,!cross,sign,out))return
+  }
+  const anchor=b.corner
+  const first=Math.max(anchor?sizes[anchor][1]:0,onMain?16.4:17.6)
+  const gap=1.05
+  const deep=bottom-top-first-gap
+  const front=side===1?{...r,top:bottom-first}:{...r,bottom:top+first}
+  const rear=side===1?{...r,bottom:bottom-first-gap}:{...r,top:top+first+gap}
+  frontage(root,c,b,front,side,0,onMain?shops:homes,anchor,out)
+  // Shops open onto the high street, the shared work-unit gate opens onto
+  // a side street or the quieter parallel lane behind them.
+  const cross=unit(node,'sideLane')<(old?.56:.35)
+  if(cross&&court(root,c,b,rear,true,sign,out))return
+  if(court(root,c,b,rear,false,-side,out))return
+  if(!cross&&court(root,c,b,rear,true,sign,out))return
+  const count=deep>=28.3?2:1
+  const step=(deep+1.4)/count
+  for(let i=0;i<count;i++){
+    const t=rear.top+i*step
+    const sub={...rear,top:t,bottom:t+step-1.4}
+    const dir=count===1?-side:i===0?-1:1
+    const theme=old&&i===0?['hamlet']:homes
+    frontage(root,c,b,sub,dir,1+i,theme,null,out)
+  }
+}
+
+function sectorName(band,x){
+  if(band===0||band===-1)return 'oldStreet'
+  if(x< -112)return 'industry'
+  return band>=2&&x>0?'civicEdu':'newTown'
+}
+
+function quays(root,c,plan,pads){
+  const xs=plan.bands[0].xs
+  for(const side of [-1,1]){
+    const road=side===1?plan.bank:plan.opposite
+    const sector='oldStreet'
+    const lane=child(c.node,'sector',sector)
+    for(let i=1;i<xs.length;i++){
+      const a=xs[i-1]+4.7,b=xs[i]-4.7
+      const node=child(lane,'district','quay',side,i)
+      const count=Math.floor((b-a)/20.5),step=(b-a)/count
+      for(let col=0;col<count;col++){
+        const su=a+step*(col+.5)
+        const lot=child(node,'compound',col)
+        const kind=unit(lot,'shop')<.36?'commerce':'hamlet'
+        const w=clamp(step-1.1,19.8,kind==='hamlet'?21:27), d=sizes[kind][1]
+        const aV=valleyAxisV(root,c.j,su-w/2),bV=valleyAxisV(root,c.j,su+w/2)
+        const sv=(side>0?Math.min(aV,bV):Math.max(aV,bV))+road-side*(4.7+d/2)
+        const padY=foundation(root,su,sv,w,d)
+        if(padY!==null)pads.push(building(c,lot,sector,kind,su,sv,w,d,0,side,padY))
       }
     }
-    // Row -1: Old Riverside Lane (3 tight double-cottage curved-tile compounds north of Row 0!)
-    emitRow(-1,[15.2,36.0,56.8],av=>{
-      if(blk===0){
-        const avMin=Math.min(av,valleyAxisV(root,jj,uL+19.5),valleyAxisV(root,jj,uL+52.5))
-        return avMin+SHELF_V-5.45-1.4-22.4-2.4
-      }
-      return av+SHELF_V-5.45-1.3-17.6-2.4
-    },-1,1,()=>({kind:'hamlet',w:19.4,d:13.4}))
-    // Row 0: Main St North (central block blk===0 hosts iconic civic landmarks; other blocks 3 tight Dongfeng lots!)
-    if(blk===0){
-      emitRow(0,[19.5,52.5],av=>av+SHELF_V-5.45-1.4,-1,1,(cNode)=>{
-        const kind=pick(cNode,['civicShop','cinema','hospital','market','commerce'],'kind',0)
-        const w=kind==='cinema'?24.0:kind==='hospital'?23.4:kind==='civicShop'||kind==='market'?23.2:24.0
-        const d=kind==='cinema'?22.4:kind==='hospital'?17.2:kind==='civicShop'?14.8:16.4
-        return {kind,w,d}
-      })
-    }else{
-      emitRow(0,[15.2,36.0,56.8],av=>av+SHELF_V-5.45-1.3,-1,1,(cNode,sec)=>{
-        let kind='commerce'
-        if(sec.sector==='industry')kind=pick(cNode,['commerce','estate','commerce'],'kind',0)
-        else if(sec.sector==='civicEdu')kind=pick(cNode,['commerce','park','estate'],'kind',0)
-        else kind=pick(cNode,['commerce','commerce','market','estate','park'],'kind',0)
-        return {kind,w:19.8,d:kind==='commerce'||kind==='market'?16.4:17.6}
-      })
-    }
-    // Row 1: Main St South (3 tight wall-to-wall Dongfeng commerce/market lots hugging the south sidewalk!)
-    emitRow(1,[15.2,36.0,56.8],av=>av+SHELF_V+5.45+1.3,1,-1,(cNode,sec)=>{
-      const kind=sec.sector==='oldStreet'
-        ?pick(cNode,['commerce','commerce','market','commerce'],'kind',0)
-        :pick(cNode,['commerce','commerce','commerce','market'],'kind',0)
-      return {kind,w:19.8,d:16.4}
-    })
-    // Row 2: Back St North (3 tight walled residential estates & pocket parks separated from Row 1 by a 2 m stone alley!)
-    emitRow(2,[15.2,36.0,56.8],av=>av+BACK_V-3.85-1.3,-1,1,(cNode,sec)=>{
-      const kind=sec.sector==='civicEdu'
-        ?pick(cNode,['estate','estate','park','estate'],'kind',0)
-        :pick(cNode,['estate','estate','estate','park'],'kind',0)
-      return {kind,w:19.8,d:17.6}
-    })
-    // Row 3: Back St South (2 wide institutional & large estate campuses: school, cinema, hospital, factory, civicShop!)
-    emitRow(3,[19.5,52.5],av=>av+BACK_V+3.85+1.4,1,-1,(cNode,sec)=>{
-      let kind='estate'
-      if(sec.sector==='civicEdu')kind=pick(cNode,['school','school','hospital','civicShop','park','estate'],'kind',0)
-      else if(sec.sector==='industry')kind=pick(cNode,['factory','factory','estate','civicShop'],'kind',0)
-      else kind=pick(cNode,['estate','school','cinema','hospital','civicShop','factory','park'],'kind',0)
-      const w=kind==='school'?25.6:kind==='cinema'?24.0:kind==='factory'?23.6:kind==='hospital'?23.4:kind==='civicShop'?23.2:24.0
-      const d=kind==='school'?25.0:kind==='cinema'?22.4:kind==='factory'?18.8:kind==='hospital'?17.2:kind==='civicShop'?14.8:20.4
-      return {kind,w,d}
-    })
   }
-  map.set(key,list)
-  while(map.size>16)map.delete(map.keys().next().value)
-  return list
 }
 
-// Enumerate bounded compound pad proposals intersecting [uMin, uMax] x [vMin, vMax].
-// Urban compounds hug the curved valley street grid across 5 dense parallel rows, while rural village hamlets sit on a sparse 48 m countryside grid.
+function allocate(root,c){
+  const cached=layouts.get(c)
+  if(cached)return cached
+  const plan=townPlan(root,c.k,c.j)
+  const blocks=[],pads=[]
+  for(const {index:band,from,to,xs} of plan.bands){
+    for(let i=1;i<xs.length;i++){
+      const west=xs[i-1],east=xs[i], x=midpoint(west,east)-c.seatU
+      const rect=plot(root,c,from,to,west+4.45,east-4.45)
+      const sector=sectorName(band,x)
+      const node=child(child(c.node,'sector',sector),'district',band,west-c.seatU)
+      blocks.push({west,east,x,band,from,to,rect,sector,node})
+    }
+  }
+  // Allocate civic land before infill. Each anchor gets one intact road-facing
+  // block. Prefer education near housing, a mill on the edge, and the hospital
+  // next to a through road. Land suitability resolves ties before parcel seeds.
+  const scores={
+    school:b=>Math.abs(b.x-78)+Math.abs(b.band-2)*55,
+    hospital:b=>Math.abs(b.x+38)+Math.abs(b.band-2)*52,
+    factory:b=>b.x+Math.abs(b.band-2)*34,
+  }
+  for(const kind of ['school','hospital','factory']){
+    const score=b=>scores[kind](b)+unit(b.node,kind)*45
+    const sites=blocks.filter(b=>!b.used&&b.rect.right-b.rect.left>=62&&
+      (b.band>1||b.band<0||Math.abs(b.x)>95)).sort((a,b)=>score(a)-score(b))
+    for(const b of sites){
+      const su=midpoint(b.west,b.east)
+      const {top,bottom}=plot(root,c,b.from,b.to,su-31,su+31)
+      if(bottom-top<46)continue
+      const faceV=kind==='factory'&&unit(b.node,'gate')<.5?1:-1
+      const sv=faceV===1?bottom-23:top+23
+      const padY=foundation(root,su,sv,62,46)
+      if(padY===null)continue
+      b.sector=kind==='factory'?'industry':'civicEdu'
+      b.used=true
+      b.node=child(child(c.node,'sector',b.sector),'district',b.band,b.west-c.seatU)
+      pads.push(building(c,child(b.node,'compound',kind),b.sector,kind,su,sv,62,46,0,faceV,padY,{large:true}))
+      break
+    }
+  }
+  // Different civic corners, not a repeated set of four lots around every spawn.
+  const centers=blocks.filter(b=>!b.used&&b.band>=0&&b.band<2&&(b.east===c.seatU||b.west===c.seatU))
+    .sort((a,b)=>unit(a.node,'corner')-unit(b.node,'corner'))
+  const focus={marketAgri:'market',factoryTown:'civicShop',passTransit:'commerce',civicCulture:'cinema',riverTrade:'market'}
+  if(centers[0])centers[0].corner=focus[c.archetype]
+  if(centers[1])centers[1].corner=pick(c.node,['park','hospital','civicShop','estate'],'greens')
+  if(centers[2])centers[2].corner=pick(c.node,['commerce','school','cinema','factory','market'],'third')
+  // Reserve a single frontage before the remaining blocks draw their own
+  // programme. The market hall, cinema and postal/co-op shop may be on the
+  // high street, a side street, or across the bridge in the older quarter.
+  for(const kind of ['market','cinema','civicShop']){
+    if(centers.some(b=>b.corner===kind))continue
+    const rank=b=>Math.abs(b.x)+(b.band<0?50:0)+unit(b.node,kind)*96
+    const b=blocks.filter(b=>!b.used&&!b.corner&&b.band>=-1&&b.band<=1)
+      .sort((a,b)=>rank(a)-rank(b))[0]
+    if(b)b.corner=kind
+  }
+  for(const b of blocks){
+    if(b.used)continue
+    if(!b.corner&&Math.abs(b.x)>90&&unit(b.node,'shop')<.55)
+      b.corner=pick(b.node,['park','civicShop','market','cinema'],'cornerKind')
+    neighbourhood(root,c,b,pads)
+  }
+  quays(root,c,plan,pads)
+  const result={blocks,pads}
+  layouts.set(c,result)
+  return result
+}
+
+// Cluster small groups off the intercity road, leaving the canal side and
+// high slopes for agriculture and woodland. The group owns all of its plots.
+function villages(root,uMin,uMax,vMin,vMax,add){
+  for(let i=Math.floor((uMin-65)/108);i<=Math.floor((uMax+65)/108);i++){
+    const u=i*108+54
+    const k=Math.round(u/P)
+    if(u-k*P>=-392&&u-k*P<=262)continue
+    for(let j=Math.ceil((vMin-210)/P);j<=Math.floor((vMax+10)/P);j++){
+      const c=countyPlan(root,k,j)
+      const node=child(child(c.node,'sector','village'),'district',i)
+      if(unit(node,'village')>.69)continue
+      const side=unit(node,'bank')<.5?-1:1
+      const count=2+bits(node,'size')%3
+      for(let n=0;n<count;n++){
+        const lot=child(node,'compound',n)
+        const su=u+(n-(count-1)/2)*21+unit(lot,'stagger')*2
+        const sv=valleyAxisV(root,j,su)+SHELF_V+side*(15+unit(lot,'edge')*6)
+        const w=14.8,d=12.8
+        // A saddle road can be beyond roadAt's blend radius at the pivot
+        // and still graze the cottage. Reserve its whole approach here.
+        if(Math.min(Math.abs(su-c.saddleNorthU),Math.abs(su-c.saddleSouthU))<w/2+5.5)continue
+        const padY=foundation(root,su,sv,w,d)
+        if(padY===null)continue
+        const r=roadAt(root,su,sv)
+        if(r.kind!=='none'&&r.dist<r.halfW+10.5)continue
+        add(building(c,lot,'village','hamlet',su,sv,w,d,0,-side,padY))
+      }
+    }
+  }
+}
+
 export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
   const out=[]
-  // Use wide 480 m county enumeration margin so narrow tile queries and wide window queries ALWAYS discover the exact same counties!
-  const k0=floorDiv(Math.floor(uMin-480),P), k1=floorDiv(Math.floor(uMax+480),P)
-  const j0=Math.floor((vMin-480)/P), j1=Math.ceil((vMax+480)/P)
-
-  // 1. Dongfeng-scale 5-row road-aligned dense urban fabric per county seat (cached per county -> 7x faster & 100% consistent!):
-  for(let jj=j0;jj<=j1;jj++)for(let kk=k0;kk<=k1;kk++){
-    const c=countyPlan(root,kk,jj)
-    const spanU=Math.max(72,Math.floor((c.coreRadiusU-12)/72)*72)
-    const nBlk=Math.round(spanU/72)
-    if(c.seatU+(nBlk+1)*72+48<uMin||c.seatU-(nBlk+1)*72-48>uMax)continue
-    const vRef=valleyAxisV(root,jj,c.seatU)
-    if(vRef+360<vMin||vRef-80>vMax)continue
-    for(const pad of countyUrbanCompounds(root,kk,jj)){
-      if(pad.su+pad.w*0.5+4<uMin||pad.su-pad.w*0.5-4>uMax||pad.sv+pad.d*0.5+4<vMin||pad.sv-pad.d*0.5-4>vMax)continue
-      out.push(pad)
+  const add=c=>{
+    const [x,z]=padExtents(c)
+    if(c.su+x+4>=uMin&&c.su-x-4<=uMax&&c.sv+z+4>=vMin&&c.sv-z-4<=vMax)out.push(c)
+  }
+  for(let k=Math.ceil((uMin-210)/P);k<=Math.floor((uMax+360)/P);k++){
+    for(let j=Math.ceil((vMin-400)/P);j<=Math.floor((vMax+255)/P);j++){
+      for(const pad of allocate(root,countyPlan(root,k,j)).pads)add(pad)
     }
   }
-
-  // 2. Sparse rural village hamlets on a 48 m countryside grid strictly outside the 5-row urban block footprint!
-  const iu0=floorDiv(Math.floor(uMin),48), iu1=floorDiv(Math.floor(uMax),48)
-  const iv0=floorDiv(Math.floor(vMin),48), iv1=floorDiv(Math.floor(vMax),48)
-  for(let iu=iu0;iu<=iu1;iu++)for(let iv=iv0;iv<=iv1;iv++){
-    const su=iu*48+24, sv=iv*48+24
-    if(su+11.4<uMin||su-11.4>uMax||sv+10.4<vMin||sv-10.4>vMax)continue
-    const wsH=watershedAt(root,su,sv)
-    if(wsH.d>=56&&wsH.d<=222){
-      let inUrban=false
-      for(let kk=wsH.k-1;kk<=wsH.k+1;kk++){
-        const cc=countyPlan(root,kk,wsH.j)
-        const spU=Math.max(72,Math.floor((cc.coreRadiusU-12)/72)*72)
-        if(Math.abs(su-cc.seatU)<=spU+92){inUrban=true;break}
-      }
-      if(inUrban)continue
-    }
-    const sec=sectorAt(root,su,sv)
-    if(sec.sector!=='village'||!sec.county)continue
-    const dNode=child(sec.node,'district',floorDiv(iu,2),floorDiv(iv,2))
-    const cNode=child(dNode,'compound',iu,iv)
-    if(unit(cNode,'hamletChance',0)>0.38)continue
-    const faceV=sv-sec.ws.axisV<SHELF_V?1:-1
-    const pad=validateCompoundPad(root,cNode,sec,'hamlet',su,sv,14.8,12.8,faceV)
-    if(pad)out.push(pad)
-  }
-
+  villages(root,uMin,uMax,vMin,vMax,add)
   return out
 }

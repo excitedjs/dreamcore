@@ -9,8 +9,8 @@ import {smooth,mix,geoClimateNode} from './geology.js'
 const P=BASIN_PITCH // 1152 m
 const HALF_SPAN=P/2 // 576 m
 
-// Bounded pure memoization caches for 576 m / 1152 m knot constants (bit-identical output, 0 semantic change!).
-const kRow=new Map(), kDiv=new Map(), kHalfW=new Map(), kDepth=new Map(), kBasin=new Map(), kSaddle=new Map()
+// Bounded caches for channel, valley and basin knots.
+const kRow=new Map(), kDiv=new Map(), kHalfW=new Map(), kBank=new Map(), kDepth=new Map(), kBasin=new Map(), kSaddle=new Map()
 function memo(map,ck,fn){
   const hit=map.get(ck)
   if(hit!==undefined){map.delete(ck);map.set(ck,hit);return hit}
@@ -44,6 +44,14 @@ function channelHalfWidthAtKnot(root,j,idx){
   return memo(kHalfW,`${root.id}/${j}/${idx}`,()=>5.0+4.0*unit(root,'chanHalfW',j,idx)) // [5, 9] m
 }
 
+// Short eroded reaches and wider pools remain within the original 5–9 m
+// half-width. Absolute stations keep the bank continuous at basin divides.
+function localWidth(root,j,u){
+  const g=u/28, i=Math.floor(g)
+  const width=n=>memo(kBank,`${root.id}/${j}/${n}`,()=>5+4*unit(root,'pool',j,n))
+  return mix(width(i),width(i+1),smooth(g-i))
+}
+
 function channelDepthAtKnot(root,j,idx){
   return memo(kDepth,`${root.id}/${j}/${idx}`,()=>0.7+1.2*unit(root,'chanDepth',j,idx)) // [0.7, 1.9] m
 }
@@ -71,7 +79,7 @@ export function basinProfileAt(root,k,j,U){
   const g=U/HALF_SPAN, idx=Math.floor(g), t=smooth(g-idx)
   const baseHalfW=mix(channelHalfWidthAtKnot(root,j,idx),channelHalfWidthAtKnot(root,j,idx+1),t)
   const lakeBump=r<90?35*smooth(1-r/90):0 // up to ~44 m total half-width inside lake sink
-  const halfW=baseHalfW+lakeBump
+  const halfW=mix(baseHalfW,localWidth(root,j,U),.74)+lakeBump
   const depth=mix(channelDepthAtKnot(root,j,idx),channelDepthAtKnot(root,j,idx+1),t)+(r<90?0.45*smooth(1-r/90):0)
   return {
     k,j,lakeU,lakeStage,stageY,halfW,depth,
