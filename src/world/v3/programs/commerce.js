@@ -2,7 +2,8 @@
 // Drives authentic highStreet() shops, striped tarpaulin marketTent/marketStall + bazaar enamel archway,
 // civicShop() (邮电局 / 供销合作社 / 新华书店), deliveryTrike(), iceCart(), and bicycles!
 import {local,seeded,box,flat,panel,quad,triangle,solid,ground,M,FX} from '../../geometry.js'
-import {highStreet} from '../../districts/highstreet.js'
+import {highStreet,shopLayout,shopSilhouette} from '../../districts/highstreet.js'
+import {componentKey,householdKey,property} from '../../household.js'
 import {civicShop} from '../../districts/civic.js'
 import {marketStall,marketTent,deliveryTrike} from '../../districts/street-furniture.js'
 import {brickStores} from '../../districts/outbuildings.js'
@@ -56,10 +57,72 @@ export function commerceShopLayouts(comp,spec){
   for(let i=0;i<shops.length;i++){
     const sh=shops[i], sx=curX+sh.width*0.5
     const sz=shopBaseZ+(isMarket?0:(sh.dz??0)), syaw=isMarket?0:(sh.dyaw??0)
-    out.push({sh,i,sx,sz,syaw,w:sh.width,h:4.2+(sh.levels-1)*2.95})
+    out.push({sh,i,sx,sz,syaw,w:sh.width})
     curX+=sh.width+gap
   }
   return {totalW,isMarket,layouts:out}
+}
+
+// The compiler already draws the shop's collision solids, including both
+// display counters. Leave the door open between them in the far mesh too.
+function distantShop(sh){
+  const {width,seed,levels,variant}=sh
+  const {wall,mat,paint,opening,centre,door}=shopLayout({...sh,family:sh.family%5})
+  const {eave,pitch,bays,span,kitchen,hasBay,ridge,parapet,shed}=shopSilhouette(sh)
+  const top=eave+.174
+  box(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall)
+  box(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster)
+  box(0,.046,3.064,opening,.092,1.248,0x9e9b8d,M.floor)
+  for(const s of [-1,1]){
+    const a=centre+s*door/2,b=s*opening/2
+    panel((a+b)/2,1.68,3.35,Math.abs(a-b),1.88,'curtain'+sh.style,0x768783,FX.glass,.25)
+  }
+  panel(0,3.535,3.524,width-.23,1.42,M.paint,paint)
+  panel(0,3.535,3.56,width-.85,1.16,sh.sign,0xeee4d1,FX.neon,.62)
+  const a=width/2-.36,rigid=variant==='repair'||variant==='arcade'
+  const reach=rigid?4.52:4.86,edge=rigid?2.95:2.46
+  quad([-a,edge,reach],[a,edge,reach],[a,2.95,3.5],[-a,2.95,3.5],rigid?0x58686a:paint,M.paint,FX.canvas)
+  const curtain=id=>'curtain'+Math.floor(property(componentKey(id,'curtain'),'pattern')(0,9))
+  for(let k=1;k<levels;k++){
+    const y=4.22+(k-1)*pitch+1.765
+    for(let i=0;i<bays;i++){
+      const x=(i+.5-bays*.5)*span
+      const front=householdKey(seed,'front',k,i),rear=householdKey(seed,'rear',k,i)
+      const win=componentKey(front,'window'),lit=property(win,'light')()<.38
+      const w=Math.min(span-.92,property(win,'width')(1.7,2.21))
+      const bay=(hasBay||k===1)&&i===kitchen
+      if(bay)box(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall)
+      panel(x,y,bay?4.34:3.55,w,property(win,'height')(1.4,1.65),curtain(front),
+        lit?0xc6b99d:0x879994,FX.glass,lit?property(win,'brightness')(.55,1.18):0)
+      local(x,y,-3.53,Math.PI,()=>panel(0,0,0,w*.83,1.36,curtain(rear),0x75827c,FX.glass,
+        property(componentKey(rear,'window'),'light')()<.22?.63:0))
+    }
+  }
+  if(ridge){
+    const x=width*.5-.05
+    for(const s of [-1,1]){
+      quad([-x,top+.004,3.594*s],[x,top+.004,3.594*s],[x,ridge,0],[-x,ridge,0],0x65645b,M.roof)
+      triangle([s*x,top,3.594],[s*x,top,-3.594],[s*x,ridge,0],wall,mat,FX.wall)
+    }
+  }else{
+    for(const s of [-1,1])local(0,top+parapet/2,s*3.48,s>0?0:Math.PI,()=>panel(0,0,0,width-.13,parapet,mat,wall))
+    if(shed){
+      const {x,w,y,h,front,paint,mat,base}=shed
+      const l=x-w/2,r=x+w/2,b=front-2.614
+      const height=z=>y+h+.424-.443*(z-front+2.751)/3.375
+      const low=height(front),high=height(b)
+      panel(x,(y+low)/2,front,w,low-y,mat,paint)
+      local(x,(y+high)/2,b,Math.PI,()=>panel(0,0,0,w,high-y,mat,paint))
+      for(const u of [l,r])quad([u,y,front],[u,y,b],[u,high,b],[u,low,front],paint,mat,FX.wall)
+      const roof=(u,z)=>[u,height(z),z]
+      quad(roof(l-.292,front+.624),roof(r+.292,front+.624),roof(r+.292,b-.137),roof(l-.292,b-.137),base,M.iron)
+    }
+  }
+}
+
+function marketArch(plate){
+  box(0,3.65,7.6,5.2,.92,.28,0x934328,M.paint)
+  for(const side of [-1,1])local(0,3.65,7.6+.16*side,side>0?0:Math.PI,()=>panel(0,0,0,3.4,.82,plate))
 }
 
 export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
@@ -97,18 +160,9 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     emitTerracePlinth(padW,padD,0x858279,proxy,0)
 
     if(proxy){
-      const wallCols=[0xb4a995,0xa79e8d]
-      for(const {sh,i,sx,sz,syaw,h:shH} of layouts){
-        local(sx,0,sz,syaw,()=>{
-          // Emit ONLY upper floors (y >= 2.79) + exact 92 mm threshold slab (opening = width - 1.22 matching shopLayout()!)
-          // Hollow ground-floor shop walls/piers/shutters emit 1:1 from shared highStreet() collision solids.
-          box(0,2.79+(shH-2.79)*0.5,0,sh.width-0.16,shH-2.79,7.0,wallCols[i%wallCols.length],M.plaster,FX.wall)
-          flat(0,shH+0.02,0,sh.width-0.4,6.6,0x5f5d56,M.stone)
-          box(0,0.046,3.064,sh.width-1.22,0.092,1.248,0x9e9b8d,M.floor)
-        })
-      }
+      for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh))
       if(isMarket){
-        box(0,3.65,7.6,5.2,0.92,0.28,0x934328,M.paint)
+        marketArch(spec.plateId)
       }else{
         // Rear pitched-roof cottage annex & brick store (z=-5.26 matches rotated brickStores's local z=-0.14 exactly!)
         emitRearAlleyAnnex(rear,spec.family,true)
@@ -133,9 +187,7 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
         box(s*2.35,1.8,7.6,0.34,3.6,0.34,0x8f3f2d,M.redbrick)
         solid(s*2.35,1.8,7.6,0.38,3.6,0.38)
       }
-      box(0,3.65,7.6,5.2,0.92,0.28,0x934328,M.paint)
-      panel(0,3.65,7.76,3.4,0.82,spec.plateId,0xffffff)
-      panel(0,3.65,7.44,3.4,0.82,spec.plateId,0xffffff)
+      marketArch(spec.plateId)
       const flip=(spec.stallSeed&1)?1:-1
       local(-4.8,0,4.2,0.06*flip,()=>seeded(spec.stallSeed^0x11,()=>marketTent({style:(spec.stallSeed>>>1)&1})))
       local(4.8,0,4.2,-0.08*flip,()=>seeded(spec.stallSeed^0x22,()=>marketStall({style:(spec.stallSeed>>>2)%3})))
@@ -148,7 +200,12 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       seeded(spec.stallSeed^0x66,()=>{
         if(spec.hasIceCart)local(-padW*0.5+0.95,0,7.55,0,()=>iceCart())
         bicycle(rear.passageX,-2.95,Math.PI*0.5,0x2b4d46,spec.stallSeed^1)
-        laundry(rear.storeX,0,-2.6,3.2,0.08)
+        // The line is supported above the service-yard paving, clear of the
+        // store doors on the opposite side and the passage between buildings.
+        local(rear.storeX,0,-2.6,0.08,()=>{
+          for(const x of [-1.6,1.6])box(x,1.125,0,0.07,2.25,0.07,0x58625b,M.iron)
+          laundry(0,2.25,0,3.2)
+        })
       })
     }
   })

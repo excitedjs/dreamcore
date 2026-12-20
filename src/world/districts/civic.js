@@ -1,4 +1,4 @@
-import {M,FX,PI,Q,TAU,box,block,column,flat,panel,quad,triangle,rod,solid,ground,light,local,lod,rand,vary} from '../geometry.js'
+import {M,FX,PI,Q,TAU,box,block,column,flat,panel,quad,triangle,rod,loop,solid,ground,light,local,lod,rand,vary} from '../geometry.js'
 import {key,stream} from '../world-seed.js'
 
 const greenSteel=0x35564c, stone=0x9f9a88, plaster=0xc5bca6, whiteTile=0xdedcd1
@@ -285,16 +285,23 @@ export function flagPole(item,proxy=false){
 }
 
 // 1990s outdoor school concrete/steel basketball hoop (篮球架).
-export function basketballHoop(item,proxy=false){
+export function basketballHoop(item={},proxy=false){
   // Steel pipe stanchion + overhanging arm (court surface stays flush with schoolyard).
   column(0,0,0,.075,3.25,0x55645c,M.iron,proxy?5:8,.065)
   rod([0,2.75,0],[0,3.15,.95],.045,0x55645c,M.iron,5,.045)
   rod([0,2.25,0],[0,2.92,.92],.032,0x55645c,M.iron,4,.032)
   // Weathered white-painted wooden backboard with red target square.
   box(0,3.38,.98,1.80,1.05,.05,0xdcd7c8,M.wood)
-  panel(0,3.26,1.015,.56,.42,M.paint,0xb53428)
-  // Orange iron rim.
-  box(0,3.04,1.24,.46,.035,.46,0xc9552c,M.iron)
+  if(item.v3){
+    // Painted outline leaves the middle of the weathered backboard visible.
+    for(const y of [3.05,3.47])panel(0,y,1.015,.60,.035,M.paint,0xb53428)
+    for(const x of [-.28,.28])panel(x,3.26,1.015,.035,.42,M.paint,0xb53428)
+    // An open horizontal steel ring, touching the front face of the board.
+    loop(0,3.04,1.24,.23,.018,0xc9552c,false,proxy?10:24)
+  }else{
+    panel(0,3.26,1.015,.56,.42,M.paint,0xb53428)
+    box(0,3.04,1.24,.46,.035,.46,0xc9552c,M.iron)
+  }
   if(!proxy)solid(0,1.2,0,.26,2.4,.26)
 }
 
@@ -311,7 +318,17 @@ export function schoolGate(item,proxy=false){
     box(s*5.5,1.14,0,5.6,.10,.38,stone,M.stone)
     if(!proxy){
       solid(s*5.5,1.0,0,5.6,2.0,.34)
-      for(let k=-2;k<=2;k++)box(s*(3.4+k*.45+1.9),1.62,0,.035,.95,.035,0x414d47,M.iron)
+      if(!item.v3){
+        for(let k=-2;k<=2;k++)box(s*(3.4+k*.45+1.9),1.62,0,.035,.95,.035,0x414d47,M.iron)
+        box(s*5.5,2.08,0,5.6,.05,.06,0x414d47,M.iron)
+      }
+    }
+    if(item.v3){
+      const bars=proxy?5:9
+      for(let k=0;k<bars;k++){
+        const x=2.7+5.6*(k+.5)/bars
+        box(s*x,1.62,0,.035,.95,.035,0x414d47,M.iron)
+      }
       box(s*5.5,2.08,0,5.6,.05,.06,0x414d47,M.iron)
     }
   }

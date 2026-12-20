@@ -50,7 +50,7 @@ function campusBoundary(spec,proxy){
   campusWall(wallCenter,21.8,wallWidth,.35,proxy)
   if(spec.kind==='school'){
     // The reused gate includes its own flanking walls, from x=2.7 to 8.3.
-    local(0,0,21.8,0,()=>schoolGate({central:spec.central},proxy))
+    local(0,0,21.8,0,()=>schoolGate({central:spec.central,v3:true},proxy))
   }else{
     for(const x of [-3.5,3.5]){
       box(x,1.65,21.8,.65,3.3,.65,0xc2baa7,M.plaster)
@@ -95,8 +95,8 @@ function emitLargeCampus(comp,spec,proxy){
       for(const z of [-1,11])flat(0,.03,z,24,.06,0xe2dbc9,M.paint)
       for(const x of [-12,0,12])flat(x,.03,5,.06,12,0xe2dbc9,M.paint)
     }
-    local(-12.8,0,5,Math.PI/2,()=>basketballHoop({},proxy))
-    local(12.8,0,5,-Math.PI/2,()=>basketballHoop({},proxy))
+    local(-12.8,0,5,Math.PI/2,()=>basketballHoop({v3:true},proxy))
+    local(12.8,0,5,-Math.PI/2,()=>basketballHoop({v3:true},proxy))
     local(0,0,-8.2,0,()=>flagPole({},proxy))
     if(!proxy){
       ground(0,.38,-8.2,1.4,1.4)
@@ -219,14 +219,14 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
         // Full 22.2 x 10.6 m school plinth top support (covers outer 10 cm stone plinth rim without touching districts/civic.js!)
         if(!proxy)ground(0,0.24,0,22.2,10.6)
       })
-      local(-7.5,0,6.4,Math.PI*0.5,()=>basketballHoop({},proxy))
-      local(7.5,0,6.4,-Math.PI*0.5,()=>basketballHoop({},proxy))
+      local(-7.5,0,6.4,Math.PI*0.5,()=>basketballHoop({v3:true},proxy))
+      local(7.5,0,6.4,-Math.PI*0.5,()=>basketballHoop({v3:true},proxy))
       local(0,0,-0.4,0,()=>{
         flagPole({},proxy)
         // Upper flag dais walkable top support (y=0.38, 1.4 x 1.4 m -> fixes 14 cm buried feet!)
         if(!proxy)ground(0,0.38,0,1.4,1.4)
       })
-      local(0,0,11.8,0,()=>schoolGate({central:spec.central},proxy))
+      local(0,0,11.8,0,()=>schoolGate({central:spec.central,v3:true},proxy))
       emitOrganicTree(-10.4,0,1.8,spec.yardSeed^0x81,!proxy,{species:'plane',height:8.2})
       emitOrganicTree(10.4,0,1.8,spec.yardSeed^0x82,!proxy,{species:'camphor',height:7.8})
       if(!proxy){

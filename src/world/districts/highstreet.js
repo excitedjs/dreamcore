@@ -113,14 +113,18 @@ function room(x,y,w,frame,bay,ac,span,profile){
 
 // Single-slope scrap-metal lean-tos occupy just part of the roof. Alternating
 // folds share their ridges; a wider replacement sheet breaks up the rust.
-function roofShed(width,eave){
+function roofShedLayout(width,eave){
   const w=width*rand(.31,.51),x=pick([-1,1])*(width/2-w/2-rand(.38,.95))
   const y=eave+.174,h=rand(1.598,2.28),front=rand(2.714,3.24)
   const [paint,mat]=pick([[0xa06c53,M.redbrick],[0x8b8b79,M.plaster],[0x999c87,M.brick]])
+  const base=pick([0x803f30,0x4d757c,0x707267,0x527288]),patch=pick([0x95654e,0x778279,0x52687b])
+  return {w,x,y,h,front,paint,mat,base,patch}
+}
+function roofShed(width,eave){
+  const {w,x,y,h,front,paint,mat,base,patch}=roofShedLayout(width,eave)
   box(x,y+h/2,front-1.307,w,h,2.614,paint,mat,FX.wall)
   panel(x,y+h-.419,front+.009,w*.731,.616,'curtain4',0x65716a,FX.glass)
   for(let k=-2;k<=2;k++)panel(x+k*w*.145,y+h-.419,front+.024,.046,.619,M.paint,iron)
-  const base=pick([0x803f30,0x4d757c,0x707267,0x527288]),patch=pick([0x95654e,0x778279,0x52687b])
   const roof=(i,t)=>[x+(w+.584)*(i/24-.5),y+h+.424-.443*t+(i%2)*.047,front-2.751+3.375*t]
   for(let i=0;i<24;i++)quad(roof(i,1),roof(i+1,1),roof(i+1,0),roof(i,0),i>5&&i<12?patch:base,M.iron)
   box(x,y+h+.199,front-2.568,w,.405,.092,paint,mat,FX.wall)
@@ -133,12 +137,29 @@ function roofShed(width,eave){
   box(x,y+h-.064,front+.533,w+.52,.117,.053,base,M.iron)
 }
 
-function flats(width,levels,wall,mat,frame,family,seed){
+function floorLayout(width,levels,family,seed){
   const structure=family===undefined?null:componentKey(seed,'flat structure')
   const pitch=structure===null?rand(2.85,3.1):property(structure,'floor pitch')(2.85,3.1),bays=Math.max(2,Math.round(width/3.18)),span=width/bays
   const eave=4.22+(levels-1)*pitch
-  if(levels>1)block(0,(eave+4.22)/2,0,width-.16,eave-4.22,7,wall,mat,FX.wall)
   const kitchen=Math.floor(structure===null?rand(0,bays):property(structure,'kitchen bay')(0,bays)),hasBay=(structure===null?rand():property(structure,'bay presence')())<.53
+  return {structure,pitch,bays,span,eave,kitchen,hasBay}
+}
+
+function roofLayout(eave){
+  return rand()<.48?{ridge:eave+.178+rand(.75,1.25)}:{parapet:rand(.28,.58)}
+}
+
+// Distant streets use the same independent streams as the detailed upper floors.
+export function shopSilhouette({width,levels,seed,family}){
+  const floors=floorLayout(width,levels,family,seed)
+  const roof=component(seed,'roof',()=>roofLayout(floors.eave))
+  const shed=roof.parapet&&component(seed,'roof detail',()=>rand()<.79?roofShedLayout(width,floors.eave):null)
+  return {...floors,...roof,shed}
+}
+
+function flats(width,levels,wall,mat,frame,family,seed){
+  const {structure,pitch,bays,span,eave,kitchen,hasBay}=floorLayout(width,levels,family,seed)
+  if(levels>1)block(0,(eave+4.22)/2,0,width-.16,eave-4.22,7,wall,mat,FX.wall)
   for(let k=1;k<levels;k++){
     const floor=4.22+(k-1)*pitch,y=floor+1.765
     box(0,floor+.048,3.568,width-.13,.096,.168,vary(cement),M.stone)
@@ -171,8 +192,9 @@ function flats(width,levels,wall,mat,frame,family,seed){
   // Uneven extensions leave some roofs with their old tile ridge intact.
   box(0,eave+.087,.064,width,.174,7.408,cement,M.stone)
   const buildRoof=()=>{
-    if(rand()<.48){
-      const x=width*.5-.05,y=eave+.178,h=y+rand(.75,1.25)
+    const {ridge,parapet}=roofLayout(eave)
+    if(ridge){
+      const x=width*.5-.05,y=eave+.178,h=ridge
       for(const s of [-1,1]){
         quad([-x,y,3.594*s],[x,y,3.594*s],[x,h,0],[-x,h,0],0x65645b,M.roof)
         triangle([s*x,y,3.594],[s*x,y,-3.594],[s*x,h,0],wall,mat,FX.wall)
@@ -192,7 +214,6 @@ function flats(width,levels,wall,mat,frame,family,seed){
         }
       })
     }else{
-      const parapet=rand(.28,.58)
       for(const s of [-1,1]){
         box(0,eave+.174+parapet/2,s*3.43,width-.13,parapet,.162,wall,mat,FX.wall)
         box(0,eave+.198+parapet,s*3.43,width-.079,.055,.223,0x79766e,M.stone)

@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
+import {basketballHoop,schoolGate} from '../../src/world/districts/civic.js'
 import {begin,finish} from '../../src/world/geometry.js'
 import {world,child} from '../../src/world/v3/seed.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
@@ -15,6 +17,65 @@ const contains=(b,x,z)=>{
   const dx=x-b[0],dz=z-b[2],u=dx*b[6]-dz*b[7],v=dx*b[7]+dz*b[6]
   return Math.abs(u)<b[3]&&Math.abs(v)<b[5]&&b[1]-b[4]<1.7&&b[1]+b[4]>.2
 }
+// Intersect a ray with triangles of one exact tint, independent of material batching.
+const rayTint=(built,origin,direction,color)=>{
+  const tint=[(color>>16&255)/255,(color>>8&255)/255,(color&255)/255]
+  const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]
+  const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2]
+  const sub=(a,b)=>a.map((v,i)=>v-b[i])
+  for(const m of built.meshes)for(let i=0;i<m.index.length;i+=3){
+    const offsets=[0,1,2].map(k=>m.index[i+k]*16),d=m.data
+    if(!tint.every((v,k)=>Math.abs(d[offsets[0]+8+k]-v)<1e-5))continue
+    const [a,b,c]=offsets.map(k=>[d[k],d[k+1],d[k+2]])
+    const e1=sub(b,a),e2=sub(c,a),h=cross(direction,e2),det=dot(e1,h)
+    if(Math.abs(det)<1e-8)continue
+    const t=sub(origin,a),u=dot(t,h)/det
+    if(u< -1e-6||u>1+1e-6)continue
+    const q=cross(t,e1),v=dot(direction,q)/det
+    if(v< -1e-6||u+v>1+1e-6)continue
+    if(dot(e2,q)/det>1e-5)return true
+  }
+  return false
+}
+const renderAsset=(fn,item,proxy)=>{begin({diagnostics:false});fn(item,proxy);return finish()}
+const digestAsset=built=>{
+  const h=createHash('sha256')
+  for(const m of built.meshes){
+    h.update(new Uint8Array(m.data.buffer,m.data.byteOffset,m.data.byteLength))
+    h.update(new Uint8Array(m.index.buffer,m.index.byteOffset,m.index.byteLength))
+  }
+  h.update(JSON.stringify([built.collision,built.levels,built.lights]))
+  return h.digest('hex')
+}
+// Frozen pre-upgrade defaults protect authored Dongfeng and the legacy generator.
+const legacyHashes={
+  hoop:['5d3890c390126f6a2000cbf10f5bb18bc7bf7656589ae44ab0370b54df983f62','5879ad6e94f6e69a92f6644f376c49c1cd4a46d51c61010343a966d858a98321'],
+  gate:['757976c45e39b7f2b27c4bc837449db9a216538c3d57a25e30f6b7b547ab1ccc','c75236b4a94edbd2154a79a471d01e102dfd3f3116b530a8e90c88e64033166f'],
+}
+for(const proxy of [false,true]){
+  for(const [name,asset] of [['hoop',basketballHoop],['gate',schoolGate]]){
+    const original=renderAsset(asset,{},proxy),upgraded=renderAsset(asset,{v3:true},proxy)
+    assert.equal(digestAsset(original),legacyHashes[name][+proxy],`${name} legacy geometry changed`)
+    assert.deepEqual(upgraded.collision,original.collision,`${name} collision changed`)
+    assert.deepEqual(upgraded.levels,original.levels,`${name} support changed`)
+  }
+  const hoop=renderAsset(basketballHoop,{v3:true},proxy),n=proxy?10:24
+  assert.ok(!rayTint(hoop,[0,4,1.24],[0,-1,0],0xc9552c),'rim center must be hollow')
+  const a=Math.PI/n
+  assert.ok(rayTint(hoop,[.23*Math.cos(a)**2,4,1.24+.23*Math.sin(a)*Math.cos(a)],[0,-1,0],0xc9552c),'round rim is missing')
+  assert.ok(!rayTint(hoop,[0,3.26,2],[0,0,-1],0xb53428),'backboard target must be open')
+  assert.ok(rayTint(hoop,[0,3.47,2],[0,0,-1],0xb53428),'backboard target outline is missing')
+  const gate=renderAsset(schoolGate,{v3:true},proxy),bars=proxy?5:9
+  for(const side of [-1,1])for(let k=0;k<bars;k++){
+    const x=side*(2.7+5.6*(k+.5)/bars)
+    assert.ok(rayTint(gate,[x,1.62,1],[0,0,-1],0x414d47),`fence bar ${side}/${k} is missing`)
+    if(k<bars-1){
+      const gap=side*(2.7+5.6*(k+1)/bars)
+      assert.ok(!rayTint(gate,[gap,1.62,1],[0,0,-1],0x414d47),`fence gap ${side}/${k} is filled`)
+    }
+  }
+}
+
 for(const kind of ['school','hospital','factory']){
   const comp={kind,large:true,w:62,d:46,padY:0,cohort:0,countyName:'东风',node:child(parent,'compound',kind,0)}
   const spec=buildCompoundSpec(comp,{collectTrace:true})
@@ -25,6 +86,12 @@ for(const kind of ['school','hospital','factory']){
   assert.deepEqual(buildCompoundSpec(comp,{collectTrace:true}),spec)
   for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]){
     const full=render(comp,spec,yaw,false),proxy=render(comp,spec,yaw,true)
+    if(kind==='school'&&yaw===0)for(const [built,isProxy] of [[full,false],[proxy,true]]){
+      assert.ok(!rayTint(built,[-12.8+1.24,4,5],[0,-1,0],0xc9552c),'campus must use hollow hoop')
+      assert.ok(rayTint(built,[-12.8+1.24+.23,4,5],[0,-1,0],0xc9552c),'campus rim is missing')
+      const firstBar=2.7+5.6*.5/(isProxy?5:9)
+      assert.ok(rayTint(built,[firstBar,1.62,22.5],[0,0,-1],0x414d47),'campus gate must use distributed rails')
+    }
     assert.ok(triangles(proxy)<1800,`${kind} proxy ${triangles(proxy)}`)
     assert.ok(triangles(full)<150000,`${kind} full ${triangles(full)}`)
     assert.equal(proxy.collision.length,0)
@@ -51,4 +118,16 @@ for(const kind of ['school','hospital','factory']){
   const small=buildCompoundSpec({...comp,large:false})
   assert.notEqual(small.entry.standZ,25.5)
   console.log(`${kind}: full ${triangles(render(comp,spec,0,false))}, proxy ${triangles(render(comp,spec,0,true))} triangles`)
+}
+
+{
+  const comp={kind:'school',w:25.6,d:25,padY:0,cohort:0,countyName:'东风',node:child(parent,'compound','small-school',0)}
+  const spec=buildCompoundSpec(comp)
+  for(const proxy of [false,true]){
+    const built=render(comp,spec,0,proxy)
+    assert.ok(!rayTint(built,[-7.5+1.24,4,6.4],[0,-1,0],0xc9552c),'small school must use hollow hoop')
+    assert.ok(rayTint(built,[-7.5+1.24+.23,4,6.4],[0,-1,0],0xc9552c),'small school rim is missing')
+    const firstBar=2.7+5.6*.5/(proxy?5:9)
+    assert.ok(rayTint(built,[firstBar,1.62,12.5],[0,0,-1],0x414d47),'small school gate must use distributed rails')
+  }
 }

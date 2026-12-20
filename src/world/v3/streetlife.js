@@ -3,7 +3,7 @@
 // non-overlapping furniture reservations (>= 2.8 m), exact local grounding (finishedHeightAt),
 // globally deduplicated 30 m utility poles with EXACT rotated crossarm sockets shared across full & proxy LODs,
 // 4 unique overhead conductors (0 duplicates!), and v3-isolated grounded traffic lights!
-import {local,seeded,lod,box,flat,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
+import {local,seeded,lod,box,flat,quad,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
 import {child,unit,bits} from './seed.js'
 import {toQ,fromQ} from './frame.js'
 import {valleyAxisV} from './watershed.js'
@@ -45,6 +45,14 @@ function v3TrafficLight(){
     }
     light(2.55,4.06,faceS*0.32,0.42,1)
   }
+}
+
+// Same grounded post and cantilever as the near signal, without lights or
+// collision. Two uncapped triangular rods cost twelve triangles per signal.
+function v3TrafficLightProxy(){
+  const post=0x484e4a
+  rod([0,-0.06,0],[0,5.11,0],0.10,post,M.iron,3,0.085,0,0,false)
+  rod([0,4.82,0],[2.85,4.82,0],0.068,post,M.iron,3,0.056,0,0,false)
 }
 
 // A parked, kickstand-supported roadster. Its compact footprint shares the
@@ -180,11 +188,12 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
   const streetNode=child(root,'streetlife',0)
   const reserved=[] // Non-overlapping furniture reservations [u, v, rad] in survey space!
 
-  const ownsPt=(u,v)=>{
+  const tilePoint=(u,v,requireInside)=>{
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
-    if(dxQ<x0||dxQ>=x1||dzQ<z0||dzQ>=z1)return null
+    if(requireInside&&(dxQ<x0||dxQ>=x1||dzQ<z0||dzQ>=z1))return null
     return {lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
   }
+  const ownsPt=(u,v)=>tilePoint(u,v,true)
 
   // Check whether a sidewalk coordinate (u, v) falls inside ANY compound entrance / landmark sightline corridor!
   const blocksSightlineIn=(u,v,list)=>{
@@ -406,20 +415,32 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       }
     }
 
-    if(!full)continue
+    // Distant rear streets remain as before; main street retains a compact
+    // version of the same markings and signal supports through LOD changes.
+    if(!full&&!isEW)continue
 
-    // Painted markings follow the curved road and are owned by their tile.
-    // Small pieces conform to the finished road height on sloping approaches.
+    // The centre owns the entire stripe at both detail levels. Otherwise a
+    // tile boundary can duplicate or drop a third of a stripe when streaming.
     const paintAt=(u,normalOffset,w,d)=>{
-      for(const part of [-1,0,1]){
-        const ef=ewFrame(rowJ,u+part*d/3,offsetV)
+      const center=ewFrame(rowJ,u,offsetV)
+      const origin=ownsPt(center.u+center.nx*normalOffset,center.v+center.nv*normalOffset)
+      if(!origin)return
+      for(const part of (full?[-1,0,1]:[0])){
+        const ef=part===0?center:ewFrame(rowJ,u+part*d/3,offsetV)
         const pu=ef.u+ef.nx*normalOffset, pv=ef.v+ef.nv*normalOffset
         const rd=roadAt(root,pu,pv)
         if(rd.kind==='none'||rd.dist>rd.halfW-0.35)continue
-        const o=ownsPt(pu,pv)
-        if(!o)continue
+        const o=part===0?origin:tilePoint(pu,pv,false)
         const [tx,tz]=frame.vecToDisplay(ef.tx,ef.tz)
-        local(o.lx,finishedHeightAt(root,pu,pv)+0.025,o.lz,Math.atan2(tx,tz),()=>flat(0,0,0,w,d/3+0.01,0xd4d0bb,M.paint))
+        const y=finishedHeightAt(root,pu,pv)+0.025
+        local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
+          if(full)flat(0,0,0,w,d/3+0.01,0xd4d0bb,M.paint)
+          else{
+            const top=finishedHeightAt(root,pu+ef.tx*d/2,pv+ef.tz*d/2)+0.025-y
+            const bottom=finishedHeightAt(root,pu-ef.tx*d/2,pv-ef.tz*d/2)+0.025-y
+            quad([-w/2,top,d/2],[w/2,top,d/2],[w/2,bottom,-d/2],[-w/2,bottom,-d/2],0xd4d0bb,M.paint)
+          }
+        })
       }
     }
     if(isEW){
@@ -457,13 +478,22 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
           const v=center.v+s*(hw+3.15)
           for(let i=-4;i<=4;i++){
             const u=jn.u+i*0.55
+            const origin=ownsPt(u,v)
+            if(!origin)continue
             const a=roadAt(root,u,v-1.05), b=roadAt(root,u,v+1.05)
             if(!a.id?.startsWith('urban/cross/')||a.id!==b.id||a.dist>a.halfW-0.22||b.dist>b.halfW-0.22)continue
             const [tx,tz]=frame.vecToDisplay(0,1)
-            for(const part of [-1,0,1]){
-              const pv=v+part*0.7, o=ownsPt(u,pv)
-              if(!o)continue
-              local(o.lx,finishedHeightAt(root,u,pv)+0.025,o.lz,Math.atan2(tx,tz),()=>flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint))
+            for(const part of (full?[-1,0,1]:[0])){
+              const pv=v+part*0.7, o=part===0?origin:tilePoint(u,pv,false)
+              const y=finishedHeightAt(root,u,pv)+0.025
+              local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
+                if(full)flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint)
+                else{
+                  const top=finishedHeightAt(root,u,pv+1.05)+0.025-y
+                  const bottom=finishedHeightAt(root,u,pv-1.05)+0.025-y
+                  quad([-0.19,top,1.05],[0.19,top,1.05],[0.19,bottom,-1.05],[-0.19,bottom,-1.05],0xd4d0bb,M.paint)
+                }
+              })
             }
           }
         }
@@ -474,8 +504,13 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     for(const {tU,tv,o,ef,side} of tlSpots){
       const ty=finishedHeightAt(root,tU,tv)
       const [txD,tzD]=frame.vecToDisplay(ef.tx,ef.tz)
-      local(o.lx,ty-0.06,o.lz,Math.atan2(txD,tzD)+(side<0?Math.PI:0),()=>v3TrafficLight())
+      local(o.lx,ty-0.06,o.lz,Math.atan2(txD,tzD)+(side<0?Math.PI:0),()=>{
+        if(full)v3TrafficLight()
+        else v3TrafficLightProxy()
+      })
     }
+
+    if(!full)continue
 
     // 3. Street Lamps, Bus Stops, Benches, Storm Drains, Manholes & Curb Tufts!
     for(const {sIdx,lu,lv,o,ef,lampSide} of lampSpots){

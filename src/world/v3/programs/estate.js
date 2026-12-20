@@ -1,7 +1,7 @@
 // Phase 3 Residential Estate Compound Emitter (L08..L15 — Dongfeng-Grade Courtyard Living!).
 // Actively consumes ALL 15 seed levels: 6 distinct cohorts, 4 distinct courtyard layouts,
 // and per-unit wings/floors/units/fixtures/details (mutating any leaf visibly updates ONLY that bay!).
-import {local,seeded,rand,vary,box,flat,panel,quad,triangle,ground,solid,column,wire,light,lod,M,FX} from '../../geometry.js'
+import {local,seeded,rand,pick,vary,box,flat,panel,quad,triangle,ground,solid,column,rod,wire,hangingFabric,light,lod,M,FX} from '../../geometry.js'
 import {estateIdentity,balconyBay} from '../../architecture.js'
 import {house,houseFinish} from '../../districts/houses.js'
 import {estateGate,yardScene} from '../../districts/estate-life.js'
@@ -229,7 +229,7 @@ function courtyardSlabRoof(w,d,h,identity,col,seed,proxy){
   if(!proxy)for(let i=-2;i<=2;i++)box(ax+i*.31,top,0,.022,.025,.65-Math.abs(i)*.09,0x656659,M.iron)
 }
 
-function courtyardWindow(unit,x,y,width,stair,balcony,identity,proxy){
+function courtyardWindow(unit,x,y,width,stair,balconyWidth,closed,identity,proxy){
   const height=stair?1.9:1.57
   const trim=identity.frame, sill=0xaba798
   const figure=proxy?0x7a8981:unit.occupied?0x929f96:0x65736e
@@ -256,16 +256,26 @@ function courtyardWindow(unit,x,y,width,stair,balcony,identity,proxy){
       box(x,y-.29,.224,width+.11,.031,.031,trim,M.iron)
     }else if(fx.role==='ac'){
       const dx=stair?x+(prop-.5)*.27:x+(prop<.5?-1:1)*(width/2+.31), ay=y-(stair?1.32:.62)
-      const az=balcony?1.37:.27
+      const az=balconyWidth?1.37:.27
       box(dx,ay,az,.58,.39,.38,vary(0xc7c6b8,.88+wear*.18),M.paint)
       panel(dx-.058,ay,az+.193,.314,.28,M.iron,0x414740)
       for(let i=-2;i<=2;i++)panel(dx-.058,ay+i*.043,az+.196,.279,.012,M.iron,0x747b70)
       box(dx,ay-.231,az-.024,.62,.058,.47,0x6d6e61,M.iron)
     }else if(fx.role==='rack'){
-      const front=balcony?1.23:.37
+      const front=closed?1.44:balconyWidth?1.23:.37
       const cloth=[0xc8d2d0,0xd6c7a8,0x895448,0x51757b][Math.floor(prop*4)%4]
-      const dx=x+(prop-.5)*.74
-      box(dx,y+.35,front,1.09,.031,.042,0x666e64,M.iron)
+      const dx=x+(prop-.5)*.74, railY=y+.35
+      const bracket=0x666e64, mountZ=closed?1.22:0
+      const mountX=closed?balconyWidth*.32:width/2+.17
+      lod(1,()=>{
+        for(const side of [-1,1]){
+          const wallX=x+side*mountX, tipX=dx+side*.51
+          box(wallX,railY-.17,mountZ+.014,.068,.36,.028,bracket,M.iron)
+          rod([wallX,railY,mountZ],[tipX,railY,front],.016,bracket,M.iron,4)
+          rod([wallX,railY-.31,mountZ],[tipX,railY,front],.012,bracket,M.iron,4)
+        }
+      })
+      box(dx,railY,front,1.09,.031,.042,bracket,M.iron)
       quad([dx-.32,y-.32,front+.041],[dx+.34,y-.30,front+.066],
         [dx+.35,y+.34,front],[dx-.35,y+.34,front],vary(cloth,.87+wear*.23),M.plain,FX.cloth)
     }
@@ -331,16 +341,17 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
       const entryPierD=side>0?.38:.16
       for(const s of [-1,1]){
         courtBlock(proxy,s*2.02,1.50,entryPierD*.5,.32,3,entryPierD,identity.entry,M.stone)
-      if(!proxy)box(s*1.26,(h+3.05)/2,.071,.17,h-3.05,.18,identity.entry,M.stone)
         if(!proxy){
+          box(s*1.26,(h+3.05)/2,.071,.17,h-3.05,.18,identity.entry,M.stone)
           column(s*(w/2-.24),.09,.124,.051,h-.06,0x85887a,M.iron,5)
           for(let floor=1;floor<levels;floor++)box(s*(w/2-.24),floor*3.05,.125,.16,.056,.17,0x5b5e51,M.iron)
         }
       }
       box(0,3.15,.40,4.76,.21,.83,identity.entry,M.stone)
       panel(0,3.15,.817,.79,.17,'enter')
-      panel(-2.51,1.63,.026,.57,.45,'notice',0xd0cab2)
-      panel(2.56,2.23,.026,.71,.39,`unit${unitNum}`)
+      panel(-2.02,1.63,entryPierD+.008,.28,.23,'notice',0xd0cab2)
+      // The concrete header keeps the address visible beside the entrance sign.
+      panel(1.34,3.15,.817,.43,.195,`unit${unitNum}`)
       for(let floor=0;floor<levels;floor++){
         const y=3.05*floor
         if(!proxy)box(0,y+2.91,.036,w+.06,.111,.14,identity.band,M.stone)
@@ -349,12 +360,13 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
           const x=(j-bay)*pitch, stair=j===bay
           if(stair&&floor===0)continue
           const unit=units[side===1?j:slots-1-j]
-          const balcony=side===1&&floor>0&&balconyBay(identity.balconies,j,slots)
-          const closed=balcony&&((seed>>>((j+floor*5)%24))&7)<Math.round(identity.closed*8)
-          if(balcony)courtyardBalcony(x,y+.02,pitch-.48,identity,closed,proxy)
+          const balconyWidth=side===1&&floor>0&&balconyBay(identity.balconies,j,slots)?pitch-.48:0
+          const closed=balconyWidth>0&&((seed>>>((j+floor*5)%24))&7)<Math.round(identity.closed*8)
+          if(balconyWidth)courtyardBalcony(x,y+.02,balconyWidth,identity,closed,proxy)
           // The rear uses a quieter finish. It still has a full inhabited elevation.
           const window=side===1?unit:{...unit,fixtures:[],curtain:(unit.curtain+floor+3)%9}
-          courtyardWindow(window,x,y+(stair?1.48:1.62),stair?1.38:balcony?2.15:identity.window,stair,balcony,identity,proxy)
+          courtyardWindow(window,x,y+(stair?1.48:1.62),stair?1.38:balconyWidth?2.15:identity.window,
+            stair,balconyWidth,closed,identity,proxy)
         }
       }
       if(!proxy)seeded(seed^(side*0x541ae0c8),()=>{
@@ -402,15 +414,46 @@ function courtWashCorner(proxy){
 
 function courtWorkShed(proxy,locked,bike,identity){
   const wood=0x726658, metal=0x68736a
-  // Deep eaves shade the bench or bicycle. The saturated sliding doors belong to the store variant.
-  if(locked)courtBlock(proxy,0,1.06,-.16,4.92,2.12,1.26,identity.base,M.brick,FX.wall)
-  else{
-    courtBlock(proxy,0,.47,-.75,4.87,.94,.12,wood,M.wood)
-    for(const x of [-2.34,2.34])courtBlock(proxy,x,1.04,.66,.125,2.08,.13,metal,M.iron)
-  }
   const a=2.56, r=-.86, f=.90
+  const roofY=z=>2.15+(f-z)*.33/(f-r)
+  if(locked){
+    const w=4.92, back=-.79, front=.47, low=roofY(front), high=roofY(back)
+    courtBlock(proxy,0,low/2,(back+front)*.5,w,low,front-back,identity.base,M.brick,FX.wall)
+    // Taper the brickwork to the underside of the roof at both eaves.
+    quad([w/2,low,back],[-w/2,low,back],[-w/2,high,back],[w/2,high,back],identity.base,M.brick,FX.wall)
+    for(const side of [-1,1]){
+      const x=side*w/2
+      const slope=[[x,low,front],[x,low,back],[x,high,back]]
+      if(side<0)slope.reverse()
+      triangle(...slope,identity.base,M.brick,FX.wall)
+    }
+  }else{
+    courtBlock(proxy,0,.47,-.75,4.87,.94,.12,wood,M.wood)
+    for(const z of [-.75,.66]){
+      const back=z-.06, front=z+.06, low=roofY(front), high=roofY(back), base=low-.08, edge=2.46
+      for(const x of [-2.34,2.34]){
+        // The rear feet already sit inside the screen's collision footprint.
+        if(z<0&&proxy){
+          const y=(base+.94)*.5, height=base-.94
+          panel(x,y,z,.125,height,M.iron,metal)
+          local(x,0,z,Math.PI/2,()=>panel(0,y,0,.12,height,M.iron,metal))
+        }else if(z<0)box(x,base/2,z,.125,base,.12,metal,M.iron)
+        else courtBlock(proxy,x,base/2,z,.125,base,.13,metal,M.iron)
+      }
+      // Two purlins carry the sloping sheet across the front and rear posts.
+      panel(0,(base+low)*.5,front,edge*2,low-base,M.iron,metal)
+      local(0,0,back,Math.PI,()=>panel(0,(base+high)*.5,0,edge*2,high-base,M.iron,metal))
+      for(const side of [-1,1]){
+        const x=side*edge
+        const end=[[x,base,front],[x,base,back],[x,high,back],[x,low,front]]
+        if(side<0)end.reverse()
+        quad(...end,metal,M.iron)
+      }
+      quad([-edge,base,back],[edge,base,back],[edge,base,front],[-edge,base,front],metal,M.iron)
+    }
+  }
   quad([-a,2.15,f],[a,2.15,f],[a,2.48,r],[-a,2.48,r],0x7a8077,M.roof)
-  box(0,2.13,f,a*2,.071,.077,metal,M.iron)
+  if(!proxy)box(0,2.13,f,a*2,.071,.077,metal,M.iron)
   if(!proxy)for(let i=-12;i<=12;i++){
     const x=i*.20
     quad([x,2.153,f],[x+.043,2.153,f],[x+.043,2.483,r],[x,2.483,r],i%3?0x858880:0x6d766d,M.roof)
@@ -428,6 +471,39 @@ function courtWorkShed(proxy,locked,bike,identity){
     if(proxy)local(-.72,0,.07,bike.yaw,()=>box(0,.49,0,1.68,.91,.366,bike.col,M.iron))
     else bicycle(-.72,.07,bike.yaw,bike.col,bike.seed)
   }
+}
+
+function courtLaundry(seed,proxy){
+  const length=3.16, top=1.88, sag=.126
+  for(const x of [-length/2,length/2])courtBlock(proxy,x,top/2,0,.081,top,.081,0x777e72,M.iron)
+  if(proxy){
+    const mid=top-sag
+    for(const [x,y,X,Y] of [[-length/2,top,0,mid],[0,mid,length/2,top]]){
+      quad([x,y,0],[X,Y,0],[X,Y+.023,0],[x,y+.023,0],0x777e72,M.iron)
+    }
+  }else wire([-length/2,top,0],[length/2,top,0],sag,.011,0x484337)
+  // Keep the existing two seeded garments. Each cloth is a soft obstruction
+  // for the walker, and has a matching silhouette in the distant mesh.
+  const cord=x=>{
+    const t=x/length+.5
+    return top-4*sag*t*(1-t)
+  }
+  seeded(seed,()=>{
+    for(let i=0;i<2;i++){
+      const x=((i+.55)/2-.5)*length, shirt=rand()<.56
+      const w=rand(.64,.96), h=shirt?w*1.26:rand(.68,1.44)
+      const color=pick([0xd8d2ab,0xb8cbd6,0xd9dfd5,0xb24c47,0x517578,0x9da994,0x345381,0xc6a17e])
+      if(proxy)panel(x,cord(x)-h*.5,0,w,h,shirt?'shirt':M.plain,color)
+      else{
+        local(0,top,0,0,()=>hangingFabric(x,length,w,h,color,shirt,i*2.84))
+        solid(x,cord(x)-h*.5,0,w,h+.08,.14,false)
+        for(const side of [-1,1]){
+          const grip=x+side*w*(shirt?.172:.358)
+          box(grip,cord(grip),.012,.029,.091,.035,0xc2986e,M.wood)
+        }
+      }
+    }
+  })
 }
 
 function courtNotice(proxy){
@@ -454,9 +530,7 @@ function courtHouseholdWork(comp,spec,slabFront,identity,proxy){
     })
     local(side*right,0,z,0,()=>{
       if(props.hasLaundry||layout==='staggeredYard'){
-        for(const x of [-1.58,1.58])courtBlock(proxy,x,.94,0,.081,1.88,.081,0x777e72,M.iron)
-        if(proxy)box(0,1.85,0,3.16,.022,.02,0x777e72,M.iron)
-        else seeded(props.yardSeed,()=>laundry(0,1.88,0,3.16,0))
+        courtLaundry(props.yardSeed,proxy)
         courtBlock(proxy,0,.13,.48,.58,.26,.51,0x7b9183,M.paint)
         if(!proxy)flat(0,.263,.48,.46,.41,0x586f64,M.paint,FX.wet)
       }else{
