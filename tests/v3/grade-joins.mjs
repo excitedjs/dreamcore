@@ -168,7 +168,7 @@ for(const [seed,x,z,dx,dz,width,lower,upper] of [
   const {tile,levels,collision}=compileV3Tile(survey,0,0,true)
   const x=20.3502-TILE_SIZE/2,z=5.99839-TILE_SIZE/2
   const sample=createSupportSampler(tile.support)
-  const floor=meshHeight(tile.meshes,x,z,Infinity,(data,a)=>data[a+11]===M.stone&&data[a+12]===FX.wet)
+  const floor=meshHeight(tile.meshes,x,z,Infinity,townPaving)
   const backup=sample(x,z)
   assert.ok(Number.isFinite(floor)&&Number.isFinite(backup)&&backup<=floor+.003,
     `seed 100 low shop pad: support Y=${backup}, visible floor Y=${floor}`)

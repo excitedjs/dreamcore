@@ -28,14 +28,17 @@ import {emitRiverLife} from './river-life.js'
 import {emitBridgeLife} from './bridge-life.js'
 import {ecologyInBounds} from './ecology.js'
 import {buildCompoundSpec} from './programs/spec.js'
+import {publicFrontage} from './commercial.js'
+import {proxyBox} from './programs/foundation.js'
 import {emitInfill} from './programs/infill.js'
 import {emitEstateCompound} from './programs/estate.js'
 import {emitCommerceCompound,commerceShopLayouts,rearBuildings} from './programs/commerce.js'
 import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
 import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
 import {emitStreetScatter} from './scatter.js'
-import {paveWalk} from './pavement.js'
-import {gradeJoins} from './grade-joins.js'
+import {paveWalk,walkPattern} from './pavement.js'
+import {publicFootway,FOOTWAY_REACH} from './footway.js'
+import {gradeJoins,lotSurface} from './grade-joins.js'
 import {streetSurface} from './street-surface.js'
 import {waterTowersInBounds,emitWaterTower} from './water-tower.js'
 
@@ -490,8 +493,10 @@ export function compileV3Tile(survey,i,j,full=true){
 
   // 2. Enumerate bridges, continuous road ribbons + shared-rail junction patches, compounds, and ecology.
   const bridges=bridgesInBounds(root,uMin-6,uMax+6,vMin-6,vMax+6)
-  const {ribbons,junctions}=roadRibbonsInBounds(root,uMin-8,uMax+8,vMin-8,vMax+8)
   const compoundsAll=compoundsInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
+  const shops=full?compoundsAll.filter(publicFrontage):[]
+  const halo=shops.length?FOOTWAY_REACH:8
+  const {ribbons,junctions}=roadRibbonsInBounds(root,uMin-halo,uMax+halo,vMin-halo,vMax+halo)
   const towers=waterTowersInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
   const reserved=compoundsAll.concat(towers.map(t=>({
     id:t.id,kind:'waterTower',su:t.u,sv:t.v,w:t.radius*2,d:t.radius*2,faceU:0,faceV:1,padY:t.y,
@@ -553,6 +558,8 @@ export function compileV3Tile(survey,i,j,full=true){
   const supportTris=[]
   const visibleStreet=full?streetSurface():null
   const pavementBed=full?streetSurface():null
+  const joins=gradeJoins(frame,bounds,compoundsAll,triSlopeFromQ)
+  const footway=shops.length?publicFootway(bounds,visibleStreet):null
   const toLocal=(xQ,yQ,zQ)=>[fromQ(xQ-cx),fromQ(yQ),fromQ(zQ-cz)]
 
   // Where the terrain is cut to the road outline, the road carries
@@ -566,6 +573,7 @@ export function compileV3Tile(survey,i,j,full=true){
       pavementBed.add(a,b,c)
     }
     if(full&&mat===M.asphalt)visibleStreet.add(a,b,c)
+    if(footway&&mat===M.paving&&fx===FX.wet)footway.bed(a,b,c)
     const uv=[a[0]/4,a[2]/4,b[0]/4,b[2]/4,c[0]/4,c[2]/4]
     triangle(a,b,c,col,mat,fx,datum,uv,edge)
     if(roadBase&&mat===M.asphalt)triangle(subgrade(a),subgrade(b),subgrade(c),0x645f56,M.paving,0,0,uv)
@@ -644,7 +652,6 @@ export function compileV3Tile(survey,i,j,full=true){
     return emitted
   }
 
-  const joins=gradeJoins(frame,bounds,compoundsAll,triSlopeFromQ)
   const townFaces=[]
   // 3a. Shared 12x12 terrain lattice with EXACT signed bed-stage shoreline clipping!
   // Guarantees: 0.000 mm walkable underwater terrain, 0.000 mm dry bank returning -Infinity, and 0-tick water seam match!
@@ -762,7 +769,8 @@ export function compileV3Tile(survey,i,j,full=true){
         const swA=pA.halfW+SIDEWALK_W, swB=pB.halfW+SIDEWALK_W
         const wYaQ=toQ(pA.y)+WALK_LIFT_Q, wYbQ=toQ(pB.y)+WALK_LIFT_Q
         for(const side of [-1,1]){
-          if(blocksSidewalk(rib,pA,pB,side))continue
+          const blocked=blocksSidewalk(rib,pA,pB,side)
+          if(blocked&&!footway)continue
           const uA0=pA.u+side*pA.nx*pA.halfW, vA0=pA.v+side*pA.nv*pA.halfW
           const uB0=pB.u+side*pB.nx*pB.halfW, vB0=pB.v+side*pB.nv*pB.halfW
           const uA1=pA.u+side*pA.nx*swA, vA1=pA.v+side*pA.nv*swA
@@ -772,14 +780,17 @@ export function compileV3Tile(survey,i,j,full=true){
           const [sBx0,sBz0]=snapPt(uB0,vB0)
           const [sBx1,sBz1]=snapPt(uB1,vB1)
           const rails=[[sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0]]
+          const pattern=full?walkPattern(root,rib,side,rails):null
+          if(pattern)footway?.span(pattern,blocked,rib)
+          if(blocked)continue
           if(joins){
-            // Let the outer kerb overhang the infill by two ticks to
-            // cover independent rounding of the two clipped surfaces.
+            // The soil extends two ticks under the adjoining ground so
+            // the subgrade remains closed along oblique street edges.
             const inset=(p,q)=>p.map((n,k)=>n+Math.round((q[k]-n)*2/(SIDEWALK_W*Q)))
             joins.street([rails[0],inset(rails[1],rails[0]),inset(rails[2],rails[3]),rails[3]])
           }
-          const swHit=proxy?emitClippedQuad(...rails,0x8c8980,M.stone,FX.wet,true):
-            paveWalk(root,bounds,rib,side,...rails,emitClippedQuad,(pA.u+pB.u)*.5,visibleStreet,pavementBed.sample)
+          const swHit=proxy?emitClippedQuad(...rails,0x838077,M.paving,FX.wet,true):
+            paveWalk(bounds,rib,rails,pattern,emitClippedQuad,(pA.u+pB.u)*.5,visibleStreet,pavementBed.sample)
           if(!proxy&&swHit){
             const groundBot=(refQ,u,v)=>Math.min(refQ-toQ(0.22),toQ(finishedHeightAt(root,u,v)-0.35),toQ(heightAt(root,u,v).bedY-0.35))
             const inBotA=groundBot(yaQ,uA0,vA0), inBotB=groundBot(ybQ,uB0,vB0)
@@ -856,18 +867,34 @@ export function compileV3Tile(survey,i,j,full=true){
     const emit=(p,q,r)=>pushGroundTri(p,q,r,style.col,style.mat,style.fx,triSlopeFromQ(p,q,r)<=MAX_WALKABLE_NAT_GRAD)
     if(!joins.pave(a,b,c,emit,style))emit(a,b,c)
   }
-  if(full&&joins){
+  if(joins){
     // A neighbouring lot may be owned by a proxy. Keep its support inside
     // its actual perimeter, never across the approach from the footway.
     for(const pad of joins.pads){
-      const pts=clipConvexPolyToTile(pad.edges.map(e=>e.a),bounds)
-      for(let i=2;i<pts.length;i++){
-        const tri=[pts[0],pts[i-1],pts[i]].map(([x,y,z])=>[x-cx,y,z-cz])
-        if(triSlopeFromQ(...tri)===0)supportTris.push({tri,passable:true})
+      if(!full&&!pad.shop)continue
+      if(pad.shop){
+        // The lot is a level part of the same ground plan, including when
+        // its building is streamed by a different tile. It has no box lid.
+        lotSurface(pad,bounds,(a,b,d)=>pushGroundTri(a,b,d,0x838077,M.paving,FX.wet,true))
+      }else{
+        lotSurface(pad,bounds,(a,b,d)=>{
+          const tri=[a,b,d].map(([x,y,z])=>[x-cx,y,z-cz])
+          supportTris.push({tri,passable:true})
+        })
       }
     }
   }
   joins?.finish()
+  if(footway){
+    // A setback can be wider than the grade solver's local influence.
+    // Plan the entire approach, including shops across a tile edge.
+    for(const c of shops){
+      const layout=c.kind==='commerce'||c.kind==='market'?
+        commerceShopLayouts(c,compoundSpecs.get(c.id)??buildCompoundSpec(c)).layouts:[]
+      footway.frontage(c,layout,frame)
+    }
+    footway.finish()
+  }
 
   // 3c. Certified Continuous River Bridges (exact same snapPt & toQ(baseY)+ROAD_LIFT_Q as trunk/ns -> 0-tick abutment join!).
   const bridgePiers=[]
@@ -956,13 +983,20 @@ export function compileV3Tile(survey,i,j,full=true){
       emitCivicCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
     }
     if(proxy){
-      // Emit exact 12-tri proxy silhouettes for every non-building collision-bearing prop/shelter/wares/gate!
+      // Keep each collision silhouette. Grounded objects on the public
+      // bed need no underside coplanar with the finished street.
       const pSolids=proxyPropMap.get(comp.id)
       if(pSolids&&pSolids.length){
         local(comp.lx,0,comp.lz,yawDisplay,()=>{
           for(const [sx,sy,sz,hx,hy,hz,c,s] of pSolids){
             const col=hy<0.15?0x5c7c88:hy>1.1&&hx<0.45&&hz<0.45?0x8c503e:0x8a8274
-            local(sx,sy,sz,Math.atan2(s,c),()=>box(0,0,0,hx*2,hy*2,hz*2,col,M.stone))
+            const grounded=publicFrontage(comp)&&Math.abs(sy-hy-comp.padY)<1e-5&&
+              Math.abs(sx)+Math.abs(c)*hx+Math.abs(s)*hz<=comp.w/2&&
+              Math.abs(sz)+Math.abs(s)*hx+Math.abs(c)*hz<=comp.d/2
+            local(sx,sy,sz,Math.atan2(s,c),()=>{
+              if(grounded)proxyBox(0,0,0,hx*2,hy*2,hz*2,col,M.stone,0,{bottom:false})
+              else box(0,0,0,hx*2,hy*2,hz*2,col,M.stone)
+            })
           }
         })
       }

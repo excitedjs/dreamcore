@@ -2,6 +2,8 @@
 // Local +Z faces the street. The pad, eaves and all detail stay inside w × d.
 import {local,box,flat,panel,quad,triangle,solid,ground,M,FX,seeded,rand,pick,vary,
   column,rod,bladeLeaf,hangingFabric} from '../../geometry.js'
+import {infillSetback,publicFrontage} from '../commercial.js'
+import {retainingFoundation} from './foundation.js'
 import {bits,unit,range} from '../seed.js'
 
 const shops=['shopProduce','shopTailor','civicGoods','noodle','barber','workshop','pharmacy','book']
@@ -268,7 +270,7 @@ export function emitInfill(lx,lz,comp,spec,yawDisplay,proxy){
   const [wall,wallMat]=walls[variant%walls.length]
   const doorCol=doors[(variant>>>4)%doors.length],awning=awnings[(variant>>>7)%awnings.length]
   const sign=shops[bits(node,'infillTrade',0)%shops.length]
-  const bw=w-.20,bd=d-.58,bz=-.21,front=bz+bd*.5,back=bz-bd*.5
+  const bw=w-.20,bd=d-.58,front=d/2-infillSetback,bz=front-bd/2,back=bz-bd*.5
   const halfW=bw*.5,base=3.0,height=base+(levels-1)*2.8
   // Prefer the widest daylight windows toward survey +V, independent of the
   // entrance door. Local projection of survey south is [-faceU, faceV].
@@ -287,12 +289,13 @@ export function emitInfill(lx,lz,comp,spec,yawDisplay,proxy){
   local(lx,comp.padY,lz,yawDisplay,()=>{
     // A retaining skirt reaches 1.2 m below padY. Full detail supplies the
     // collider and walkable support, including proxy-halo physics extraction.
-    box(0,-.6,0,w,1.2,d,0x77746c,M.stone)
-    box(0,height*.5,bz,bw,height,bd,wall,wallMat,FX.wall)
-    if(!proxy){
-      solid(0,height*.5,bz,bw,height,bd)
-      ground(0,0,0,w,d)
+    if(publicFrontage(comp))retainingFoundation(w,d,proxy,1.2,0x77746c)
+    else{
+      box(0,-.6,0,w,1.2,d,0x77746c,M.stone)
+      if(!proxy)ground(0,0,0,w,d)
     }
+    box(0,height*.5,bz,bw,height,bd,wall,wallMat,FX.wall)
+    if(!proxy)solid(0,height*.5,bz,bw,height,bd)
     const stepZ=(front+d*.5)*.5,stepD=d*.5-front
     flat(doorX,.045,stepZ,doorW+.18,stepD,0xaaa397,M.stone)
     if(!proxy)ground(doorX,.045,stepZ,doorW+.18,stepD)

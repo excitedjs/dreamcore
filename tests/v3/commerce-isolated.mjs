@@ -8,6 +8,29 @@ import {world,child} from '../../src/world/v3/seed.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
 import {commerceShopLayouts,emitCommerceCompound} from '../../src/world/v3/programs/commerce.js'
 
+function checkFoundation(built,w,d,proxy,{yaw=0,padY=0,lx=0,lz=0}={}){
+  const faces=new Map([['front',new Set()],['rear',new Set()],['left',new Set()],['right',new Set()]])
+  const near=(a,b)=>Math.abs(a-b)<1e-4
+  const c=Math.cos(yaw),s=Math.sin(yaw)
+  for(const {data} of built.meshes)for(let i=0;i<data.length;i+=16){
+    const dx=data[i]-lx,dz=data[i+2]-lz,x=c*dx-s*dz,z=s*dx+c*dz,y=data[i+1]-padY
+    const nx=c*data[i+3]-s*data[i+5],nz=s*data[i+3]+c*data[i+5],ny=data[i+4]
+    if(y<-.001)assert.ok(Math.abs(x)<=w/2+1e-4&&Math.abs(z)<=d/2+1e-4,
+      `foundation/apron extends outside ${w}x${d}: ${x},${y},${z}`)
+    if(near(Math.abs(x),w/2)&&near(Math.abs(z),d/2)&&near(y,0))
+      assert.ok(ny<.99,'nominal foundation must not emit a horizontal cap')
+    if(near(Math.abs(x),w/2)&&near(Math.abs(z),d/2)&&near(y,.004))
+      assert.ok(ny<.99,'old terrace surface remains')
+    if(!(near(y,0)||near(y,-1.5))||!near(Math.abs(x),w/2)||!near(Math.abs(z),d/2))continue
+    const key=nz>.99?'front':nz<-.99?'rear':nx>.99?'right':nx<-.99?'left':null
+    if(key)faces.get(key).add(`${Math.sign(x)},${Math.sign(z)},${near(y,0)?'top':'bottom'}`)
+  }
+  for(const [face,vertices] of faces)assert.equal(vertices.size,4,`missing retaining face ${face}`)
+  if(proxy)assert.equal(built.levels.length,0,'proxy must not add ground support')
+  else assert.ok(built.levels.some(b=>near(b[0],lx)&&near(b[1],padY)&&near(b[2],lz)&&
+    near(b[3],w/2)&&near(b[4],d/2)),'missing nominal walkable support')
+}
+
 // A streaming transition must keep the same shop name, roof profile and
 // occupied upper floors. Inspect emitted vertices in each storefront's frame.
 let ridges=0,sheds=0
@@ -60,18 +83,7 @@ for(const kind of ['commerce','market'])for(const w of [19.8,22,24.4,27,30.6])fo
     begin({diagnostics:false})
     emitCommerceCompound(0,0,comp,spec,0,proxy)
     const mesh=finish()
-    if(kind==='commerce'){
-      const rear=-comp.d/2-(seed%2?0:.15)
-      const rim=[]
-      for(const {data} of mesh.meshes)for(let i=0;i<data.length;i+=16){
-        if(Math.abs(data[i+1]+1.5)<1e-5&&Math.abs(Math.abs(data[i])-(w+.3)/2)<1e-5)
-          rim.push(data[i+2])
-      }
-      assert.ok(Math.abs(Math.min(...rim)-rear)<1e-5,'rear stone rim')
-      assert.ok(Math.abs(Math.max(...rim)-(comp.d/2+.15))<1e-5,'front stone rim')
-      if(!proxy)assert.ok(mesh.levels.some(b=>Math.abs(b[3]-(w+.3)/2)<1e-5&&
-        Math.abs(b[2]-b[4]-rear)<1e-5&&Math.abs(b[2]+b[4]-(comp.d/2+.15))<1e-5))
-    }
+    checkFoundation(mesh,w,comp.d,proxy)
     for(const layout of layouts)checkFacade(mesh,layout,proxy)
     const triangles=mesh.meshes.reduce((n,m)=>n+m.index.length/3,0)
     if(proxy){
@@ -88,8 +100,30 @@ for(const kind of ['commerce','market'])for(const w of [19.8,22,24.4,27,30.6])fo
       }
       assert.equal(mesh.collision.length,0)
     }
-    else {maxFull=Math.max(maxFull,triangles);assert.ok(mesh.collision.length>0)}
+    else {
+      maxFull=Math.max(maxFull,triangles);assert.ok(mesh.collision.length>0)
+      assert.ok(mesh.levels.every(b=>b[1]>=-.001),'old lowered apron support remains')
+      for(const {sh,sx,sz,syaw} of layouts){
+        const tx=sx+Math.sin(syaw)*3.064,tz=sz+Math.cos(syaw)*3.064
+        assert.ok(mesh.levels.some(b=>Math.abs(b[0]-tx)<1e-5&&Math.abs(b[1]-.092)<1e-5&&
+          Math.abs(b[2]-tz)<1e-5&&Math.abs(b[3]-(sh.width-1.22)/2)<1e-5&&
+          Math.abs(b[4]-1.248/2)<1e-5),'missing shop threshold support')
+      }
+    }
   }
+}
+// Civic shops share the foundation contract at their fixed 23.2 x 14.8 pad.
+for(const proxy of [false,true])for(let seed=0;seed<6;seed++){
+  const node=child(world(seed),'compound','civicShop',0)
+  const comp={node,id:node.id,kind:'civicShop',cohort:seed%6,countyName:'东风',w:23.2,d:14.8,padY:0}
+  begin({diagnostics:false});emitCommerceCompound(0,0,comp,buildCompoundSpec(comp),0,proxy)
+  checkFoundation(finish(),comp.w,comp.d,proxy)
+}
+for(const kind of ['commerce','market','civicShop'])for(const proxy of [false,true]){
+  const node=child(world(42),'compound',kind,0),w=kind==='civicShop'?23.2:24.4,d=kind==='civicShop'?14.8:16.4
+  const comp={node,id:node.id,kind,cohort:2,countyName:'东风',w,d,padY:3.2}
+  begin({diagnostics:false});emitCommerceCompound(12,-9,comp,buildCompoundSpec(comp),.71,proxy)
+  checkFoundation(finish(),w,d,proxy,{yaw:.71,padY:comp.padY,lx:12,lz:-9})
 }
 assert.ok(ridges>0&&sheds>0,'exercise both tiled ridges and rooftop extensions')
 assert.ok(maxFull*4<250000,`four full compounds: ${maxFull*4} triangles`)

@@ -6,6 +6,7 @@ import {floorDiv} from './frame.js'
 import {slopeAt,heightAt} from './terrain.js'
 import {roadAt} from './roads.js'
 import {padContains} from './zoning.js'
+import {publicFrontage,shopApproaches} from './commercial.js'
 
 const SPECIES_BANK=['willow','willow','camphor']
 const SPECIES_LOW=['camphor','pagoda','plane','poplar']
@@ -14,7 +15,9 @@ const SPECIES_HILL=['camphor','camphor','pagoda','plane']
 // Deterministic globally-addressed ecology scatter inside survey bounds [uMin, uMax] x [vMin, vMax].
 export function ecologyInBounds(root,uMin,uMax,vMin,vMax,compounds,{needShrubs=true}={}){
   const trees=[], rocks=[], shrubs=[]
+  const approaches=compounds.filter(publicFrontage).flatMap(shopApproaches)
   const clearOfCompounds=(u,v,pad)=>{
+    for(const strip of approaches)if(padContains(strip,u,v,pad))return false
     for(const c of compounds){
       if(padContains(c,u,v,pad))return false
       // Preserve the same entrance corridor as street furniture, expanded

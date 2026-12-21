@@ -9,7 +9,8 @@ import {marketStall,marketTent,deliveryTrike} from '../../districts/street-furni
 import {brickStores} from '../../districts/outbuildings.js'
 import {iceCart} from '../../details/streetlife.js'
 import {bench,bicycle,notice,pot,laundry} from '../../props.js'
-import {emitTerracePlinth} from './estate.js'
+import {proxyBox,retainingFoundation} from './foundation.js'
+import {cornerReturn,civicShopZ} from '../commercial.js'
 import {openBlockLayouts,emitOpenBlockUpper} from './open-block.js'
 
 // The rear alley has a three-bay brick store and an old pitched-roof
@@ -69,35 +70,22 @@ export function commerceShopLayouts(comp,spec){
     // Its farthest awning/sign remains inside the lot and the walls meet the
     // near end of the main wing, so the same owner streams the complete L.
     const side=comp.corner.side, edge=side>0?out.at(-1):out[0]
-    const sh={...edge.sh,width:6}
-    out.push({sh,i:shops.length,sx:side*((comp.w??19.8)/2-5.9),sz:-4.35,
-      syaw:side*Math.PI/2,w:sh.width,cornerWing:true,frontage:120})
+    const wing=cornerReturn(comp)
+    out.push({sh:{...edge.sh,width:wing.w},i:shops.length,...wing})
   }
   return {totalW,isMarket,layouts:out}
 }
 
 // The compiler already draws the shop's collision solids, including both
 // display counters. Leave the door open between them in the far mesh too.
-// Omit faces buried inside the adjoining market masonry. Visible sides and
-// roof outlines remain identical; collision is supplied by the full emitter.
-function marketProxyBox(x,y,z,w,h,d,col,mat,fx=0,{top=true,bottom=true,back=true}={}){
-  const a=x-w/2,b=x+w/2,c=y-h/2,e=y+h/2,f=z-d/2,g=z+d/2
-  quad([a,c,g],[b,c,g],[b,e,g],[a,e,g],col,mat,fx)
-  if(back)quad([b,c,f],[a,c,f],[a,e,f],[b,e,f],col,mat,fx)
-  quad([b,c,g],[b,c,f],[b,e,f],[b,e,g],col,mat,fx)
-  quad([a,c,f],[a,c,g],[a,e,g],[a,e,f],col,mat,fx)
-  if(top)quad([a,e,g],[b,e,g],[b,e,f],[a,e,f],col,mat,fx)
-  if(bottom)quad([a,c,f],[b,c,f],[b,c,g],[a,c,g],col,mat,fx)
-}
-
 function distantShop(sh,market=false){
   const {width,seed,levels,variant}=sh
   const {wall,mat,paint,opening,centre,door}=shopLayout({...sh,family:sh.family%5})
   const {eave,pitch,bays,span,kitchen,hasBay,ridge,parapet,shed}=shopSilhouette(sh)
   const top=eave+.174
   if(market){
-    marketProxyBox(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall,{top:false,bottom:false})
-    marketProxyBox(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster,0,{bottom:false})
+    proxyBox(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall,{top:false,bottom:false})
+    proxyBox(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster,0,{bottom:false})
   }else{
     box(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall)
     box(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster)
@@ -122,7 +110,7 @@ function distantShop(sh,market=false){
       const w=Math.min(span-.92,property(win,'width')(1.7,2.21))
       const bay=(hasBay||k===1)&&i===kitchen
       if(bay){
-        if(market)marketProxyBox(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall,{back:false})
+        if(market)proxyBox(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall,{back:false})
         else box(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall)
       }
       panel(x,y,bay?4.34:3.55,w,property(win,'height')(1.4,1.65),curtain(front),
@@ -274,8 +262,8 @@ export function emitCornerShopWrap(comp,layouts){
 export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
   local(lx,comp.padY,lz,yawDisplay,()=>{
     if(spec.kind==='civicShop'){
-      emitTerracePlinth(23.2,14.8,0x8b877e,proxy,0)
-      local(0,0,-1.2,0,()=>{
+      retainingFoundation(comp.w??23.2,comp.d??14.8,proxy)
+      local(0,0,civicShopZ,0,()=>{
         civicShop({variant:spec.variant},proxy)
         // Weathered dark tar-gravel roof membrane ABOVE civicShop's 7.15 m parapet box + raised parapet border & bulkheads!
         flat(0,7.16,0,21.2,9.2,0x5a5852,M.stone)
@@ -305,10 +293,7 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     const upper=openBlockLayouts(comp,spec,layouts)
     const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
-    // Corner shops back directly onto the adjoining block's courtyard.
-    // Finish the stone at the rear lot line while keeping the front step.
-    const crossShop=!isMarket&&typeof comp.frontage==='string'
-    emitTerracePlinth(padW,padD,0x858279,proxy,0,crossShop?0:.15)
+    retainingFoundation(comp.w??19.8,padD,proxy)
 
     if(proxy){
       for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket))

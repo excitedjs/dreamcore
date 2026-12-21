@@ -3,6 +3,8 @@
 // heights. Clip in display ticks so a corner shared by streamed tiles can
 // be rebuilt without loading the owner of the adjacent building.
 import {Q,NATURAL_WALK_MAX_GRADE} from './limits.js'
+import {publicFrontage} from './commercial.js'
+import {clipConvexPolyToTile} from './clip.js'
 import {toQ} from './frame.js'
 
 const reach=5*Q
@@ -134,6 +136,14 @@ function grade(p,shapes,refine=false){
     if(x<shape.x0-reach||x>shape.x1+reach||z<shape.z0-reach||z>shape.z1+reach)continue
     let best=reach*reach,y,gate=false,end=Infinity
     for(const {a,b,dx,dz,len2,entrance} of shape.edges){
+      // The subgrade is cut at lattice crossings and neighbouring
+      // footprints. Keep the exact same rounded vertices for a sloping
+      // lot boundary. Rounding a single long edge independently would
+      // otherwise leave hairline gaps between the two triangulations.
+      if(shape.cuts&&!refine&&dx&&dz&&Math.abs(area(a,b,p))<.001*Math.sqrt(len2)){
+        const along=(p[0]-a[0])*dx+(p[2]-a[2])*dz
+        if(along>0&&along<len2)shape.cuts.set(x+','+z,[x,a[1],z])
+      }
       const u=x-a[0],v=z-a[2]
       const t=Math.max(0,Math.min(1,(u*dx+v*dz)/len2))
       const d=(u-t*dx)**2+(v-t*dz)**2
@@ -184,15 +194,66 @@ function grade(p,shapes,refine=false){
   return [x,Math.fround(base+rise*taper),z]
 }
 
+// A private plot only needs the original clipped polygon for fallback
+// support. Forecourts share every oblique cut with the exterior paving.
+// Fan the level bed around an interior point when rounding has made an
+// edge slightly non-convex. Axis-aligned lots need no extra vertices.
+export function lotSurface(pad,bounds,emit){
+  const pts=clipConvexPolyToTile(pad.edges.map(e=>e.a),bounds)
+  if(pts.length<3)return
+  const cuts=pts.map(()=>[])
+  let split=false
+  if(pad.cuts)for(const p of pad.cuts.values()){
+    if(pts.some(v=>p[0]===v[0]&&p[2]===v[2]))continue
+    let best=-1,dist=2
+    for(let i=0;i<pts.length;i++){
+      const a=pts[i],b=pts[(i+1)%pts.length]
+      const dx=b[0]-a[0],dz=b[2]-a[2]
+      if(!dx||!dz)continue
+      const t=((p[0]-a[0])*dx+(p[2]-a[2])*dz)/(dx*dx+dz*dz)
+      if(t<=0||t>=1)continue
+      const d=Math.abs(area(a,b,p))/Math.hypot(dx,dz)
+      if(d<dist){dist=d;best=i}
+    }
+    if(best>=0){
+      cuts[best].push(p)
+      split=true
+    }
+  }
+  if(!split){
+    for(let i=2;i<pts.length;i++)if(area(pts[0],pts[i-1],pts[i])<0)emit(pts[0],pts[i-1],pts[i])
+    return
+  }
+  const mid=[0,pts[0][1],0]
+  for(const p of pts){mid[0]+=p[0];mid[2]+=p[2]}
+  mid[0]=Math.round(mid[0]/pts.length)
+  mid[2]=Math.round(mid[2]/pts.length)
+  for(let i=0;i<pts.length;i++){
+    const a=pts[i],b=pts[(i+1)%pts.length]
+    const along=p=>(p[0]-a[0])*(b[0]-a[0])+(p[2]-a[2])*(b[2]-a[2])
+    let start=a
+    const row=cuts[i].sort((p,q)=>along(p)-along(q))
+    row.push(b)
+    for(const [k,end] of row.entries()){
+      // An exact collinear cut cannot change the level surface or its edge.
+      if(k+1<row.length&&area(start,end,row[k+1])===0)continue
+      if(area(mid,start,end)<0)emit(mid,start,end)
+      start=end
+    }
+  }
+}
+
 export function gradeJoins(frame,bounds,compounds,slope){
   const shapes=[]
   for(const c of compounds){
     if(c.sector==='village')continue
     const [x,z]=frame.pointToDisplay(toQ(c.su),toQ(c.sv))
     const [a,b]=frame.vecToDisplay(c.faceU,c.faceV)
-    const w=c.w*.5-2/Q,d=c.d*.5-2/Q
-    // The narrow plinth rim extends over the joint. Terminate just
-    // underneath the nominal pad so the two surfaces cannot flicker.
+    // Private plinths overlap the subgrade by two ticks. Commercial
+    // forecourts belong to the public pavement and share its cut line.
+    const publicLot=publicFrontage(c)
+    const inset=publicLot?0:2/Q
+    const w=c.w*.5-inset,d=c.d*.5-inset
     const point=(u,v)=>[x+toQ(u*b+v*a),toQ(c.padY),z+toQ(v*b-u*a)]
     // Boundary walls are 240 mm thick on a centreline 170 mm inside
     // the court. End the exterior grade just inside their outer face.
@@ -200,6 +261,7 @@ export function gradeJoins(frame,bounds,compounds,slope){
     const left=-w+(c.court?.left?rim:0),right=w-(c.court?.right?rim:0)
     const back=-d+(c.court?.rear?rim:0),front=d-(c.court?.front?rim:0)
     const pad=footprint([point(left,back),point(left,front),point(right,front),point(right,back)],false)
+    if(publicLot){pad.shop=c;pad.cuts=new Map()}
     if(c.court){
       pad.enclosed=true
       if(c.court.gate)pad.edges[1].entrance=true

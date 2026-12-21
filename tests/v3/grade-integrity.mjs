@@ -27,7 +27,7 @@ function nearLotEdge(lots,u,v){
 
 // Index the upward walking layer of the render mesh, independently of the
 // packed support index. The exact tint/effect pair selects urban ground fill.
-function pavingSurface(meshes,maximumY){
+function pavingSurface(meshes,maximumY,townOnly=false){
   const bins=new Map(),paving=[],usedEdges=new Map()
   const bin=(i,j)=>i*TILE_SIZE+j
   for(const {data,index} of meshes)for(let n=0;n<index.length;n+=3){
@@ -39,6 +39,7 @@ function pavingSurface(meshes,maximumY){
     const y=data[a+1],dy=data[b+1]-y,ey=data[c+1]-y
     const town=data[a+11]===M.paving&&data[a+12]===FX.wet&&
       Math.round(data[a+8]*255)===0x83&&Math.round(data[a+9]*255)===0x80&&Math.round(data[a+10]*255)===0x77
+    if(townOnly&&!town)continue
     const face={ax,az,ux,uz,vx,vz,y,dy,ey,det,town}
     const loX=Math.max(0,Math.floor(Math.min(ax,bx,cx)+HALF))
     const hiX=Math.min(TILE_SIZE-1,Math.floor(Math.max(ax,bx,cx)+HALF))
@@ -116,6 +117,57 @@ function checkTile(survey,i,j,known){
   return probes
 }
 
+// Cross the snapped forecourt edge in sub-tick increments. The surrounding
+// paving cuts the edge at terrain stations, so independent rounding can
+// leave a crack narrower than a single coordinate tick.
+function checkObliqueFrontages(){
+  const seed=12345,root=world(seed),survey=createSurvey(seed,root),{frame}=survey
+  const sites=[
+    ['market',35.82517,6.49746], // Exact repro on the old market edge.
+    ['commerce',59.32736,6.97782],
+    ['commerce',89.51247,-3.80727],
+  ]
+  const tiles=new Map()
+  let count=0
+  for(const [kind,x,z] of sites){
+    const [u,v]=frame.pointToSurvey(toQ(x),toQ(z)).map(fromQ)
+    const fronts=compoundsInBounds(root,u-20,u+20,v-20,v+20).filter(c=>c.kind===kind)
+    const edge=fronts.map(c=>{
+      const [cx,cz]=frame.pointToDisplay(toQ(c.su),toQ(c.sv))
+      const [fx,fz]=frame.vecToDisplay(c.faceU,c.faceV)
+      const corner=t=>[fromQ(cx+toQ(t*fz+c.d/2*fx)),fromQ(cz+toQ(c.d/2*fz-t*fx))]
+      const [ax,az]=corner(-c.w/2),[bx,bz]=corner(c.w/2)
+      const dx=bx-ax,dz=bz-az,length=Math.hypot(dx,dz),tx=dx/length,tz=dz/length
+      const along=(x-ax)*tx+(z-az)*tz
+      return {ax,az,tx,tz,along,length,y:c.padY,gap:Math.abs((x-ax)*tz-(z-az)*tx)}
+    }).find(e=>e.gap<.02&&e.along>1&&e.along<e.length-1&&Math.abs(e.tx*e.tz)>.01)
+    assert.ok(edge,`Missing oblique ${kind} frontage near ${x}, ${z}`)
+    const {ax,az,tx,tz,along,y}=edge
+    const locations=kind==='market'?[[x,z]]:[]
+    for(const station of [-.62,-.31,0,.31,.62])for(let n=-8;n<=8;n++){
+      const d=n/(8*Q)
+      locations.push([ax+(along+station)*tx-d*tz,az+(along+station)*tz+d*tx])
+    }
+    for(const [px,pz] of locations){
+      const i=Math.floor(px/TILE_SIZE),j=Math.floor(pz/TILE_SIZE),key=`${i},${j}`
+      if(!tiles.has(key)){
+        const {tile}=compileV3Tile(survey,i,j,true)
+        tiles.set(key,{sample:createSupportSampler(tile.support),...pavingSurface(tile.meshes,Infinity,true)})
+      }
+      const lx=px-(i+.5)*TILE_SIZE,lz=pz-(j+.5)*TILE_SIZE
+      const {sample,top}=tiles.get(key)
+      const visible=top(lx,lz,y+STEP_UP)?.height
+      const raw=sample(lx,lz)
+      // Grade fill sits two ticks below the pad, and the support sampler
+      // can include the higher face within its edge epsilon.
+      if(!Number.isFinite(visible)||!Number.isFinite(raw)||Math.abs(raw-visible)>3/Q)
+        failures.push(`${seed} oblique ${kind} at (${px.toFixed(7)}, ${pz.toFixed(7)}): visible paving Y=${visible}, support Y=${raw}`)
+      count++
+    }
+  }
+  return count
+}
+
 let probes=0
 // These exact positions were inside visible slivers in the first graded mesh.
 for(const [seed,x,z] of [[0,23.15847,21.49824],[124,-45.01844,-31.43066]]){
@@ -128,6 +180,7 @@ for(const [seed,k,j] of [[47,-1,-1],[1492,1,-1],[1968,-1,1],[371,1,1],[4242,-1,-
   const point=survey.frame.pointToDisplay(toQ(seatU),toQ(seatV))
   probes+=checkTile(survey,...survey.frame.tileOfDisplay(...point))
 }
+const obliqueProbes=checkObliqueFrontages()
 assert.equal(failures.length,0,`Town paving support gaps:\n${failures.slice(0,16).join('\n')}`)
 // The bedding and kerb have different station spacing. Probe their
 // shared seam at a skewed market corner in a distant, rotated county.
@@ -143,4 +196,4 @@ assert.equal(failures.length,0,`Town paving support gaps:\n${failures.slice(0,16
     assert.ok(hit&&Math.abs(hit.height-sample(u,v))<.008,`missing kerb or bed at ${n}`)
   }
 }
-console.log(`Grade integrity PASS — two historical slivers, ${probes} pavement centres and a remote kerb seam`)
+console.log(`Grade integrity PASS — two historical slivers, ${probes} pavement centres, a remote kerb seam and ${obliqueProbes} oblique frontage probes`)

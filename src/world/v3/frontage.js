@@ -7,7 +7,7 @@ import {BASIN_PITCH,Q} from './limits.js'
 import {fromQ,toQ} from './frame.js'
 import {blocksSidewalk,roadRibbonsInBounds,SIDEWALK_W,WALK_LIFT} from './roads.js'
 import {heightAt} from './terrain.js'
-import {commercialDistance,commercialProbability} from './commercial.js'
+import {commercialDistance,commercialProbability,shopApproaches} from './commercial.js'
 
 const MAX_FRONTAGE_GAP=5.5
 const MAX_CUT=.54, MAX_FILL=.58
@@ -203,7 +203,7 @@ function gradeFrontages(root,pads,walks){
   tieNeighbours(lots)
 }
 
-export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
+export function alignFrontages(root,c,pads,foundation,center){
   if(!pads.length)return
   const groups=new Map()
   for(const p of pads){
@@ -276,6 +276,10 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
     }
   }
   if(center)subdivideCoreHousing(root,c,pads,center)
+  return {roads,crossings,walks}
+}
+
+export function finishFrontages(root,c,pads,foundation,plan,blocks,center,{roads,crossings,walks}){
   closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings,center)
   gradeFrontages(root,pads,walks)
 }
@@ -328,9 +332,14 @@ function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings,center){
     const gap=commercialDistance(root,c,center,su,sv)<140?.83:1.4
     index(rect(su,sv,a,b,w+gap,d+gap),true)
     if(p.court&&!p.court.gate)continue
-    const shop=p.kind==='commerce'||p.kind==='market'
-    const width=shop?w:Math.min(w,p.large?10:6)
-    index(rect(su+a*(d/2+6),sv+b*(d/2+6),a,b,width,12),true)
+    // Rows and market halls have several doors. Single entrances,
+    // including civic shops, only reserve the central approach for infill.
+    if(p.kind==='commerce'||p.kind==='market'){
+      for(const r of shopApproaches(p))index(rect(r.su,r.sv,r.faceU,r.faceV,r.w,r.d),true)
+    }else{
+      const width=Math.min(w,p.large?10:6)
+      index(rect(su+a*(d/2+6),sv+b*(d/2+6),a,b,width,12),true)
+    }
   }
   const origin=siteU(root,c.k,c.j)
   const lo=Math.max(origin-350,c.k*BASIN_PITCH-508)

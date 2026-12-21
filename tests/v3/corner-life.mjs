@@ -9,10 +9,13 @@ import {countyPlan} from '../../src/world/v3/county.js'
 import {nextCounty} from '../../src/world/v3/settlements.js'
 import {streetV} from '../../src/world/v3/alignment.js'
 import {compoundsInBounds} from '../../src/world/v3/zoning.js'
-import {shopLayout,highStreet} from '../../src/world/districts/highstreet.js'
+import {ecologyInBounds} from '../../src/world/v3/ecology.js'
+import {shopLayout,highStreet,thresholdDepth} from '../../src/world/districts/highstreet.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
 import {commerceShopLayouts,emitCommerceCompound,emitCornerShopWrap,emitStoreLifeDetails} from '../../src/world/v3/programs/commerce.js'
 import {openBlockLayouts} from '../../src/world/v3/programs/open-block.js'
+import {emitInfill} from '../../src/world/v3/programs/infill.js'
+import {blocksSidewalk,roadRibbonsInBounds,SIDEWALK_W} from '../../src/world/v3/roads.js'
 
 let corners=0,seed731=0,sections=0,air=0
 for(const [seed,neighbor] of [[0,false],[42,false],[731,false],[5435,false],[42,true]]){
@@ -134,4 +137,76 @@ for(const [seed,neighbor] of [[0,false],[42,false],[731,false],[5435,false],[42,
 }
 assert.ok(seed731>=2&&corners>=10,'insufficient real corner coverage')
 assert.ok(air<sections*.5,`AC is too frequent: ${air}/${sections} sections`)
+
+// Seed 1998 used to place infill shops directly in front of two L returns.
+// Trace each real return door to its actual unblocked sidewalk rail and test
+// the emitted infill colliders, independently of other street obstacles.
+{
+  const root=world(1998),county=countyPlan(root,0,0)
+  const pads=compoundsInBounds(root,county.seatU-300,county.seatU+300,county.seatV-300,county.seatV+300)
+    .filter(p=>p.id.startsWith(county.id+'/'))
+  const {ribbons}=roadRibbonsInBounds(root,county.seatU-330,county.seatU+330,county.seatV-330,county.seatV+330)
+  const trunk=ribbons.find(r=>r.id==='trunk/ew/0')
+  assert.ok(trunk,'seed 1998 needs the real main street')
+  const cross=(a,b)=>a[0]*b[1]-a[1]*b[0]
+  const minus=(a,b)=>[a[0]-b[0],a[1]-b[1]]
+  function sidewalkDistance(point,normal){
+    let nearest=Infinity
+    for(let i=1;i<trunk.pts.length;i++)for(const side of [-1,1]){
+      const a=trunk.pts[i-1],b=trunk.pts[i]
+      if(!(a.isUrban||b.isUrban)||side*(a.nx*normal[0]+a.nv*normal[1])>=-.35||blocksSidewalk(trunk,a,b,side))continue
+      const edge=p=>[p.u+side*p.nx*(p.halfW+SIDEWALK_W),p.v+side*p.nv*(p.halfW+SIDEWALK_W)]
+      const start=edge(a),segment=minus(edge(b),start),delta=minus(start,point),den=cross(normal,segment)
+      if(Math.abs(den)<1e-8)continue
+      const run=cross(delta,segment)/den,t=cross(delta,normal)/den
+      if(run>0&&t>=0&&t<=1)nearest=Math.min(nearest,run)
+    }
+    return nearest
+  }
+  const returns=pads.filter(p=>p.kind==='commerce'&&p.corner)
+  assert.ok(returns.some(p=>p.id.includes('/s6:sectors9:oldStreet/'))&&
+    returns.some(p=>p.id.includes('/s6:sectors7:newTown/')),'missing the two seed 1998 corner fixtures')
+  let rays=0
+  for(const p of returns){
+    const wing=commerceShopLayouts(p,buildCompoundSpec(p)).layouts.find(l=>l.cornerWing)
+    assert.ok(wing,`missing return ${p.id}`)
+    // Space released by moving infill must not be reclaimed by wild
+    // vegetation. In 1998 a shrub grew through the photo studio paving.
+    const eco=ecologyInBounds(root,p.su-36,p.su+36,p.sv-36,p.sv+36,pads)
+    for(const q of [...eco.trees,...eco.rocks,...eco.shrubs]){
+      const u=q.u-p.su,v=q.v-p.sv
+      const x=(u*p.faceV-v*p.faceU)*p.corner.side-p.w/2
+      const z=u*p.faceU+v*p.faceV-wing.sz
+      assert.ok(x<=0||x>=12||Math.abs(z)>=wing.w/2,`wild growth on return paving ${q.id}`)
+    }
+    const {centre,door}=shopLayout({...wing.sh,family:wing.sh.family%5})
+    const co=Math.cos(wing.syaw),si=Math.sin(wing.syaw)
+    const normal=[co*p.faceU+si*p.faceV,co*p.faceV-si*p.faceU]
+    const obstacles=pads.filter(q=>q.kind==='infill'&&Math.hypot(q.su-p.su,q.sv-p.sv)<35).map(q=>{
+      begin({diagnostics:false})
+      emitInfill(0,0,q,buildCompoundSpec(q),0,false)
+      return {q,boxes:finish().collision}
+    })
+    for(const fraction of [-.3,-.15,0,.15,.3]){
+      const left=centre+fraction*door
+      const x=wing.sx+co*left+si*thresholdDepth,z=wing.sz-si*left+co*thresholdDepth
+      const start=[p.su+p.faceV*x+p.faceU*z,p.sv-p.faceU*x+p.faceV*z]
+      const run=sidewalkDistance(start,normal)
+      assert.ok(run>.4&&run<14,`return must face a real sidewalk ${p.id}`)
+      for(const {q,boxes} of obstacles)for(let distance=.1;distance<run;distance+=.025){
+        const u=start[0]+normal[0]*distance-q.su,v=start[1]+normal[1]*distance-q.sv
+        const lx=u*q.faceV-v*q.faceU,lz=u*q.faceU+v*q.faceV
+        for(const [bx,by,bz,hw,hh,hd,c,s] of boxes){
+          if(p.padY+1<=by-hh||p.padY+1>=by+hh)continue
+          const dx=lx-bx,dz=lz-bz,xx=c*dx-s*dz,zz=s*dx+c*dz
+          const gapX=Math.max(0,Math.abs(xx)-hw),gapZ=Math.max(0,Math.abs(zz)-hd)
+          assert.ok(Math.hypot(gapX,gapZ)>=.255,
+            `infill ${q.id} blocks return ${p.id} at ${distance.toFixed(2)}m`)
+        }
+      }
+      rays++
+    }
+  }
+  assert.ok(rays>=10,'return approach coverage must not be vacuous')
+}
 console.log(`corner life PASS — ${corners} real L corners, ${seed731} on seed 731, AC ${air}/${sections} sections`)

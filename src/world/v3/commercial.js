@@ -16,6 +16,39 @@ export function commercialCenter(root,county,plan){
   return best
 }
 
+// One return layout for the street plan, building and public footway.
+// The wing looks down the primary plot's local X axis at the main road.
+export function cornerReturn(comp){
+  const {side}=comp.corner
+  return {sx:side*((comp.w??19.8)/2-5.9),sz:-4.35,syaw:side*Math.PI/2,
+    w:6,cornerWing:true,frontage:120}
+}
+
+// Public shop entrances are finished with the street. Closed back-lane
+// structures and private housing keep their own yards and plinths.
+export function publicFrontage(c){
+  return c.kind==='commerce'||c.kind==='market'||c.kind==='civicShop'||
+    c.kind==='infill'&&c.use==='shop'&&c.frontage!=null
+}
+
+// Keep the same strips clear for construction and natural scatter.
+// The return faces the main street along the plot's local X axis.
+export function shopApproaches(c){
+  const {su,sv,faceU:a,faceV:b,w,d}=c
+  const depth=12
+  const run=(d+depth)/2
+  const out=[{su:su+a*run,sv:sv+b*run,faceU:a,faceV:b,w,d:depth}]
+  if(c.corner){
+    const wing=cornerReturn(c),side=c.corner.side
+    const x=side*(w+depth)/2,z=wing.sz
+    out.push({su:su+b*x+a*z,sv:sv-a*x+b*z,faceU:side*b,faceV:-side*a,w:wing.w,d:depth})
+  }
+  return out
+}
+
+export const infillSetback=.5
+export const civicShopZ=-1.2
+
 // Manhattan distance in the surveyed town, following the curved high street.
 export function commercialDistance(root,county,center,u,v){
   if(!center)return Infinity

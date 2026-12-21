@@ -8,7 +8,7 @@ import {countyPlan} from './county.js'
 import {townPlan} from './plan.js'
 import {roadAt,SHELF_V} from './roads.js'
 import {streetV,crossStation} from './alignment.js'
-import {alignFrontages} from './frontage.js'
+import {alignFrontages,finishFrontages} from './frontage.js'
 import {commercialCenter,commercialDistance,commercialProbability,shopShare} from './commercial.js'
 import {settlementRank} from './settlements.js'
 import {siteU,SITE_U_REACH,AXIS_REACH,valleyRow} from './sites.js'
@@ -516,9 +516,11 @@ function allocate(root,c){
     neighbourhood(root,c,b,pads,center)
   }
   quays(root,c,plan,pads,center)
-  alignFrontages(root,c,pads,foundation,plan,blocks,center)
-  for(const p of pads)if(p.kind==='estate')p.livingSide=p.faceV<0?-1:1
+  // Both shop elevations must be known before subdividing leftover land.
+  const streets=alignFrontages(root,c,pads,foundation,center)
   tagOpenCommercialBlocks(root,c,blocks,pads,center)
+  if(streets)finishFrontages(root,c,pads,foundation,plan,blocks,center,streets)
+  for(const p of pads)if(p.kind==='estate')p.livingSide=p.faceV<0?-1:1
   const result={blocks,pads}
   layouts.set(c,result)
   return result

@@ -107,14 +107,20 @@ for(const kind of ['commerce','market','civicShop']){
   const [a,b]=survey.frame.vecToDisplay(market.faceU,market.faceV)
   const proxy=compileV3Tile(survey,i,j,false),data=proxy.tile.meshes[0].data
   for(const side of [-1,1]){
-    let count=0
+    // The underside is flush against the public bed and is culled. Check
+    // each corner of all four upright faces and the cap independently.
+    const base=Array(4).fill(0),top=Array(4).fill(0)
     for(let n=0;n<data.length;n+=16){
       const dx=data[n]-(x-i*36-18),dz=data[n+2]-(z-j*36-18)
       const lx=b*dx-a*dz,lz=a*dx+b*dz,y=data[n+1]
       if(Math.abs(Math.abs(lx-side*2.35)-.19)<.012&&Math.abs(Math.abs(lz-7.6)-.19)<.012&&
-        Math.min(Math.abs(y-market.padY),Math.abs(y-market.padY-3.6))<.012)count++
+        Math.min(Math.abs(y-market.padY),Math.abs(y-market.padY-3.6))<.012){
+        const corners=y<market.padY+1?base:top
+        corners[(lx>side*2.35?2:0)+(lz>7.6?1:0)]++
+      }
     }
-    assert.equal(count,24,`market proxy support ${side} missing or duplicated`)
+    assert.deepEqual(base,[2,2,2,2],`market proxy support ${side} missing or duplicated at ground`)
+    assert.deepEqual(top,[3,3,3,3],`market proxy support ${side} missing or duplicated at arch`)
   }
 }
 // Inspect real condenser grille geometry, not the random choice itself. The

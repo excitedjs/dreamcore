@@ -621,8 +621,12 @@ const vertRayTop=(tile,lx,lz)=>{
   assert.ok(bank.v<0&&bank.d>bank.halfW+18,'Expected a dry opposite-bank fixture')
   assert.equal(isUrbanPavedAt(root,bankU,bankV),false,'Undeveloped opposite bank received urban paving!')
 
-  // Retain the historical proxy-tile budget regressions as additional samples.
-  for(const [sd,ti,tj] of [[249,0,1],[116,-1,5]]){
+  // Keep both historical stress tiles and the dense retail rows where
+  // matching oblique lot cuts to the public surface costs extra triangles.
+  for(const [sd,ti,tj] of [
+    [249,0,1],[116,-1,5],
+    [12345,-96,14],[0,-2,133],[2,-126,-5],[8931,-93,-5],
+  ]){
     const pTris=compileV3Tile(createSurvey(sd,world(sd)),ti,tj,false).tile.meshes[0].index.length/3
     assert.ok(pTris<=3500,`Proxy (${sd}:${ti},${tj}) exceeded 3500 tris: ${pTris}`)
   }

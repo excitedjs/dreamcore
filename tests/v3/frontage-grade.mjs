@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {M,stride} from '../../src/world/geometry.js'
+import {FX,M,stride} from '../../src/world/geometry.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {countyPlan,createSurvey} from '../../src/world/v3/county.js'
 import {fromQ,toQ} from '../../src/world/v3/frame.js'
@@ -46,10 +46,16 @@ function sidewalkMesh(tile){
   const sample=streetSurface()
   for(const {data,index} of tile.meshes)for(let i=0;i<index.length;i+=3){
     const a=index[i]*stride
-    if(data[a+11]!==M.stone||data[a+4]<.9)continue
+    if(data[a+4]<.9)continue
     const col=[8,9,10].reduce((v,j)=>v*256+Math.round(data[a+j]*255),0)
-    if(col!==0x827f77&&col!==0x8c8980)continue
-    sample.add(...[0,1,2].map(k=>data.subarray(index[i+k]*stride,index[i+k]*stride+3)))
+    // Survey the structural walk, including the exposed mortar joints.
+    // The sand bed is recessed 6 mm beneath its actual bearing surface.
+    const soil=data[a+12]===FX.earth
+    if(!soil&&(data[a+11]!==M.stone||col!==0x8c8980))continue
+    sample.add(...[0,1,2].map(k=>{
+      const n=index[i+k]*stride
+      return [data[n],data[n+1]+(soil?.006:0),data[n+2]]
+    }))
   }
   return sample
 }

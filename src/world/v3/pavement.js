@@ -10,28 +10,45 @@ import {SIDEWALK_W} from './roads.js'
 const clamp=t=>Math.max(0,Math.min(1,t))
 const inside=(x,z,b)=>x>=b.x0&&x<b.x1&&z>=b.z0&&z<b.z1
 
-export function paveWalk(root,bounds,rib,side,a,b,c,d,facet,station,visibleStreet,sampleBed){
-  const {cx,cz,x0,x1,z0,z1}=bounds
-  if(Math.max(a[0],b[0],c[0],d[0])<x0||Math.min(a[0],b[0],c[0],d[0])>x1||
-     Math.max(a[2],b[2],c[2],d[2])<z0||Math.min(a[2],b[2],c[2],d[2])>z1)return false
+// Set out the courses before deciding whether a kerb can be built.
+// The pavers on the town side of a junction continue past its opening.
+export function walkPattern(root,rib,side,[a,b,c,d]){
   const dx=d[0]-a[0],dz=d[2]-a[2],L=Math.hypot(dx,dz)/Q
-  if(L<.55||Math.hypot(c[0]-b[0],c[2]-b[2])<.48*Q)
-    return facet(a,b,c,d,0x8c8980,M.stone,FX.wet,true)
+  if(L<.06||Math.hypot(c[0]-b[0],c[2]-b[2])<.05*Q)return null
   const direction=dx*(b[2]-a[2])-dz*(b[0]-a[0])
   const seed=bits(root,'pavement',a[0],a[2],d[0],d[2],side)
   // One bond per street, independent little repairs per stretch.
   const styles=rib.kind==='trunk'?['square','stone','square']:['stone','brick','stone','square']
   const style=styles[bits(root,'bond',rib.id.replaceAll('/','.'),side)%styles.length]
-  const W=SIDEWALK_W,kerb=.16,edge=W-.07
+  const edge=SIDEWALK_W,kerb=.16
   const linear=(x,z,i)=>{
-    const t=x/L,k=z/W
+    const t=x/L,k=z/edge
     return a[i]+(b[i]-a[i])*k+t*((d[i]-a[i])*(1-k)+(c[i]-b[i])*k)
   }
+  const nx=Math.max(1,Math.round(L/(style==='stone'?.54:style==='brick'?.38:.33)))
+  const nz=style==='brick'?5:3
+  const depth=(edge-kerb)/nz
+  function course(j){
+    const shift=style!=='square'&&j%2?.5:0
+    return {
+      z0:kerb+j*depth,z1:kerb+(j+1)*depth,count:nx+shift,
+      station:i=>L*clamp((i-shift)/nx),
+      brick:i=>seed^Math.imul(i+1,668265263)^Math.imul(j+1,374761393),
+    }
+  }
+  return {linear,L,edge,kerb,seed,style,direction,nz,course}
+}
+
+export function paveWalk(bounds,rib,[a,b,c,d],pattern,facet,station,visibleStreet,sampleBed){
+  const {cx,cz,x0,x1,z0,z1}=bounds
+  if(!pattern)return facet(a,b,c,d,0x8c8980,M.stone,FX.wet,true)
+  const {linear,L,edge,kerb,seed,style,direction,nz,course}=pattern
+  if(Math.max(a[0],b[0],c[0],d[0])<x0||Math.min(a[0],b[0],c[0],d[0])>x1||
+     Math.max(a[2],b[2],c[2],d[2])<z0||Math.min(a[2],b[2],c[2],d[2])>z1)return false
   const grade=x=>a[1]+(d[1]-a[1])*x/L
   const point=(x,z,drop=0)=>[Math.round(linear(x,z,0)),Math.round(grade(x)-drop*Q),Math.round(linear(x,z,2))]
   const start=point(0,kerb),end=point(L,kerb)
   const hit=facet(a,start,end,d,0x928e84,M.stone,FX.wet,true)
-  const outer=facet(point(0,edge),b,c,point(L,edge),0x827f77,M.stone,FX.wet,true)
   return seeded(seed,()=>{
     // The first approach at a crossing is a level landing.
     const landing=rib.juncs?.some(j=>Math.abs(j.u-station)<13+L*.5)
@@ -58,8 +75,8 @@ export function paveWalk(root,bounds,rib,side,a,b,c,d,facet,station,visibleStree
       const x=L*i/cols,row=[]
       for(let j=0;j<=rows;j++){
         const z=kerb+(edge-kerb)*j/rows
-        // The recessed bed has more stations than either kerb. Extend
-        // it under both rails by two ticks so independent XZ rounding
+        // The recessed bed has more stations than the kerb. Extend
+        // it beyond both edges by two ticks so independent XZ rounding
         // cannot open a slit between a long edge and a short one.
         const inset=j===0?-2/Q:j===rows?2/Q:0
         row.push(point(x,z+inset,sink(x,z)))
@@ -71,23 +88,20 @@ export function paveWalk(root,bounds,rib,side,a,b,c,d,facet,station,visibleStree
       }
       previous=row
     }
-    if(!bedHit)return hit||outer
+    if(!bedHit)return hit
     // Small stones are always emitted whole by the owner of their centre.
     // Coordinates are evaluated before applying the tile origin, including
     // the skew of the end rails on bends.
-    const nx=Math.max(1,Math.round(L/(style==='stone'?.54:style==='brick'?.38:.33)))
-    const nz=style==='brick'?5:3
     const repair=rand()<.23?pick([0xb19a7d,0x9e7156,0x727c7d]):0
     const repairX=rand(.14,.86)*L
     for(let j=0;j<nz;j++){
-      const z0=kerb+(edge-kerb)*j/nz,z1=kerb+(edge-kerb)*(j+1)/nz
-      const shift=style!=='square'&&j%2?.5:0
-      for(let i=0;i<nx+shift;i++){
-        const lo=L*Math.max(0,i-shift)/nx,hi=L*Math.min(nx,i+1-shift)/nx
+      const {z0,z1,count,station,brick}=course(j)
+      for(let i=0;i<count;i++){
+        const lo=station(i),hi=station(i+1)
         const x=(lo+hi)/2,z=(z0+z1)/2
         const px=linear(x,z,0),pz=linear(x,z,2)
         if(!inside(px,pz,bounds))continue
-        const id=seed^Math.imul(i+1,668265263)^Math.imul(j+1,374761393)
+        const id=brick(i)
         seeded(id,()=>{
           const drop=sink(x,z),missing=drop>.021||rand()<wear*(.016+drop*4)
           const patch=repair&&Math.abs(x-repairX)<.53&&rand()<.7?repair:0
