@@ -5,6 +5,10 @@
 //! district / street / vegetation systems are ported into focused modules on
 //! top of this data-oriented foundation.
 
+pub mod frame;
+pub mod limits;
+pub mod seed;
+
 use dc_geo::Mesh;
 use dc_math::{fbm2, Rng, Vec3};
 use serde::{Deserialize, Serialize};
