@@ -12,6 +12,7 @@ dc-math.workspace = true
 dc-geo.workspace = true
 dc-world.workspace = true
 dc-render.workspace = true
+dc-sim.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 web-sys.workspace = true

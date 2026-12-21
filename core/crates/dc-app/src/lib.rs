@@ -27,6 +27,9 @@ struct FrameState {
     target_y: f32,
     angle: f32,
     last_ms: f64,
+    atmo: dc_sim::Atmosphere,
+    clock_el: Option<web_sys::Element>,
+    hud_accum: f32,
 }
 
 #[wasm_bindgen]
@@ -291,12 +294,20 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
         .into(),
     );
 
+    let clock_el = window
+        .document()
+        .and_then(|d| d.get_element_by_id("clock"));
+    let atmo = dc_sim::Atmosphere::with_seed((seed_u32 as u64) ^ 0x0a7);
+
     let state = Rc::new(RefCell::new(FrameState {
         renderer,
         mesh,
         target_y,
         angle: 0.7,
         last_ms: 0.0,
+        atmo,
+        clock_el,
+        hud_accum: 0.0,
     }));
     let raf: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
 
@@ -307,6 +318,17 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
         let dt = if s.last_ms > 0.0 { ((now_ms - s.last_ms) / 1000.0) as f32 } else { 0.016 };
         s.last_ms = now_ms;
         s.angle += dt * 0.06;
+
+        // Advance the deterministic clock/weather and refresh the HUD at ~4 Hz.
+        s.atmo.update(dt as f64);
+        s.hud_accum += dt;
+        if s.hud_accum >= 0.25 {
+            s.hud_accum = 0.0;
+            if let Some(el) = &s.clock_el {
+                let text = format!("{} · {}", s.atmo.clock_text(), s.atmo.weather().label());
+                el.set_text_content(Some(&text));
+            }
+        }
 
         let aspect = (s.renderer.size().0 as f32) / (s.renderer.size().1 as f32).max(1.0);
         let radius = 205.0;

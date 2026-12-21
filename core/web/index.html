@@ -17,6 +17,14 @@
       border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px);
       pointer-events: none; letter-spacing: .02em;
     }
+    #clock {
+      position: fixed; right: 16px; top: 14px; z-index: 2;
+      padding: 8px 12px; border-radius: 10px;
+      font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, "PingFang SC", monospace;
+      color: #e9f0f8; background: rgba(10, 16, 24, .55);
+      border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px);
+      pointer-events: none; text-align: right;
+    }
     #err {
       position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 3;
       white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -28,6 +36,7 @@
 <body>
   <canvas id="gl"></canvas>
   <div id="hud">Dreamcore · Rust/WASM 引擎 · 初始化中…</div>
+  <div id="clock"></div>
   <div id="err"></div>
   <script type="module" src="./bootstrap.js"></script>
 </body>
