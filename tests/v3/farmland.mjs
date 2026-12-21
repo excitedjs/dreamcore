@@ -1,13 +1,17 @@
 import assert from 'node:assert/strict'
 import {begin,finish,FX,stride} from '../../src/world/geometry.js'
+import {streetV} from '../../src/world/v3/alignment.js'
 import {createSurvey} from '../../src/world/v3/county.js'
 import {createFarmland} from '../../src/world/v3/farmland.js'
 import {fromQ,toQ} from '../../src/world/v3/frame.js'
-import {CELL_TICKS} from '../../src/world/v3/limits.js'
-import {roadAt} from '../../src/world/v3/roads.js'
+import {BASIN_PITCH,CELL_TICKS} from '../../src/world/v3/limits.js'
+import {roadAt,roadRibbonsInBounds} from '../../src/world/v3/roads.js'
+import {passStation} from '../../src/world/v3/pass.js'
 import {world} from '../../src/world/v3/seed.js'
+import {nextCounty,passOpen,settlementRank} from '../../src/world/v3/settlements.js'
+import {siteU} from '../../src/world/v3/sites.js'
 import {heightAt,slopeAt} from '../../src/world/v3/terrain.js'
-import {valleyAxisV} from '../../src/world/v3/watershed.js'
+import {departureU,gapSaddleU,valleyAxisV} from '../../src/world/v3/watershed.js'
 import {compoundsInBounds,isUrbanPavedAt} from '../../src/world/v3/zoning.js'
 
 const tileAt=(frame,u,v)=>frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(v)))
@@ -85,8 +89,196 @@ function waterSeam(meshes,bounds,axis,at){
   return [...seam].sort()
 }
 
+function onShoulder(road){
+  return road.kind!=='none'&&road.dist<=Math.max(road.shoulderW,road.halfW+1.6)
+}
+
+function checkRoadCorridors(survey){
+  const {root,frame}=survey
+  const {ribbons}=roadRibbonsInBounds(root,-60,830,-270,295)
+  const checked=new Map()
+  let probes=0, curvedEW=0, curvedNS=0
+  for(const ribbon of ribbons){
+    const ew=ribbon.id==='trunk/ew/0'
+    const ns=ribbon.axis==='ns'&&ribbon.id.startsWith('trunk/ns/0/')
+    if(!ew&&!ns)continue
+    const gap=ns?Number(ribbon.id.split('/')[3]):0
+    const fromU=ns?departureU(root,0,gap):0, toU=ns?gapSaddleU(root,0,gap):0
+    const fromV=ns?streetV(root,gap,fromU):0, toV=ns?valleyAxisV(root,gap+1,toU):0
+    const stations=ribbon.pts.filter(p=>{
+      const offset=p.v-valleyAxisV(root,0,p.u)
+      return ew?p.u>=400&&p.u<=800:offset<=-90&&offset>=-213||offset>=195&&offset<=252
+    })
+    for(const p of stations.filter((_,i)=>i%4===0||i===stations.length-1)){
+      const axis=roadAt(root,p.u,p.v)
+      const id=ew?ribbon.id:ribbon.id.split('/').slice(0,4).join('/')
+      assert.equal(axis.id,id,`roadAt misses the streamed centerline at (${p.u}, ${p.v})`)
+      assert.ok(axis.dist<.08)
+      if(ew&&Math.abs(p.v-valleyAxisV(root,0,p.u)-120)>2)curvedEW++
+      if(ns){
+        const t=Math.max(0,Math.min(1,(p.v-fromV)/(toV-fromV)))
+        if(Math.abs(p.u-(fromU+(toU-fromU)*t))>.5)curvedNS++
+      }
+      for(const d of [0,axis.shoulderW-.55,-axis.shoulderW+.55]){
+        const u=p.u+p.nx*d, v=p.v+p.nv*d
+        assert.ok(onShoulder(roadAt(root,u,v)),`Road shoulder query missed ${id} near (${u}, ${v})`)
+        const [i,j]=tileAt(frame,u,v), key=`${i}/${j}`
+        if(!checked.has(key)){
+          const bounds=frame.tileBoundsDisplay(i,j), compounds=tileCompounds(survey,bounds)
+          checked.set(key,{bounds,compounds,farm:createFarmland(survey,bounds,compounds,false)})
+        }
+        const {farm}=checked.get(key)
+        assert.equal(farm.styleAt(u,v),null)
+        assert.equal(farm.plantedAt(u,v),false)
+        probes++
+      }
+    }
+  }
+
+  let geometry=0, plantedTiles=0
+  for(const {bounds,compounds,farm} of checked.values()){
+    const tris=ground(bounds), proxy=render(farm,tris)
+    assert.ok(count(proxy)<=1000)
+    // Sample crop tips as well as the thinner water and earth strips nearest the roads.
+    const meshes=count(proxy)>30&&plantedTiles<2?render(createFarmland(survey,bounds,compounds,true),tris):proxy
+    if(meshes!==proxy)plantedTiles++
+    const points=new Set()
+    const clear=(x,z)=>{
+      const key=`${x}/${z}`
+      if(points.has(key))return
+      points.add(key)
+      const [u,v]=frame.pointToSurvey(x,z).map(fromQ)
+      assert.ok(!onShoulder(roadAt(root,u,v)),`Farmland geometry crossed the road shoulder at (${u}, ${v})`)
+      geometry++
+    }
+    for(const {data,index} of meshes){
+      for(let k=0;k<data.length;k+=stride)clear(bounds.cx+toQ(data[k]),bounds.cz+toQ(data[k+2]))
+      for(let k=0;k<index.length;k+=3){
+        const a=index[k]*stride, b=index[k+1]*stride, c=index[k+2]*stride
+        clear(bounds.cx+toQ((data[a]+data[b]+data[c])/3),bounds.cz+toQ((data[a+2]+data[b+2]+data[c+2])/3))
+      }
+    }
+  }
+  return {probes,curvedEW,curvedNS,geometry}
+}
+
+function checkRegionalPlots(survey){
+  const {root,frame}=survey, reached=new Set()
+  let plots=0, water=0
+  for(const [k,row] of [[-1,1],[1,-1],[1,1],[-1,-1],[0,1],[0,-1]]){
+    const town=siteU(root,k,row), nominal=row*BASIN_PITCH
+    for(const du of [-440,270,406,570,712])for(const d of [-208,-175,182,204,226,248,266]){
+      const u=town+du, v=valleyAxisV(root,row,u)+d
+      const [i,j]=tileAt(frame,u,v), key=`${i}/${j}`
+      if(reached.has(key))continue
+      const bounds=frame.tileBoundsDisplay(i,j)
+      const v0=fromQ(frame.pointToSurvey(bounds.x0,bounds.z0)[1])
+      const v1=fromQ(frame.pointToSurvey(bounds.x1,bounds.z1)[1])
+      if(Math.min(v0,v1)<=nominal+350&&Math.max(v0,v1)>=nominal-280)continue
+      const farm=createFarmland(survey,bounds,tileCompounds(survey,bounds),false)
+      if(!farm.styleAt(u,v))continue
+      assert.equal(farm.plantedAt(u,v),true)
+      assert.equal(heightAt(root,u,v).ws.j,row)
+      assert.ok(!onShoulder(roadAt(root,u,v)))
+      plots++
+      reached.add(key)
+      if(water<40){
+        const tris=ground(bounds)
+        water+=checkGeometry(render(farm,tris),tris,bounds).water
+      }
+    }
+  }
+  return {plots,water}
+}
+
+function checkDisplacedPlots(survey){
+  const {root,frame}=survey, reached=new Set()
+  for(let k=-10;k<=7;k++)for(let row=-5;row<=5;row++){
+    const town=siteU(root,k,row)
+    for(const du of [-120,46,138,244]){
+      const u=town+du, axis=valleyAxisV(root,row,u), delta=axis-row*BASIN_PITCH
+      if(Math.abs(delta)<300)continue
+      for(const d of [220,235,249,261,274]){
+        const v=axis+Math.sign(delta)*d
+        if(Math.round(v/BASIN_PITCH)===row)continue
+        const [i,j]=tileAt(frame,u,v), key=`${i}/${j}`
+        if(reached.has(key))continue
+        const b=frame.tileBoundsDisplay(i,j)
+        const farm=createFarmland(survey,b,tileCompounds(survey,b),false)
+        if(!farm.styleAt(u,v))continue
+        assert.equal(heightAt(root,u,v).ws.j,row)
+        assert.equal(farm.plantedAt(u,v),true)
+        reached.add(key)
+        if(reached.size===3)return reached.size
+      }
+    }
+  }
+  return reached.size
+}
+
+function checkVillagePlots(survey){
+  const {root,frame}=survey
+  const villages=[]
+  for(const dir of [-1,1]){
+    const endpoint=nextCounty(root,0,0,dir)
+    for(let k=dir;k!==endpoint;k+=dir){
+      if(settlementRank(root,k,0)==='village')villages.push([k,0])
+    }
+  }
+  for(const row of [-1,1])for(const k of [-2,-1,0,1,2]){
+    if(settlementRank(root,k,row)==='village')villages.push([k,row])
+  }
+  const tiles=new Map(), areas=new Set()
+  let samples=0, plots=0, water=0
+  for(const [k,row] of villages.slice(0,5)){
+    const town=siteU(root,k,row)
+    for(const du of [-112,-47,13,72,126])for(const d of [56,90,148,170,200]){
+      const u=town+du, v=valleyAxisV(root,row,u)+d
+      const [i,j]=tileAt(frame,u,v), key=`${i}/${j}`
+      if(!tiles.has(key)){
+        const bounds=frame.tileBoundsDisplay(i,j)
+        tiles.set(key,{bounds,farm:createFarmland(survey,bounds,tileCompounds(survey,bounds),false),sampled:false})
+      }
+      const tile=tiles.get(key)
+      samples++
+      if(!tile.farm.styleAt(u,v))continue
+      assert.equal(tile.farm.plantedAt(u,v),true)
+      assert.ok(!isUrbanPavedAt(root,u,v)&&!onShoulder(roadAt(root,u,v)))
+      plots++
+      areas.add(`${k}/${row}`)
+      if(!tile.sampled&&water<80){
+        const tris=ground(tile.bounds)
+        water+=checkGeometry(render(tile.farm,tris),tris,tile.bounds).water
+        tile.sampled=true
+      }
+    }
+  }
+  return {samples,plots,areas:areas.size,water}
+}
+
+function checkClosedPasses(root){
+  let checks=0
+  for(const k of [-2,-1,1,2])for(const row of [-1,0,1]){
+    if(passOpen(root,k,row))continue
+    const leave=departureU(root,k,row), arrive=gapSaddleU(root,k,row)
+    const approach=[streetV(root,row,leave)+60,valleyAxisV(root,row+1,arrive)-155]
+    const id=`trunk/ns/${k}/${row}`
+    for(const v of approach){
+      const {u}=passStation(root,k,row,v)
+      assert.notEqual(roadAt(root,u,v).id,id,'A closed pass must not affect the farm shoulder mask')
+      const {ribbons}=roadRibbonsInBounds(root,u-12,u+12,v-12,v+12)
+      assert.ok(!ribbons.some(r=>r.id===id||r.id.startsWith(id+'/')),'A closed pass must not emit a road ribbon')
+    }
+    if(++checks===2)return checks
+  }
+  return checks
+}
+
 const SEEDS=[0,5,42,731,1998,2025,0xffffffff]
 let peakProxy=0, peakFull=0, checkedSeams=0, totalWater=0, totalRoots=0, sampledCoverage=0
+let roadProbes=0, curvedEW=0, curvedNS=0, geometryRoadProbes=0
+let regionalPlots=0, regionalWater=0,displacedPlots=0
+let ruralSamples=0,ruralPlots=0,ruralAreas=0,ruralWater=0,closedPasses=0
 for(const seed of SEEDS){
   const root=world(seed), survey=createSurvey(seed,root), {frame}=survey
   const samples=[]
@@ -153,10 +345,17 @@ for(const seed of SEEDS){
     if(edgeA.length&&edgeB.length){assert.deepEqual(edgeA,edgeB); checkedSeams++}
   }
 
-  const u=556, axis=valleyAxisV(root,0,u), v=axis+91
-  const [i,j]=tileAt(frame,u,v), bounds=frame.tileBoundsDisplay(i,j)
-  const clear=createFarmland(survey,bounds,[],false)
-  const pad={su:u,sv:v,w:24,d:21,yaw:.44}
+  // Pick a clear parcel independent of where the meandering trunk crosses it.
+  const yaw=.57, faceU=Math.sin(yaw), faceV=Math.cos(yaw)
+  const padSite=[[556,91],[556,166],[596,91],[666,196],[546,204]].map(([u,offset])=>{
+    const axis=valleyAxisV(root,0,u), v=axis+offset
+    const bounds=frame.tileBoundsDisplay(...tileAt(frame,u,v))
+    return {u,v,axis,bounds,clear:createFarmland(survey,bounds,[],false)}
+  }).find(({u,v,clear})=>clear.styleAt(u,v)&&clear.styleAt(u,v+11)&&clear.styleAt(u+11,v)
+    &&clear.styleAt(u+12*faceV,v-12*faceU)&&clear.styleAt(u+8*faceU,v+8*faceV))
+  assert.ok(padSite,`Expected a clear field for the compound exclusion test (${seed})`)
+  const {u,v,axis,bounds,clear}=padSite
+  const pad={su:u,sv:v,w:24,d:21,faceU,faceV}
   const blocked=createFarmland(survey,bounds,[pad],false)
   assert.ok(clear.styleAt(u,v),`Expected a field for the compound exclusion test (${seed})`)
   assert.equal(blocked.styleAt(u,v),null)
@@ -168,18 +367,36 @@ for(const seed of SEEDS){
     assert.equal(crosswise.styleAt(u,v+11),null,'Rotated frontage runs along V')
     assert.deepEqual(crosswise.styleAt(u+11,v),clear.styleAt(u+11,v),'Rotated depth runs along U')
   }
+  const diagonal=createFarmland(survey,bounds,[{su:u,sv:v,w:28,d:5,faceU,faceV}],false)
+  assert.equal(diagonal.styleAt(u+12*faceV,v-12*faceU),null,'Diagonal frontage needs a rotated exclusion')
+  assert.deepEqual(diagonal.styleAt(u+8*faceU,v+8*faceV),clear.styleAt(u+8*faceU,v+8*faceV),'Outside the diagonal depth')
   assert.equal(clear.styleAt(u,axis),null,'River water must remain visible')
-  assert.equal(clear.styleAt(u,axis+120),null,'Valley trunk must remain clear')
   assert.equal(clear.styleAt(u,v,{grad12:.3}),null,'Steep slopes cannot receive field material')
   const homeBounds=frame.tileBoundsDisplay(0,0)
   const seat=createFarmland(survey,homeBounds,[],false)
   if(isUrbanPavedAt(root,survey.home.seatU,survey.home.seatV)){
     assert.equal(seat.styleAt(survey.home.seatU,survey.home.seatV),null)
   }
+  const roads=checkRoadCorridors(survey)
+  roadProbes+=roads.probes; curvedEW+=roads.curvedEW; curvedNS+=roads.curvedNS; geometryRoadProbes+=roads.geometry
+  const regional=checkRegionalPlots(survey)
+  regionalPlots+=regional.plots; regionalWater+=regional.water; displacedPlots+=checkDisplacedPlots(survey)
+  const rural=checkVillagePlots(survey)
+  ruralSamples+=rural.samples; ruralPlots+=rural.plots; ruralAreas+=rural.areas; ruralWater+=rural.water
+  closedPasses+=checkClosedPasses(root)
 }
 
 assert.ok(checkedSeams>=15,`Only ${checkedSeams} shared ditch edges detected`)
 assert.ok(totalRoots>=500,`Only ${totalRoots} grounded rice blades emitted`)
 const totalSamples=SEEDS.length*36
 assert.ok(sampledCoverage>=totalSamples*.75,`Sparse cultivated lake approach: ${sampledCoverage}/${totalSamples} samples`)
+assert.ok(curvedEW>=7&&curvedNS>=7,`Missing shifted trunk stations (${curvedEW} EW, ${curvedNS} NS)`)
+assert.ok(roadProbes>200&&geometryRoadProbes>500,'Missing exercised road/shoulder samples')
+assert.ok(regionalPlots>=12&&regionalWater>=40,`Only ${regionalPlots} regional plots and ${regionalWater} water vertices beyond the old valley cutoff`)
+assert.ok(displacedPlots>=3,`Only ${displacedPlots} field tiles beyond their nominal row`)
+assert.ok(ruralAreas>=10&&ruralPlots>=ruralSamples*.65&&ruralWater>=100,`Village coverage: ${ruralPlots}/${ruralSamples} plots, ${ruralAreas} villages, ${ruralWater} canal vertices`)
+assert.ok(closedPasses>=7,`Only ${closedPasses} closed pass sites checked`)
 console.log(`v3 farmland PASS — ${sampledCoverage}/${totalSamples} field samples, ${checkedSeams} shared canal edges, ${totalWater} water vertices, ${totalRoots} rooted blades, layer peak ${peakProxy} proxy / ${peakFull} full triangles`)
+console.log(`v3 farmland road clearance PASS — ${roadProbes} roadway/shoulder probes, ${geometryRoadProbes} mesh probes, ${curvedEW} shifted EW and ${curvedNS} shifted NS stations`)
+console.log(`v3 regional farmland PASS — ${regionalPlots} field tiles and ${regionalWater} canal vertices beyond the old valley cutoff, ${displacedPlots} tiles beyond their nominal row`)
+console.log(`v3 village farmland PASS — ${ruralPlots}/${ruralSamples} samples across ${ruralAreas} villages, ${ruralWater} canal vertices, ${closedPasses} closed pass sites`)

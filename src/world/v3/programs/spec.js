@@ -377,6 +377,14 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
     }
   }
 
+  if(comp.kind==='infill'){
+    const zone=rec(child(cNode,'zone',comp.use))
+    const building=rec(child(zone,'building',0))
+    const label=comp.use==='shop'?'沿街店铺':comp.use==='home'?'里巷民居':'修理工棚'
+    return {kind:comp.kind,id:cNode.id,institutionId:'infill/'+cNode.a,seed:building.a,shortLabel:label,displayName:label,
+      entry:{standX:0,standZ:comp.d/2-.08,lookX:0,lookZ:0,lookY:1.6},trace}
+  }
+
   // Rural village hamlet (curved-tile oldLaneHouse + courtyard wall + domestic props)
   const bNode=rec(child(cNode,'building',0))
   const yardZone=rec(child(cNode,'zone','yard',0))

@@ -5,6 +5,7 @@ import {child,unit,pick} from './seed.js'
 import {floorDiv} from './frame.js'
 import {slopeAt,heightAt} from './terrain.js'
 import {roadAt} from './roads.js'
+import {padContains} from './zoning.js'
 
 const SPECIES_BANK=['willow','willow','camphor']
 const SPECIES_LOW=['camphor','pagoda','plane','poplar']
@@ -15,7 +16,13 @@ export function ecologyInBounds(root,uMin,uMax,vMin,vMax,compounds,{needShrubs=t
   const trees=[], rocks=[], shrubs=[]
   const clearOfCompounds=(u,v,pad)=>{
     for(const c of compounds){
-      if(Math.abs(u-c.su)<(c.faceU?c.d:c.w)*0.5+pad&&Math.abs(v-c.sv)<(c.faceU?c.w:c.d)*0.5+pad)return false
+      if(padContains(c,u,v,pad))return false
+      // Preserve the same entrance corridor as street furniture, expanded
+      // by the scatter item's clearance. Internal court slabs have no gate.
+      if(c.court&&!c.court.gate)continue
+      const fu=c.faceU??0,fv=c.faceV??1,du=u-c.su,dv=v-c.sv
+      const along=du*fv-dv*fu,forward=du*fu+dv*fv
+      if(Math.abs(along)<5.2+pad&&forward>c.d*.5-pad&&forward<c.d*.5+11+pad)return false
     }
     return true
   }

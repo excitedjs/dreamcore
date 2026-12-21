@@ -34,6 +34,9 @@ import waves from './materials/water.glsl'
 import basin from './materials/refraction.glsl'
 import finish from './post/finish.glsl'
 import temporal from './post/temporal.glsl'
+import horizonVertex from './materials/horizon.vert'
+import horizonFragment from './materials/horizon.glsl'
+import regionalTerrain from './materials/regional-terrain.glsl'
 
 const sceneVertex=wind+'\n'+vertexSource
 const VS='precision highp float; in vec3 position; out vec2 vUV; void main(){vUV=position.xy*.5+.5;gl_Position=vec4(position.xy,0.,1.);}'
@@ -98,7 +101,8 @@ export function graphics(canvas){
 export class View{
   constructor(r,data,tex,quality=1){
     this.r=r
-    this.camera=new T.PerspectiveCamera(65,16/9,.092,495)
+    const v3=data.gen==='v3'
+    this.camera=new T.PerspectiveCamera(65,16/9,.092,v3?3300:495)
     this.camera.rotation.order='YXZ'
     this.mapCamera=ortho(207,181,.15,350)
     this.nearCamera=ortho(38,38,.1,285)
@@ -136,7 +140,8 @@ export class View{
     const {visibility,...maps}=tex
     this.contacts=(data.contacts??[]).map(row=>({row,distance:0}))
     this.closeContacts=[]
-    const values={...maps,uDistrict:V3(),uRange:V3(),uContactCount:0,uContactBase:new Float32Array(12*4),uContactAxis:new Float32Array(12*4),
+    const values={...maps,uDistrict:V3(),uRange:V3(),uHorizonNoiseOffset:V2(),uSeededV3:+v3,uTerrainHorizon:0,uHistoryDepth:v3?.085:.111,
+      uContactCount:0,uContactBase:new Float32Array(12*4),uContactAxis:new Float32Array(12*4),
       uFrame:0,uSunPhase:0,uBounceGain:1,uHazeGain:1,uShaftGain:1,uFog:this.aerial.texture,uLightView:V3(),
       uLocalGI:this.localGI.texture,uIndirectGain:0,
       uSurface:surfaceInfo,uRays:this.rayField.texture,uRayTree:null,uRaySize:V2(),uNodeLimit:0,
@@ -155,7 +160,7 @@ export class View{
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
     const airLibrary=lampLibrary+'\n'+medium+'\n'
     this.atmosphere=shader(airLibrary+airShader,'Scattering')
-    this.surface=shader([lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,material].join('\n'),'Patina',sceneVertex,true)
+    this.surface=shader([lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,regionalTerrain,material].join('\n'),'Patina',sceneVertex,true)
     const rayPrefix=['#define SECONDARY',sky,receiver].join('\n')
     this.screenShader=shader([rayPrefix,rays].join('\n'),'Screen rays')
     this.worldShader=shader(['#define WORLD_RAYS',rayPrefix,airLibrary,indirect,skyline,wind,intersect,secondary,rays].join('\n'),'World rays')
@@ -165,6 +170,10 @@ export class View{
     this.occluder.colorWrite=false
     this.sky=shader(sky,'Clouds',VS.replace('position.xy,0.,1.','position.xy,1.,1.'))
     this.sky.depthTest=true
+    if(v3){
+      this.horizonMaterial=shader(['#define SECONDARY',sky,waves,regionalTerrain,horizonFragment].join('\n'),'Regional terrain',horizonVertex,true)
+      this.horizonMaterial.side=T.FrontSide
+    }
     this.ao=shader(sao,'SAO')
     this.diffusePass=shader(radiance,'Local indirect light')
     this.drawSky=new T.Mesh(this.screenQuad.geometry,this.sky)
@@ -218,10 +227,16 @@ export class View{
     this.static.push(obj)
     return obj
   }
-  placeBlocks({a,b,blocks,seed}){
+  placeBlocks({a,b,blocks,seed,horizon}){
     // Wrap noise coordinates only. Geometry keeps its integer block address.
     this.u.uDistrict.value.set(a%32*blockSize,b%32*blockSize,farRing*blockSize)
     this.u.uRange.value.set(a%512*blockSize,b%512*blockSize,((seed^seed>>>16)&65535)/65536)
+    if(this.horizonMaterial){
+      this.horizonOriginX=a*blockSize
+      this.horizonOriginZ=b*blockSize
+      if(horizon)this.setHorizon(horizon)
+      else this.positionHorizon()
+    }
     const offsets=new Map(),previous=this.baseBlocks??new Map(),next=new Map()
     this.static=[]
     for(const {x,z,tile} of blocks){
@@ -242,6 +257,40 @@ export class View{
     }
     this.baseBlocks=next
     this.pages.moveBlocks(offsets)
+  }
+  setHorizon(packet){
+    if(!this.horizonMaterial)return
+    if(this.horizonMesh){
+      if(this.horizonX===packet.x&&this.horizonZ===packet.z){
+        this.positionHorizon()
+        return
+      }
+      this.scene.remove(this.horizonMesh)
+      this.horizonMesh.geometry.dispose()
+    }
+    this.horizonX=packet.x
+    this.horizonZ=packet.z
+    const g=new T.BufferGeometry()
+    g.setAttribute('position',new T.BufferAttribute(packet.positions,3))
+    g.setAttribute('normal',new T.BufferAttribute(packet.normals,3,true))
+    g.setAttribute('morphHeight',new T.BufferAttribute(packet.morph,1))
+    g.setAttribute('morphNormal',new T.BufferAttribute(packet.morphNormals,3,true))
+    g.setAttribute('morphRange',new T.BufferAttribute(packet.morphRange,1))
+    g.setAttribute('channel',new T.BufferAttribute(packet.channel,3))
+    g.setIndex(new T.BufferAttribute(packet.indices,1))
+    const mesh=this.horizonMesh=new T.Mesh(g,this.horizonMaterial)
+    mesh.renderOrder=2
+    // The geometry's bounds describe its sampled surface. The camera is
+    // generally inside those bounds and vertex morphing adjusts the Y range.
+    mesh.frustumCulled=false
+    this.positionHorizon()
+    this.scene.add(mesh)
+    this.u.uTerrainHorizon.value=1
+  }
+  positionHorizon(){
+    if(!this.horizonMesh)return
+    this.horizonMesh.position.set(this.horizonX-this.horizonOriginX,0,this.horizonZ-this.horizonOriginZ)
+    this.u.uHorizonNoiseOffset.value.set(this.horizonOriginX,this.horizonOriginZ)
   }
   replaceTown(data,maps,shift=null){
     this.placeBlocks(data)
@@ -286,6 +335,11 @@ export class View{
     this.motion.dispose()
     this.dome.dispose()
     this.rayWorld.dispose()
+    if(this.horizonMesh){
+      this.scene.remove(this.horizonMesh)
+      this.horizonMesh.geometry.dispose()
+    }
+    this.horizonMaterial?.dispose()
     for(const obj of this.static){this.scene.remove(obj);obj.geometry.dispose()}
     this.static=[]
     for(const rt of [this.main,this.localGI,this.rayField,this.aerial,this.ambient,this.bloom,this.small,this.mix,
@@ -479,6 +533,7 @@ export class View{
     this.surface.depthWrite=!prepass
     if(prepass){
       const motion=[this.motion.rain,this.motion.dust,this.motion.birds,this.drawSky,...this.motion.hands.map(t=>t[0])]
+      if(this.horizonMesh)motion.push(this.horizonMesh)
       const states=motion.map(obj=>obj.visible)
       for(const obj of motion)obj.visible=false
       this.scene.overrideMaterial=this.preDepth

@@ -7,6 +7,7 @@ precision highp sampler2DArray;
 
 uniform float uTime, uDay, uDusk, uLamps, uWet, uRain, uCloud, uMist, uQuality;
 uniform float uFrame;
+uniform float uSeededV3,uTerrainHorizon,uHazeGain;
 uniform vec3 uDistrict; // Wrapped tile offset (xz), then active radius. Zero in Dongfeng.
 uniform vec3 uSun, uMoon, uLight, uKey, uFill, uHaze, uEye;
 uniform vec2 uSize;
@@ -85,6 +86,17 @@ vec3 air(vec3 col,vec3 p,vec3 view,float dist){
   float mixAir=1.-exp(-factor*(.678+dist*.0046));
   vec3 fog=horizon(-view);
   return mix(col,fog,mixAir);
+}
+// The volumetric pass covers the first 91 m. Continue through the regional
+// aerosol layer analytically, letting higher ridges retain more contrast.
+vec3 terrainAir(vec3 color,vec3 p,float dist){
+  vec3 ray=(p-uEye)/max(.001,dist);
+  float altitude=max(0.,p.y-uEye.y);
+  float boundaryLayer=.42+.58*exp(-altitude*.009);
+  float density=(.00074+.00103*uCloud+.00094*uDusk)*boundaryLayer
+               +.0074*uRain+.013*uMist;
+  float transmission=exp(-max(0.,dist-91.)*density*uHazeGain);
+  return mix(horizon(ray),color,transmission);
 }
 // A bounded encoding lets all passes run with 8-bit color attachments.
 vec3 encodeColor(vec3 x){ x=max(vec3(0.),x); return sqrt(x/(1.+x)); }

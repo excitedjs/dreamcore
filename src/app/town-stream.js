@@ -64,7 +64,7 @@ export class TownStream{
     })
   }
   request(a,b){
-    return this.post({kind:'build',seed:this.seed,gen:this.gen,a,b,resident:[...this.active.keys()],needRays:this.needRays})
+    return this.post({kind:'build',seed:this.seed,gen:this.gen,a,b,resident:[...this.active.keys()],horizon:this.horizon,needRays:this.needRays})
   }
   requestRays(view){
     if(!this.raysPending||this.busy||!this.worker)return
@@ -94,6 +94,7 @@ export class TownStream{
     }
     this.active=next
     this.a=data.a;this.b=data.b
+    if(data.horizon)this.horizon={x:data.horizon.x,z:data.horizon.z}
     this.landmarks=data.landmarks??[]
     this.roads=data.roads??[]
     this.mapItems=data.mapItems??[]

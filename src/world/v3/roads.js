@@ -1,17 +1,21 @@
 // Terrain-First Grade-Bounded Road, Bridge & Pass Network (RFC §3.2).
 // Every road profile is derived strictly from L0 terrain & watershed without ever flattening cliffs!
 // Guarantees:
-//   - Connected E-W valley trunk along the dry alluvial shelf v = +120 (grade < 0.6%, 0% crossfall, 100% dry).
-//   - Connected N-S saddle pass trunks at U_s = gapSaddleU(root, k, gapRow) with certified level river bridges
+//   - Connected valley trunk on the dry alluvial shelf, pinned at the urban centre and pass junctions.
+//   - Connected saddle routes with certified level river bridges
 //     (deck level across d in [-36, +36]) and smooth pass grades (< 3.1%, well below 6% trunk limit).
 //   - Planned local streets and cross streets meet at exact asphalt rails.
 //   - Globally anchored 6 m road stations (bit-identical across tile seams!) + junction-trimmed sidewalks!
 import {floorDiv} from './frame.js'
 import {BASIN_PITCH,TRUNK_MAX_GRADE,LANE_MAX_GRADE} from './limits.js'
 import {smooth,mix} from './geology.js'
-import {valleyAxisV,basinProfileAt,gapSaddleU,watershedAt} from './watershed.js'
-import {baseAt,heightAt,shelfStart} from './terrain.js'
+import {valleyAxisV,basinProfileAt,departureU,gapSaddleU,watershedAt} from './watershed.js'
+import {baseAt,heightAt,shelfStart,saddleCrestY} from './terrain.js'
 import {townPlan} from './plan.js'
+import {streetFrame,streetV,crossStation} from './alignment.js'
+import {passStation,passCrestOffset,PASS_REACH} from './pass.js'
+import {AXIS_REACH,siteU} from './sites.js'
+import {passOpen} from './settlements.js'
 
 const P=BASIN_PITCH // 1152 m
 const SHELF_V=120   // Guaranteed dry alluvial shelf centerline offset
@@ -22,8 +26,8 @@ const SIDEWALK_W=1.25
 const TERMINAL_PAD=5.5 // Leave room for the terminal crossing, sidewalk and curved end rails
 const JUNCTION_DEPTH=1.8
 const ROAD_QUERY_PAD=12
-const MIN_URBAN_V=-196, MAX_URBAN_V=325, MIN_BANK_V=48
-const VALLEY_PAD=50 // Meander plus the road and sidewalk envelope
+const MIN_URBAN_V=-208, MAX_URBAN_V=333, MIN_BANK_V=43
+const VALLEY_PAD=AXIS_REACH+22 // River displacement plus local alignment and sidewalk envelope
 const MAX_URBAN_BRIDGE_U_OFFSET=150
 const BRIDGE_HALF=36 // Certified bridge deck half-length across main river channel (b <= 9 m)
 const BRIDGE_APPROACH=2.5 // Sloped extent beyond the level deck (0.6% grade)
@@ -47,8 +51,11 @@ export function saddlePassY(root,j,U,V,ws){
   const deckY=bridgeProfileY(prof.stageY,BRIDGE_HALF)
   if(d<=BRIDGE_HALF)return {y:deckY,deckY,isBridge:true,d,axisV}
   const valleyB=prof.stageY+1.8+0.006*d
-  const start=shelfStart(U,ws??watershedAt(root,U,V))
-  const tRange=smooth((d-start)/(430+(start-208)*0.62-start))
+  const fan=shelfStart(root,U,ws??{j,v:V-axisV})-208
+  // Begin the climb gently on the shelf and spread it across the approach.
+  // This leaves grade headroom for the shorter, inside edge of each bend.
+  const start=140+0.30*fan, end=515+0.10*fan
+  const tRange=smooth((d-start)/(end-start))
   const y=mix(valleyB,7.5,tRange)
   return {y,deckY,isBridge:false,d,axisV}
 }
@@ -83,6 +90,41 @@ function bridgeProfileY(stageY,d){
   return stageY+1.8+0.006*Math.max(BRIDGE_HALF,d)
 }
 
+const PASS_GRADE=.0145
+const RAMP_EASE=.125
+
+function rampY(x,length,base,crest,entryGrade){
+  const ease=length*RAMP_EASE
+  const grade=(crest-base-entryGrade*ease/2)/(length-ease)
+  if(x<=0)return base
+  if(x<ease)return base+x*(entryGrade+(grade-entryGrade)*x/(2*ease))
+  const remaining=Math.max(0,length-x)
+  if(remaining<=ease)return crest-grade*remaining*remaining/(2*ease)
+  return base+ease*(entryGrade+grade)/2+grade*(x-ease)
+}
+
+// Both approaches meet a shared crest. Fit the vertical curve to the actual
+// valley spacing, leaving room under the grade limit on the inside rail.
+function passProfile(root,gRow,fromU,us,v,vLo,vHi){
+  const river=vHi-SHELF_V, d=river-v
+  const {stageY}=basinProfileAt(root,Math.floor(us/P),gRow+1,us)
+  if(d<=BRIDGE_REACH){
+    const valley=bridgeProfileY(stageY,Math.abs(d))
+    const endDist=Math.abs(v-vHi)
+    const y=endDist<26?mix(trunkShelfY(root,gRow+1,us),valley,smooth((endDist-8)/18)):valley
+    return {y,isBridge:Math.abs(d)<=BRIDGE_HALF}
+  }
+  const halfGap=(vHi-vLo)/2, crestD=halfGap-8
+  const lowerRun=crestD-SHELF_V-8, upperRun=crestD-BRIDGE_REACH
+  const lowerY=trunkShelfY(root,gRow,fromU), upperY=bridgeProfileY(stageY,BRIDGE_REACH)
+  const crest=Math.min(saddleCrestY(halfGap)+passCrestOffset(root,Math.round(us/P),gRow),
+    lowerY+lowerRun*PASS_GRADE*(1-RAMP_EASE),
+    upperY+upperRun*(PASS_GRADE*(1-RAMP_EASE)+.003*RAMP_EASE))
+  const y=d>=halfGap?rampY(v-vLo-8,lowerRun,lowerY,crest,0):
+    rampY(d-BRIDGE_REACH,upperRun,upperY,crest,.006)
+  return {y,isBridge:false}
+}
+
 function riverBridge(root,riverRow,us,halfW,id){
   const axisV=valleyAxisV(root,riverRow,us)
   const {stageY,depth}=basinProfileAt(root,floorDiv(Math.floor(us),P),riverRow,us)
@@ -106,15 +148,18 @@ export function bridgesInBounds(root,uMin,uMax,vMin,vMax){
   const inBounds=br=>br.v1>=vMin&&br.v0<=vMax
   for(let gRow=j0-1;gRow<=j1;gRow++){
     const riverRow=gRow+1
-    if(riverRow*P-40-BRIDGE_REACH>vMax||riverRow*P+40+BRIDGE_REACH<vMin)continue
+    if(riverRow*P-AXIS_REACH-BRIDGE_REACH>vMax||riverRow*P+AXIS_REACH+BRIDGE_REACH<vMin)continue
     for(let kk=k0;kk<=k1;kk++){
-      const us=gapSaddleU(root,kk,gRow)
-      if(us+5.5>=uMin&&us-5.5<=uMax){
-        const bridge=riverBridge(root,riverRow,us,3.4,`bridge/${kk}/${gRow}`)
-        if(inBounds(bridge))out.push(bridge)
+      if(passOpen(root,kk,gRow)){
+        const us=gapSaddleU(root,kk,gRow)
+        if(us+5.5>=uMin&&us-5.5<=uMax){
+          const bridge=riverBridge(root,riverRow,us,3.4,`bridge/${kk}/${gRow}`)
+          if(inBounds(bridge))out.push(bridge)
+        }
       }
       const maxReach=MAX_URBAN_BRIDGE_U_OFFSET+5.5
-      if(kk*P+maxReach<uMin||kk*P-maxReach>uMax)continue
+      const origin=siteU(root,kk,riverRow)
+      if(origin+maxReach<uMin||origin-maxReach>uMax)continue
       const cross=townPlan(root,kk,riverRow).crossings.find(c=>c.bridge)
       if(cross&&cross.u+5.5>=uMin&&cross.u-5.5<=uMax){
         const bridge=urbanBridge(root,kk,riverRow,cross)
@@ -130,17 +175,12 @@ function streetYAt(root,j,u,offsetV){
   return basinProfileAt(root,k,j,u).stageY+1.8+0.006*Math.abs(offsetV)
 }
 
-function streetFrame(root,j,u){
-  const slope=(valleyAxisV(root,j,u+STEP)-valleyAxisV(root,j,u-STEP))/(2*STEP)
-  const inv=1/Math.hypot(1,slope)
-  return {nx:-slope*inv,nv:inv}
-}
-
 function trunkStyle(root,j,u){
   // Urban intervals including both terminal tapers fit entirely in
   // their nearest county. No need to survey two neighbouring towns.
   const k=Math.round(u/P)
   const main=townPlan(root,k,j).streets.find(s=>s.v===SHELF_V)
+  if(main.lo===main.hi)return {halfW:3.6,isUrban:false}
   const outside=Math.max(main.lo-u,u-main.hi)
   const urban=smooth(1-(outside-TERMINAL_PAD)/12)
   return {halfW:mix(3.6,4.2,urban),isUrban:urban>0.2}
@@ -150,8 +190,7 @@ function streetStation(root,j,u,street){
   const offsetV=street?.v??SHELF_V
   const style=street?{halfW:street.halfW,isUrban:true}:trunkStyle(root,j,u)
   return {
-    u,v:valleyAxisV(root,j,u)+offsetV,y:streetYAt(root,j,u,offsetV),
-    ...streetFrame(root,j,u),...style,
+    ...streetFrame(root,j,u,offsetV),y:streetYAt(root,j,u,offsetV),...style,
   }
 }
 
@@ -205,10 +244,11 @@ function junctionRail(station,knots,jn){
 
 function crossMouth(cross,side){
   // Pad for the cross sidewalk and up to 0.9 m of longitudinal shift on the curved parent sidewalk.
-  return {u:cross.u,hw:cross.halfW,swHw:cross.halfW+SIDEWALK_W+0.9,side,backSide:side}
+  return {u:side===1?cross.u:cross.endU,crossId:cross.id,hw:cross.halfW,
+    swHw:cross.halfW+SIDEWALK_W+0.9,side,backSide:side}
 }
 
-function urbanRoads(root,k,j,plan){
+export function urbanRoads(root,k,j,plan=townPlan(root,k,j)){
   const key=`${root.id}/${k}/${j}`
   const hit=urbanRoadCache.get(key)
   if(hit)return hit
@@ -230,15 +270,14 @@ function urbanRoads(root,k,j,plan){
   }
 
   const crossings=plan.crossings.map(cross=>{
-    const {u,halfW,from,to}=cross, uL=u-halfW, uR=u+halfW
+    const {u,endU,halfW,from,to,id}=cross, uL=u-halfW, uR=u+halfW
     const lower=streets.get(from), upper=streets.get(to)
     const railLo=junctionRail(lower.station,lower.knots,crossMouth(cross,1))
     const railHi=junctionRail(upper.station,upper.knots,crossMouth(cross,-1))
     const vLo=Math.max(...railLo.map(p=>p.v))+JUNCTION_DEPTH
     const vHi=Math.min(...railHi.map(p=>p.v))-JUNCTION_DEPTH
-    const yLo=streetYAt(root,j,u,from), yHi=streetYAt(root,j,u,to)
+    const yLo=streetYAt(root,j,u,from), yHi=streetYAt(root,j,endU,to)
     const span=cross.bridge?urbanBridge(root,k,j,cross):null
-    const id=`urban/cross/${k}/${j}/${from}/${u}`
     const sections=span?[
       {id:`${id}/north`,a:vLo,b:span.v0,ya:yLo,yb:bridgeProfileY(span.stageY,Math.abs(span.v0-span.axisV))},
       {id:`${id}/south`,a:span.v1,b:vHi,ya:bridgeProfileY(span.stageY,Math.abs(span.v1-span.axisV)),yb:yHi},
@@ -246,7 +285,7 @@ function urbanRoads(root,k,j,plan){
     return {
       ...cross,vLo,vHi,yLo,yHi,railLo,railHi,span,sections,
       lowerMouth:{kind:'lane',rail:railLo,stopL:{u:uL,v:vLo,y:yLo},stopR:{u:uR,v:vLo,y:yLo}},
-      upperMouth:{kind:'lane',rail:railHi,stopL:{u:uL,v:vHi,y:yHi},stopR:{u:uR,v:vHi,y:yHi}},
+      upperMouth:{kind:'lane',rail:railHi,stopL:{u:endU-halfW,v:vHi,y:yHi},stopR:{u:endU+halfW,v:vHi,y:yHi}},
     }
   })
 
@@ -284,8 +323,8 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
     if(row)return row
     const juncs=[]
     for(let k=k0;k<=k1;k++){
-      juncs.push({u:gapSaddleU(root,k,j),side:1,hw:3.4,swHw:4.65})
-      juncs.push({u:gapSaddleU(root,k,j-1),side:-1,hw:3.4,swHw:4.65})
+      if(passOpen(root,k,j))juncs.push({u:departureU(root,k,j),side:1,hw:3.4,swHw:4.65})
+      if(passOpen(root,k,j-1))juncs.push({u:gapSaddleU(root,k,j-1),side:-1,hw:3.4,swHw:4.65})
       for(const cross of townPlan(root,k,j).crossings){
         if(cross.from===SHELF_V)juncs.push(crossMouth(cross,1))
         if(cross.to===SHELF_V)juncs.push(crossMouth(cross,-1))
@@ -299,23 +338,29 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
 
   for(let j=j0;j<=j1;j++){
     const v=j*P+SHELF_V
-    if(v+50<vMin||v-50>vMax)continue
+    if(v+AXIS_REACH+54<vMin||v-AXIS_REACH-54>vMax)continue
     const {juncs,station,knots}=ewRow(j)
     const uA=Math.floor((uMin-24)/STEP)*STEP, uB=Math.ceil((uMax+24)/STEP)*STEP
     const pts=globalStations(uA,uB,STEP,uMin-14,uMax+14,knots).map(station)
+    if(pts.every(p=>p.v<vMin-13)||pts.every(p=>p.v>vMax+13))continue
     ribbons.push({id:`trunk/ew/${j}`,kind:'trunk',axis:'ew',juncs,pts})
   }
 
   // N-S Saddle Pass Trunks and their shared E-W rail patches.
   for(let gRow=j0-1;gRow<=j1;gRow++){
-    if(gRow*P+SHELF_V-50>vMax||(gRow+1)*P+SHELF_V+50<vMin)continue
+    if(gRow*P+SHELF_V-AXIS_REACH-10>vMax||(gRow+1)*P+SHELF_V+AXIS_REACH+10<vMin)continue
     for(let kk=k0;kk<=k1;kk++){
-      const us=gapSaddleU(root,kk,gRow)
-      if(us+6<uMin||us-6>uMax)continue
-      const uL=us-3.4, uR=us+3.4
-      const low=ewRow(gRow), high=ewRow(gRow+1)
-      const railLo=junctionRail(low.station,low.knots,{u:us,hw:3.4,side:1})
-      const railHi=junctionRail(high.station,high.knots,{u:us,hw:3.4,side:-1})
+      if(!passOpen(root,kk,gRow))continue
+      const fromU=departureU(root,kk,gRow), us=gapSaddleU(root,kk,gRow)
+      if(Math.max(fromU,us)+PASS_REACH+6<uMin||Math.min(fromU,us)-PASS_REACH-6>uMax)continue
+      const atMouth=u=>u+6>=uMin&&u-6<=uMax
+      const parentRail=(rowJ,u,side)=>{
+        const row=ewRow(rowJ)
+        // A tile on a bend may be far from the EW ribbon's streamed knots.
+        const layout=atMouth(u)?row:streetLayout(s=>streetStation(root,rowJ,s),row.juncs.filter(jn=>Math.abs(jn.u-u)<12))
+        return junctionRail(layout.station,layout.knots,{u,hw:3.4,side})
+      }
+      const railLo=parentRail(gRow,fromU,1), railHi=parentRail(gRow+1,us,-1)
 
       const vStopLo=Math.max(...railLo.map(p=>p.v))+1.8
       const vStopHi=Math.min(...railHi.map(p=>p.v))-1.8
@@ -324,25 +369,26 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       const br0=riverV-BRIDGE_REACH
       const br1=riverV+BRIDGE_REACH
 
-      const nsYAt=(v)=>{
-        const ws=watershedAt(root,us,v)
-        const sp=saddlePassY(root,ws.j,us,v,ws)
-        const jDist=Math.min(Math.abs(v-vStopLo),Math.abs(v-vStopHi))
-        return jDist<12?mix(trunkShelfY(root,ws.j,us),sp.y,smooth(jDist/12)):sp.y
-      }
+      const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V, vHi=riverV+SHELF_V
+      const nsYAt=v=>passProfile(root,gRow,fromU,us,v,vLo,vHi).y
 
       // Emit exact shared-rail junction patches at BOTH ends!
-      if(railLo.length>=2&&vStopLo>=vMin-12&&Math.min(...railLo.map(p=>p.v))<=vMax+12){
-        junctions.push({kind:'trunk',rail:railLo,stopL:{u:uL,v:vStopLo,y:nsYAt(vStopLo)},stopR:{u:uR,v:vStopLo,y:nsYAt(vStopLo)}})
+      if(atMouth(fromU)&&vStopLo>=vMin-12&&Math.min(...railLo.map(p=>p.v))<=vMax+12){
+        junctions.push({kind:'trunk',rail:railLo,stopL:{u:fromU-3.4,v:vStopLo,y:nsYAt(vStopLo)},stopR:{u:fromU+3.4,v:vStopLo,y:nsYAt(vStopLo)}})
       }
-      if(railHi.length>=2&&Math.max(...railHi.map(p=>p.v))>=vMin-12&&vStopHi<=vMax+12){
-        junctions.push({kind:'trunk',rail:railHi,stopL:{u:uL,v:vStopHi,y:nsYAt(vStopHi)},stopR:{u:uR,v:vStopHi,y:nsYAt(vStopHi)}})
+      if(atMouth(us)&&Math.max(...railHi.map(p=>p.v))>=vMin-12&&vStopHi<=vMax+12){
+        junctions.push({kind:'trunk',rail:railHi,stopL:{u:us-3.4,v:vStopHi,y:nsYAt(vStopHi)},stopR:{u:us+3.4,v:vStopHi,y:nsYAt(vStopHi)}})
       }
 
       for(const [segId,segA,segB] of [['north',vStopLo,br0],['south',br1,vStopHi]]){
         const vs=globalStations(segA,segB,STEP,vMin-12,vMax+12)
         if(vs.length<2)continue
-        const pts=vs.map(v=>({u:us,v,y:nsYAt(v),nx:1,nv:0,halfW:3.4,isUrban:false}))
+        const pts=vs.map(v=>{
+          const {u,du}=passStation(root,kk,gRow,v)
+          const inv=1/Math.hypot(1,du)
+          return {u,v,y:nsYAt(v),nx:inv,nv:-du*inv,halfW:3.4,isUrban:false}
+        })
+        if(pts.every(p=>p.u+6<uMin)||pts.every(p=>p.u-6>uMax))continue
         ribbons.push({id:`trunk/ns/${kk}/${gRow}/${segId}`,kind:'trunk',axis:'ns',pts})
       }
     }
@@ -358,7 +404,7 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       for(const street of streets.values()){
         if(street.main)continue
         const v=j*P+street.v
-        if(v+50<vMin||v-50>vMax)continue
+        if(v+VALLEY_PAD<vMin||v-VALLEY_PAD>vMax)continue
         const pts=globalStations(street.start,street.end,STEP,uMin-14,uMax+14,street.knots)
           .map(street.station)
         if(pts.length>=2)ribbons.push({
@@ -366,15 +412,21 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
         })
       }
       for(const cross of crossings){
-        const {u,halfW,vLo,vHi,railLo,railHi,sections}=cross
-        if(u+halfW+SIDEWALK_W<uMin||u-halfW-SIDEWALK_W>uMax)continue
+        const {u,endU,halfW,vLo,vHi,railLo,railHi,sections}=cross
+        if(Math.max(u,endU)+halfW+SIDEWALK_W<uMin||Math.min(u,endU)-halfW-SIDEWALK_W>uMax)continue
         if(crossesBounds(railLo,vLo,vMin,vMax))junctions.push(cross.lowerMouth)
         if(crossesBounds(railHi,vHi,vMin,vMax))junctions.push(cross.upperMouth)
         for(const section of sections){
-          const pts=globalStations(section.a,section.b,STEP,vMin-12,vMax+12).map(v=>({
-            u,v,y:sectionY(section,v),nx:1,nv:0,halfW,isUrban:true,
-          }))
-          if(pts.length>=2)ribbons.push({id:section.id,kind:'lane',axis:'cross',pts})
+          const step=endU===u?STEP:STEP/2
+          const pts=globalStations(section.a,section.b,step,vMin-12,vMax+12).map(v=>{
+            const {u,du}=crossStation(cross,v)
+            // Square the cut, not the centreline. Prevent near-end lattice
+            // stations from folding back across the junction stop rail.
+            const skew=du*Math.min(1,(v-section.a)/4,(section.b-v)/4)
+            const inv=1/Math.hypot(1,skew)
+            return {u,v,y:sectionY(section,v),nx:inv,nv:-skew*inv,halfW,isUrban:true}
+          })
+          if(pts.length>=2)ribbons.push({id:section.id,kind:'lane',axis:'cross',pts,cross})
         }
       }
     }
@@ -405,9 +457,12 @@ function laneSample(id,dist,halfW,roadY,tangent){
   }
 }
 
-function crossSample(cross,U,V){
-  const {u,halfW,vLo,vHi,yLo,yHi,span,sections}=cross
-  const lateral=Math.abs(U-u)
+function crossSample(cross,U,V,best,streets){
+  const {u,endU,halfW,vLo,vHi,yLo,yHi,span,sections}=cross
+  if(V<vLo-ROAD_QUERY_PAD||V>vHi+ROAD_QUERY_PAD||
+    U<Math.min(u,endU)-ROAD_QUERY_PAD||U>Math.max(u,endU)+ROAD_QUERY_PAD)return null
+  const p=crossStation(cross,V)
+  const lateral=Math.abs(U-p.u)
   if(span&&V>=span.v0&&V<=span.v1){
     if(lateral>=BRIDGE_SHOULDER)return null
     return {
@@ -416,13 +471,29 @@ function crossSample(cross,U,V){
       tangent:[0,1],isBridge:true,isUrban:true,id:span.id,
     }
   }
-  if(lateral>=halfW+6||V<vLo-ROAD_QUERY_PAD||V>vHi+ROAD_QUERY_PAD)return null
+  if(lateral>=(halfW+6)*Math.hypot(1,p.du))return null
   const section=span&&V>span.v1?sections[1]:sections[0]
-  if(V>=vLo&&V<=vHi)return laneSample(section.id,lateral,halfW,sectionY(section,V),[0,1])
+  if(V>=vLo&&V<=vHi){
+    let v=V,q=p
+    for(let i=0;i<3&&q.du!==0;i++){
+      v+=(q.du*(U-q.u)+V-v)/(1+q.du*q.du)
+      q=crossStation(cross,v)
+    }
+    const inv=1/Math.hypot(1,q.du)
+    return laneSample(section.id,Math.hypot(U-q.u,V-v),halfW,sectionY(section,v),[q.du*inv,inv])
+  }
   const atLower=V<vLo
   const rail=railAtU(atLower?cross.railLo:cross.railHi,U)
   const stopV=atLower?vLo:vHi, stopY=atLower?yLo:yHi
   const overshoot=atLower?rail.v-V:V-rail.v
+  // At a mouth the actual edge is the chord between two rail stations.
+  // When the curve lies inside that chord use the rendered edge, otherwise
+  // an analytic projection can leave a thin gap just inside the parent.
+  if(overshoot>0&&lateral<=halfW&&best.dist>best.halfW){
+    const parent=streets.get(atLower?cross.from:cross.to)
+    if(best.id===parent.id&&overshoot<parent.halfW)
+      return {...best,dist:parent.halfW-overshoot*best.tangent[0],roadY:rail.y,blendT:1}
+  }
   const dist=overshoot>0?Math.max(lateral,halfW+overshoot):lateral
   const y=mix(rail.y,stopY,Math.max(0,(V-rail.v)/(stopV-rail.v)))
   return laneSample(section.id,dist,halfW,y,[0,1])
@@ -431,7 +502,7 @@ function crossSample(cross,U,V){
 // Query roadbed and carriageway from the same plan as the streamed ribbons.
 export function roadAt(root,U,V){
   const ws=watershedAt(root,U,V)
-  const j=ws.j, k=ws.k
+  const j=ws.j
 
   let best={kind:'none',dist:Infinity,halfW:0,shoulderW:0,roadY:0,blendT:0,tangent:[1,0],isBridge:false,isUrban:false,id:null}
   const consider=cand=>{
@@ -440,12 +511,15 @@ export function roadAt(root,U,V){
     if(onRoad!==bestOnRoad?onRoad:cand.dist<best.dist)best=cand
   }
 
-  const dv=ws.v-SHELF_V
-  if(Math.abs(dv)<ROAD_QUERY_PAD){
-    const {nx,nv}=streetFrame(root,j,U)
-    const u=U-nx*dv*nv
+  if(Math.abs(ws.v-SHELF_V)<62&&Math.abs(V-streetV(root,j,U))<28){
+    let u=U,frame=streetFrame(root,j,u)
+    for(let i=0;i<3;i++){
+      u+=((U-u)*frame.tx+(V-frame.v)*frame.tz)*frame.tx
+      frame=streetFrame(root,j,u)
+    }
+    const {nx,nv}=frame
     const {halfW,isUrban}=trunkStyle(root,j,u)
-    const dist=Math.abs(dv)*nv
+    const dist=Math.hypot(U-u,V-frame.v)
     consider({
       kind:'trunk',dist,halfW,shoulderW:halfW+6.4,roadY:trunkShelfY(root,j,u),
       blendT:smooth(1-(dist-halfW-2.8)/3.6),
@@ -453,31 +527,35 @@ export function roadAt(root,U,V){
     })
   }
 
-  // 2. Guaranteed N-S Mountain-Pass Links at saddle stations U_s = gapSaddleU(root, kk, gRow).
+  // The route can cross a basin divide but stays within its rounded county
+  // address. Project the query onto the same centerline as the asphalt rails.
+  const k=Math.round(U/P)
   for(const gRow of (ws.v>=0?[j,j-1]:[j-1,j])){
-    for(let kk=k-1;kk<=k+1;kk++){
-      const us=gapSaddleU(root,kk,gRow)
-      const dNS=Math.abs(U-us)
-      if(dNS>=14)continue
-      const vLo=valleyAxisV(root,gRow,us)+SHELF_V
-      const vHi=valleyAxisV(root,gRow+1,us)+SHELF_V
-      if(V<vLo-8.0||V>vHi+8.0)continue
-      const sp=saddlePassY(root,j,us,V)
-      const dLo=V-vLo, dHi=vHi-V
-      // Fade strictly OUTSIDE [vLo, vHi] so blendT === 1.000 over every asphalt pixel!
-      const endFade=smooth((dLo+7.6)/3.6)*smooth((dHi+7.6)/3.6)
-      const jDist=Math.min(Math.abs(dLo),Math.abs(dHi))
-      const yNS=jDist<12?mix(trunkShelfY(root,j,U),sp.y,smooth(jDist/12)):sp.y
-      const latBlend=sp.isBridge?(dNS<=3.4?1:0):smooth(1-(dNS-6.0)/3.6)
-      consider({
-        kind:sp.isBridge?'bridge':'trunk',
-        dist:dNS,halfW:3.4,shoulderW:sp.isBridge?BRIDGE_SHOULDER:9.6,
-        roadY:yNS,
-        blendT:latBlend*endFade,
-        tangent:[0,1],isBridge:sp.isBridge,isUrban:false,
-        id:`trunk/ns/${kk}/${gRow}`,
-      })
+    const fromU=departureU(root,k,gRow), us=gapSaddleU(root,k,gRow)
+    if(U<Math.min(fromU,us)-PASS_REACH-15||U>Math.max(fromU,us)+PASS_REACH+15)continue
+    if(!passOpen(root,k,gRow))continue
+    const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V
+    const vHi=valleyAxisV(root,gRow+1,us)+SHELF_V
+    if(V<vLo-8||V>vHi+8)continue
+    let v=V, station=passStation(root,k,gRow,v)
+    if(Math.abs(U-station.u)>24)continue
+    for(let i=0;i<3&&station.du!==0;i++){
+      const {u,du}=station
+      v+=(du*(U-u)-(v-V))/(1+du*du)
+      station=passStation(root,k,gRow,v)
     }
+    const dNS=Math.hypot(U-station.u,V-v)
+    const sp=passProfile(root,gRow,fromU,us,v,vLo,vHi)
+    const endFade=smooth((V-vLo+7.6)/3.6)*smooth((vHi-V+7.6)/3.6)
+    const latBlend=sp.isBridge?(dNS<=3.4?1:0):smooth(1-(dNS-6)/3.6)
+    const inv=1/Math.hypot(1,station.du)
+    consider({
+      kind:sp.isBridge?'bridge':'trunk',
+      dist:dNS,halfW:3.4,shoulderW:sp.isBridge?BRIDGE_SHOULDER:9.6,
+      roadY:sp.y,blendT:latBlend*endFade,
+      tangent:[station.du*inv,inv],isBridge:sp.isBridge,isUrban:false,
+      id:`trunk/ns/${k}/${gRow}`,
+    })
   }
 
   if(ws.v>=MIN_URBAN_V-ROAD_QUERY_PAD&&ws.v<=MAX_URBAN_V+ROAD_QUERY_PAD){
@@ -487,9 +565,9 @@ export function roadAt(root,U,V){
       if(ws.d<MIN_BANK_V-ROAD_QUERY_PAD&&!plan.crossings.some(c=>c.bridge&&Math.abs(U-c.u)<BRIDGE_SHOULDER))return best
       const roads=urbanRoads(root,kk,j,plan)
       for(const street of roads.streets.values()){
-        if(street.main||Math.abs(ws.v-street.v)>=ROAD_QUERY_PAD)continue
-        const {nx,nv}=streetFrame(root,j,U)
-        const dv=ws.v-street.v
+        if(street.main||Math.abs(ws.v-street.v)>=ROAD_QUERY_PAD+16)continue
+        const {nx,nv,v}=streetFrame(root,j,U,street.v)
+        const dv=V-v
         const u=U-nx*dv*nv
         const outside=Math.max(street.start-u,u-street.end)*nv
         const lateral=Math.abs(dv)*nv
@@ -498,7 +576,7 @@ export function roadAt(root,U,V){
         consider(laneSample(street.id,dist,street.halfW,streetYAt(root,j,sampleU,street.v),[nv,-nx]))
       }
       for(const cross of roads.crossings){
-        const sample=crossSample(cross,U,V)
+        const sample=crossSample(cross,U,V,best,roads.streets)
         if(sample)consider(sample)
       }
     }
@@ -515,6 +593,7 @@ export function underBridgeClearY(root,U,V,bedY,ws){
       const us=gapSaddleU(root,kk,gRow)
       const dNS=Math.abs(U-us)
       if(dNS>=6.8)continue
+      if(!passOpen(root,kk,gRow))continue
       const prof=basinProfileAt(root,ws.k,ws.j,us)
       const deckY=bridgeProfileY(prof.stageY,BRIDGE_HALF)
       const latT=smooth(1-(dNS-3.8)/3.0)
@@ -526,7 +605,7 @@ export function underBridgeClearY(root,U,V,bedY,ws){
 
   const k=Math.round(U/P)
   if(ws.d>BRIDGE_REACH+BRIDGE_CLEAR_PAD+BRIDGE_CLEAR_FADE+2||
-    Math.abs(U-k*P)>MAX_URBAN_BRIDGE_U_OFFSET+BRIDGE_SHOULDER)return bedY
+    Math.abs(U-siteU(root,k,ws.j))>MAX_URBAN_BRIDGE_U_OFFSET+BRIDGE_SHOULDER)return bedY
   const cross=townPlan(root,k,ws.j).crossings.find(c=>c.bridge)
   if(!cross||Math.abs(U-cross.u)>=cross.halfW+BRIDGE_CLEAR_PAD+BRIDGE_CLEAR_FADE)return bedY
   const span=urbanBridge(root,k,ws.j,cross)

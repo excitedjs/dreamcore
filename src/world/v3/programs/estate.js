@@ -80,16 +80,14 @@ function emitUnitInheritanceDetails(building,slabX,slabZ){
 
 const COURT_FLOOR=.012, COURT_FOUNDATION=-2.35, PASSAGE=3.55
 
-function courtyardBounds({w,d,su=0,sv=0,faceU=0,faceV=1}){
-  // Tile ownership snaps each centre separately. Snap the common edge in
-  // survey coordinates, so both pads end on the same tick as well.
-  const edge=(center,axis,x)=>fromQ(axis*(toQ(center+axis*x+1e-8)-toQ(center)))
-  const xCenter=faceV?su:sv, xAxis=faceV||-faceU
-  const zCenter=faceU?su:sv, zAxis=faceU||faceV
-  return {
-    left:edge(xCenter,xAxis,-w/2),right:edge(xCenter,xAxis,w/2),
-    rear:edge(zCenter,zAxis,-d/2),front:edge(zCenter,zAxis,d/2),
-  }
+function courtyardCenter(lx,lz,yaw,{su=0,sv=0,faceU=0,faceV=1}){
+  // Streaming anchors each pad at its snapped survey centre. Restore the
+  // surveyed centre in the same frame for meshes and physics, so neighbouring
+  // pads share the original rectangular joins at any angle.
+  const du=su-fromQ(toQ(su)), dv=sv-fromQ(toQ(sv))
+  const x=faceV*du-faceU*dv, z=faceU*du+faceV*dv
+  const c=Math.cos(yaw), s=Math.sin(yaw)
+  return [lx+c*x+s*z,lz+c*z-s*x]
 }
 
 function courtBlock(proxy,x,y,z,w,h,d,color,mat,fx=0){
@@ -101,8 +99,8 @@ function courtyardGate(z,identity,plate,proxy){
   const pier=identity.material===M.brick?0x898d83:0x9a795f
   for(const x of [-2.17,2.17]){
     courtBlock(proxy,x,1.48,z,.66,2.96,.68,pier,M.brick,FX.wall)
+    courtBlock(proxy,x,.17,z,.75,.34,.74,0x79796e,M.stone)
     if(!proxy){
-      box(x,.17,z,.75,.34,.74,0x79796e,M.stone)
       box(x,2.93,z,.79,.15,.79,0x99988c,M.stone)
       box(x,3.08,z,.38,.17,.36,0xc9be9a,M.paint,FX.lamp,1.5)
       light(x,3.02,z-.16,.88)
@@ -572,21 +570,20 @@ function courtHouseholdWork(comp,spec,slabFront,identity,proxy){
 }
 
 function emitSharedCourtyard(lx,lz,comp,spec,yaw,proxy){
-  const {d,court}=comp
+  const {w,d,court}=comp
   const {building,family}=spec
   const identity=estateIdentity(family)
   const roofPattern=(court.index+(court.seed>>>27))%4
   const slabIdentity={...identity,roof:roofPattern===3?identity.roof:roofPattern}
   const slabZ=building.setback+(building.depth-d)*.5
   const slabFront=slabZ+building.depth*.5
-  const bounds=courtyardBounds(comp)
-  const {left,right,rear,front}=bounds
-  const laneStart=front-COURT_LANE, span=right-left, midX=(left+right)*.5
-  local(lx,comp.padY,lz,yaw,()=>{
-    // Matching pad edge and elevation keep the lane continuous across streamed owners.
-    flat(midX,COURT_FLOOR,(laneStart+rear)*.5,span,laneStart-rear,identity.court[2],M.paving,FX.wet)
-    flat(midX,COURT_FLOOR,(laneStart+front)*.5,span,COURT_LANE,0x85877e,M.stone,FX.wet)
-    if(!proxy)ground(midX,COURT_FLOOR,(rear+front)*.5,span,front-rear)
+  const front=d*.5, laneStart=front-COURT_LANE
+  const bounds={left:-w*.5,right:w*.5,rear:-front,front}
+  const [x,z]=courtyardCenter(lx,lz,yaw,comp)
+  local(x,comp.padY,z,yaw,()=>{
+    flat(0,COURT_FLOOR,-COURT_LANE*.5,w,d-COURT_LANE,identity.court[2],M.paving,FX.wet)
+    flat(0,COURT_FLOOR,(laneStart+front)*.5,w,COURT_LANE,0x85877e,M.stone,FX.wet)
+    if(!proxy)ground(0,COURT_FLOOR,0,w,d)
     courtyardBoundary(court,bounds,spec,identity,proxy)
     if(court.gate){
       for(const [z,h,width,depth] of [[.31,-.134,3.58,.62],[.91,-.28,3.82,.58]]){
@@ -598,7 +595,7 @@ function emitSharedCourtyard(lx,lz,comp,spec,yaw,proxy){
     flat(building.offset,COURT_FLOOR+.003,pathZ,3.55,laneStart-slabFront,0x91948a,M.stone)
     if(!proxy)seeded(spec.props.yardSeed,()=>{
       for(const s of [-1,1]){
-        const x=midX+s*span*.25,z=laneStart+.10
+        const x=s*w*.25,z=laneStart+.10
         flat(x,COURT_FLOOR+.003,z,1.18,.15,0x6d7168,M.iron)
         for(let i=-4;i<=4;i++)flat(x+i*.12,COURT_FLOOR+.004,z,.041,.094,0x4b4f47,M.plain)
         flat(x+s*.84,COURT_FLOOR+.003,z+.36,rand(.46,1.25),rand(.16,.32),0x6b7165,M.stone,FX.wet)

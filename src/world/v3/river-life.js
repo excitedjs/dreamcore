@@ -5,14 +5,17 @@ import {BASIN_PITCH,CELL_TICKS} from './limits.js'
 import {townPlan} from './plan.js'
 import {roadAt,underBridgeClearY} from './roads.js'
 import {child,pick,unit} from './seed.js'
+import {AXIS_REACH,siteU,valleyRow} from './sites.js'
 import {heightAt} from './terrain.js'
-import {basinProfileAt,valleyAxisV} from './watershed.js'
-import {padExtents} from './zoning.js'
+import {channelAxisV,watershedAt} from './watershed.js'
+import {padContains} from './zoning.js'
 
 const TIMBER=0x6f5941, DARK=0x544537, END=0x806a4d
 const BOAT_COLORS=[0x775039,0x535d4c,0x686151,0x76634e]
 const REED_COLORS=[0x6f8148,0x82894c,0x68723e,0x8c874e]
 const P=BASIN_PITCH
+// Includes the widest lake shore and the landward end of a landing.
+const BANK_REACH=64
 
 // Match the compiler's global 3 m lattice, unraised road subgrade and alternating diagonals.
 function bankSampler({root,frame}){
@@ -155,9 +158,19 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
   const {root,frame}=survey, {x0,x1,z0,z1,cx,cz}=bounds
   const [u0,v0]=frame.pointToSurvey(x0,z0).map(fromQ), [u1,v1]=frame.pointToSurvey(x1,z1).map(fromQ)
   const uLo=Math.min(u0,u1),uHi=Math.max(u0,u1),vLo=Math.min(v0,v1),vHi=Math.max(v0,v1)
-  const k=Math.round((uLo+uHi)/2/P),j=Math.round((vLo+vHi)/2/P)
-  if(uLo>k*P+213||uHi<k*P-366||vLo>j*P+79||vHi<j*P-79)return
+  const uMid=(uLo+uHi)*.5
+  const k=Math.round(uMid/P),j=valleyRow(root,uMid,(vLo+vHi)*.5)
+  if(vLo>j*P+AXIS_REACH+BANK_REACH||vHi<j*P-AXIS_REACH-BANK_REACH)return
+  const townU=siteU(root,k,j)
+  if(uLo>townU+213||uHi<townU-366)return
   const plan=townPlan(root,k,j)
+  const banks=[{side:-1,offset:plan.opposite},{side:1,offset:plan.bank}].flatMap(({side,offset})=>{
+    const street=plan.streets.find(s=>s.v===offset)
+    return street?[{side,street}]:[]
+  })
+  if(!banks.length)return
+  const hasBridge=Number.isFinite(plan.bridgeU)
+  const bridgeDistance=u=>hasBridge?Math.abs(u-plan.bridgeU):Infinity
   const sample=bankSampler(survey)
   const display=(u,v)=>frame.pointToDisplay(toQ(u),toQ(v))
   const inside=(u,v,margin=0)=>{
@@ -168,27 +181,24 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
   function open(u,v,clearance){
     const rd=roadAt(root,u,v)
     if(rd.kind!=='none'&&rd.dist<rd.halfW+clearance)return false
-    return !compoundsAll.some(c=>{
-      const [w,d]=padExtents(c)
-      return Math.abs(u-c.su)<w+clearance&&Math.abs(v-c.sv)<d+clearance
-    })
+    return !compoundsAll.some(c=>padContains(c,u,v,clearance))
   }
   const place=(u,v,y,yaw,fn)=>{
     const [x,z]=display(u,v)
     local(fromQ(x-cx),y,fromQ(z-cz),yaw+frame.turn*Math.PI/2,fn)
   }
   const county=countyNode(root,k,j), sites=[]
-  for(const side of [-1,1]){
-    const street=plan.streets.find(s=>s.v===(side===1?plan.bank:plan.opposite))
+  for(const {side,street} of banks){
     if(uLo>street.hi+10||uHi<street.lo-10)continue
     const bank=child(child(county,'sector','riverfront',side),'district','quay')
     function tryLanding(u,node,priority){
-      if(u<street.lo-5||u>street.hi+5||Math.abs(u-plan.bridgeU)<12||u<uLo-7||u>uHi+7)return
-      const axis=valleyAxisV(root,j,u), profile=basinProfileAt(root,Math.floor(u/P),j,u)
-      if(!inside(u,axis+side*(profile.halfW+1.15)))return
-      const slope=(valleyAxisV(root,j,u+5)-valleyAxisV(root,j,u-5))/10
+      if(u<street.lo-5||u>street.hi+5||bridgeDistance(u)<12||u<uLo-7||u>uHi+7)return
+      const axis=channelAxisV(root,j,u)
+      const {halfW}=watershedAt(root,u,axis)
+      if(!inside(u,axis+side*(halfW+1.15)))return
+      const slope=(channelAxisV(root,j,u+5)-channelAxisV(root,j,u-5))/10
       const yaw=Math.atan2(side*slope,-side), sin=Math.sin(yaw), cos=Math.cos(yaw)
-      const waterReach=Math.min(3.9,profile.halfW*.60)
+      const waterReach=Math.min(3.9,halfW*.60)
       const entry=unit(node,'shore')
       if(landing(6.8+1.9*entry,.27,.25))return
       landing(5.0+.38*entry,.155,.115)
@@ -197,7 +207,7 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
       // visual deck or its support across independently streamed tiles.
       function landing(entrance,freeboard,minEntry){
         const length=(entrance+waterReach)*Math.hypot(1,slope), width=1.56+.36*unit(node,'landingWidth')
-        const v=axis+side*(profile.halfW+(entrance-waterReach)/2)
+        const v=axis+side*(halfW+(entrance-waterReach)/2)
         if(!inside(u,v))return
         const fromLocal=(x,z)=>[u+x*cos+z*sin,v-x*sin+z*cos]
         const hz=length/2, hw=width/2
@@ -227,14 +237,14 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
         return true
       }
     }
-    for(const sign of [-1,1]){
+    if(hasBridge)for(const sign of [-1,1]){
       const node=child(bank,'compound','bridgeLanding',sign)
       tryLanding(plan.bridgeU+sign*(19+unit(node,'offBridge')*12),node,.95+unit(node,'priority')*.05)
     }
     for(let i=Math.floor((uLo-14)/42);i<=Math.floor((uHi+14)/42);i++){
       const node=child(bank,'compound','landing',i)
       const u=i*42+9+24*unit(node,'site')
-      if(Math.abs(u-plan.bridgeU)>36&&unit(node,'chance')<.69)tryLanding(u,node,unit(node,'priority'))
+      if(bridgeDistance(u)>36&&unit(node,'chance')<.69)tryLanding(u,node,unit(node,'priority'))
     }
   }
   sites.sort((a,b)=>Number(!!b.boat)-Number(!!a.boat)||b.priority-a.priority)
@@ -250,14 +260,14 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
   })
 
   let clumps=0
-  for(const side of [-1,1]){
-    const street=plan.streets.find(s=>s.v===(side===1?plan.bank:plan.opposite))
+  for(const {side,street} of banks){
     const bank=child(child(county,'sector','riverfront',side),'district','reeds')
     for(let i=Math.floor(uLo/7);i<=Math.floor(uHi/7);i++){
       const node=child(bank,'detail','reed',i), u=i*7+.35+6.3*unit(node,'along')
-      if(clumps>=(full?13:6)||u<street.lo-12||u>street.hi+12||Math.abs(u-plan.bridgeU)<8||unit(node,'patch')<.24)continue
-      const {halfW}=basinProfileAt(root,Math.floor(u/P),j,u)
-      const v=valleyAxisV(root,j,u)+side*(halfW-1.3+unit(node,'across')*5.8)
+      if(clumps>=(full?13:6)||u<street.lo-12||u>street.hi+12||bridgeDistance(u)<8||unit(node,'patch')<.24)continue
+      const axis=channelAxisV(root,j,u)
+      const {halfW}=watershedAt(root,u,axis)
+      const v=axis+side*(halfW-1.3+unit(node,'across')*5.8)
       if(!inside(u,v,.40)||!open(u,v,1.3))continue
       if(landings.some(site=>Math.abs(u-site.u)<(site.boat?6.1:2.0)&&Math.abs(v-site.v)<site.length*.60))continue
       const {bed,stage}=sample(u,v)

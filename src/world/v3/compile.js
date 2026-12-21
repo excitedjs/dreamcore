@@ -17,15 +17,16 @@ import {toQ,fromQ} from './frame.js'
 import {clipConvexPolyToTile,clipSegment3DToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
 import {packSupport,createSupportSampler,transferListOf} from './support.js'
 import {createSurvey} from './county.js'
-import {valleyAxisV} from './watershed.js'
+import {streetV} from './alignment.js'
 import {heightAt} from './terrain.js'
 import {smooth,mix} from './geology.js'
 import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
-import {compoundsInBounds,isUrbanPavedAt} from './zoning.js'
+import {compoundsInBounds,isUrbanPavedAt,padExtents} from './zoning.js'
 import {createFarmland} from './farmland.js'
 import {emitRiverLife} from './river-life.js'
 import {ecologyInBounds} from './ecology.js'
 import {buildCompoundSpec} from './programs/spec.js'
+import {emitInfill} from './programs/infill.js'
 import {emitEstateCompound} from './programs/estate.js'
 import {emitCommerceCompound,commerceShopLayouts,rearBuildings} from './programs/commerce.js'
 import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
@@ -233,7 +234,8 @@ function emitProxyTree(lx,y,lz,tr){
 // & Seed 28 cinema landing!) while keeping proxy tiles themselves 100% physics-free (0 collision, 0 levels, 0 lights)!
 function extractCompoundPhysics(comp,spec,yawDisplay){
   begin({diagnostics:false})
-  if(spec.kind==='estate')emitEstateCompound(0,0,comp,spec,yawDisplay,false)
+  if(spec.kind==='infill')emitInfill(0,0,comp,spec,yawDisplay,false)
+  else if(spec.kind==='estate')emitEstateCompound(0,0,comp,spec,yawDisplay,false)
   else if(spec.kind==='commerce'||spec.kind==='market'||spec.kind==='civicShop')emitCommerceCompound(0,0,comp,spec,yawDisplay,false)
   else emitCivicCompound(0,0,comp,spec,yawDisplay,false)
   const built=finish()
@@ -363,7 +365,7 @@ export function compileV3Tile(survey,i,j,full=true){
       const geo=c.h.geo, ws=c.h.ws
       const exposure=clamp(smooth((grad-0.25)/0.35)*0.65+smooth(curv*35)*0.35+c.h.tRange*0.2*geo.hardness,0,1)
       const soilDepth=clamp((1.15-0.85*exposure)*(1-0.4*geo.hardness)+(c.h.wet?0.3:0),0.05,1.8)
-      const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.d/90)-0.3*exposure-0.25*smooth(grad/0.5),0,1)
+      const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.channelD/90)-0.3*exposure-0.25*smooth(grad/0.5),0,1)
       const clearedBedY=underBridgeClearY(root,c.u,c.v,c.h.bedY,ws)
       const base={
         bedY:clearedBedY,stageY:c.h.stageY,wet:c.h.wet,floodY:c.h.floodY,
@@ -442,7 +444,7 @@ export function compileV3Tile(survey,i,j,full=true){
   for(const comp of ownedCompounds){
     const spec=buildCompoundSpec(comp)
     compoundSpecs.set(comp.id,spec)
-    if(proxy&&!comp.large&&!comp.court)proxyPropMap.set(comp.id,extractProxyPropSolids(comp,spec))
+    if(proxy&&!comp.large&&!comp.court&&comp.kind!=='infill')proxyPropMap.set(comp.id,extractProxyPropSolids(comp,spec))
   }
 
   // 3. Emit geometry via geometry.js + collect exact structural support triangles.
@@ -795,7 +797,9 @@ export function compileV3Tile(survey,i,j,full=true){
     const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
     const yawDisplay=Math.atan2(fx,fz)
     const spec=compoundSpecs.get(comp.id)??buildCompoundSpec(comp)
-    if(spec.kind==='estate'){
+    if(spec.kind==='infill'){
+      emitInfill(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
+    }else if(spec.kind==='estate'){
       emitEstateCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
     }else if(spec.kind==='commerce'||spec.kind==='market'||spec.kind==='civicShop'){
       emitCommerceCompound(comp.lx,comp.lz,comp,spec,yawDisplay,proxy)
@@ -857,7 +861,7 @@ export function compileV3Tile(survey,i,j,full=true){
   const frameAngle=frame.turn*Math.PI*0.5
   for(const comp of ownedCompounds){
     const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
-    const mType=comp.kind==='estate'?'house':
+    const mType=comp.kind==='estate'||comp.use==='home'?'house':
       comp.kind==='park'?'parkPavilion':
       comp.kind==='factory'?'textileMill':
       comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'||comp.kind==='civicShop'?comp.kind:'highStreet'
@@ -1019,7 +1023,7 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   }
 
   // Always emit home county seat crossing when inside window (guaranteed dry on E-W trunk!).
-  const seatV=valleyAxisV(root,0,home.seatU)+SHELF_V
+  const seatV=streetV(root,0,home.seatU,SHELF_V)
   // Keep Home on the crossing, but look across one of its actual corners.
   const du=pick(home.node,[-23,-18,17,21],'viewAlong')
   const dv=pick(home.node,[-11,-7,8,12],'viewAcross')
@@ -1030,7 +1034,7 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   const yards=new Map()
   for(const {x,z,compounds} of fullEntries){
     for(const c of compounds){
-      if(c.kind==='hamlet')continue
+      if(c.kind==='hamlet'||c.kind==='infill')continue
       const wx=x+c.lx, wz=z+c.lz
       if(Math.max(Math.abs(wx),Math.abs(wz))>70)continue
       const spec=buildCompoundSpec(c)
@@ -1178,7 +1182,7 @@ export class V3WindowBuilder{
       const ti=Math.floor(dxQ/TILE_TICKS), tj=Math.floor(dzQ/TILE_TICKS)
       if(fullTiles.has(`${ti},${tj}`))continue // Owned by an active full tile -> real colliders & levels already emitted!
       const wx=fromQ(dxQ-originXQ), wz=fromQ(dzQ-originZQ)
-      if(Math.max(Math.abs(wx),Math.abs(wz))>nearRing*blockSize+Math.max(comp.w,comp.d)*0.5+2)continue
+      if(Math.max(Math.abs(wx),Math.abs(wz))>nearRing*blockSize+Math.max(...padExtents(comp))+2)continue
       let phys=this.proxyPhysicsCache.get(comp.id)
       if(phys){
         // Refresh LRU recency on hit!

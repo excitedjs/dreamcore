@@ -6,10 +6,10 @@
 import {local,seeded,lod,box,flat,quad,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
 import {child,unit,bits} from './seed.js'
 import {toQ,fromQ} from './frame.js'
-import {valleyAxisV} from './watershed.js'
-import {roadAt,finishedHeightAt,SHELF_V,BACK_V} from './roads.js'
+import {streetV,streetFrame} from './alignment.js'
+import {roadAt,roadRibbonsInBounds,finishedHeightAt,SHELF_V,BACK_V} from './roads.js'
 import {townPlan} from './plan.js'
-import {compoundsInBounds} from './zoning.js'
+import {compoundsInBounds,padContains} from './zoning.js'
 import {lamp,pole,bench,tuft} from '../props.js'
 import {busStop} from '../districts/street-furniture.js'
 import {BASIN_PITCH} from './limits.js'
@@ -200,7 +200,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
   // Check whether a sidewalk coordinate (u, v) falls inside ANY compound entrance / landmark sightline corridor!
   const blocksSightlineIn=(u,v,list)=>{
     for(const c of list){
-      if(c.court&&!c.court.gate)continue
+      if(c.kind==='infill'||c.court&&!c.court.gate)continue
       const fu=c.faceU??0, fv=c.faceV??(fu?0:1)
       const du=u-c.su,dv=v-c.sv
       const along=du*fv-dv*fu, forward=du*fu+dv*fv
@@ -209,11 +209,32 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     return false
   }
 
+  // Test the actual horizontal footprint against each oriented pad. The
+  // reservation radius below is spacing, not the physical prop size.
+  const clearOfPads=(u,v,list,shape)=>{
+    if(typeof shape==='number')return !list.some(c=>padContains(c,u,v,shape))
+    const {tx,tz,along,across}=shape, nx=-tz,nv=tx
+    const radius=Math.hypot(along,across)
+    for(const c of list){
+      if(!padContains(c,u,v,radius))continue
+      const fu=c.faceU??0,fv=c.faceV??1, dx=u-c.su,dv=v-c.sv
+      const axes=[[fv,-fu],[fu,fv],[tx,tz],[nx,nv]]
+      if(axes.every(([au,av])=>{
+        const distance=Math.abs(dx*au+dv*av)
+        const fixture=along*Math.abs(tx*au+tz*av)+across*Math.abs(nx*au+nv*av)
+        const pad=c.w*.5*Math.abs(fv*au-fu*av)+c.d*.5*Math.abs(fu*au+fv*av)
+        return distance<fixture+pad
+      }))return false
+    }
+    return true
+  }
+
   // Reserve a non-overlapping sidewalk furniture spot strictly clear of ALL carriageways, entrances & neighboring furniture!
-  const tryReserve=(u,v,rad=1.5)=>{
+  const tryReserve=(u,v,rad=1.5,shape=.25)=>{
     const rd=roadAt(root,u,v)
     if(rd.kind!=='none'&&rd.dist<rd.halfW+0.75)return false
     if(blocksSightlineIn(u,v,nearCompounds))return false
+    if(!clearOfPads(u,v,nearCompounds,shape))return false
     for(const [ru,rv,rr] of reserved){
       if(Math.hypot(u-ru,v-rv)<rad+rr)return false
     }
@@ -221,31 +242,46 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     return true
   }
 
-  // Exact curved E-W centerline & normal at ANY longitude u on valley row j (never drifts onto curved asphalt!).
-  const ewFrame=(j,u,offsetV)=>{
-    const v=valleyAxisV(root,j,u)+offsetV
-    const dAxis=(valleyAxisV(root,j,u+6)-valleyAxisV(root,j,u-6))/12
-    const inv=1/Math.hypot(1,dAxis)
-    return {u,v,nx:-dAxis*inv,nv:inv,tx:inv,tz:dAxis*inv}
+  // Interpolate the same stations and normals used by a rendered cross road.
+  // V is monotone on these ribbons, so the global V-grid remains tile-stable.
+  const crossFrame=(rib,v)=>{
+    const pts=rib.pts
+    for(let i=1;i<pts.length;i++){
+      const a=pts[i-1],b=pts[i]
+      if(v<Math.min(a.v,b.v)-1e-8||v>Math.max(a.v,b.v)+1e-8||Math.abs(b.v-a.v)<1e-8)continue
+      const t=(v-a.v)/(b.v-a.v),du=b.u-a.u,dv=b.v-a.v
+      let nx=(a.nx??1)*(1-t)+(b.nx??1)*t,nv=(a.nv??0)*(1-t)+(b.nv??0)*t
+      const norm=Math.hypot(nx,nv)
+      if(norm<1e-8)return null
+      nx/=norm;nv/=norm
+      let tx=-nv,tz=nx
+      if(tx*du+tz*dv<0){tx=-tx;tz=-tz}
+      const aW=a.halfW??2.8,bW=b.halfW??aW
+      return {u:a.u+(b.u-a.u)*t,v,nx,nv,tx,tz,halfW:aW+(bW-aW)*t}
+    }
+    return null
   }
+  const ewFrame=(j,u,offsetV)=>streetFrame(root,j,u,offsetV)
 
   for(const rib of ribbons){
     if(rib.axis==='cross'&&rib.pts.length>=2){
       const first=rib.pts[0], last=rib.pts[rib.pts.length-1]
-      const lo=Math.min(first.v,last.v), hi=Math.max(first.v,last.v), u=first.u
-      const pitYaw=Math.atan2(...frame.vecToDisplay(0,1))
+      const lo=Math.min(first.v,last.v), hi=Math.max(first.v,last.v)
       for(let n=Math.ceil((lo+3)/22);n*22<hi-3;n++){
         const v=n*22
         // Require the same cross street on both sides of the station, so a
         // tree never occupies an intersection or the end of the road.
-        if(roadAt(root,u,v-6).id!==rib.id||roadAt(root,u,v+6).id!==rib.id)continue
-        const node=child(streetNode,'crossTree',Math.round(u*1024),n)
+        const ef=crossFrame(rib,v),before=crossFrame(rib,v-6),after=crossFrame(rib,v+6)
+        if(!ef||!before||!after||roadAt(root,before.u,before.v).id!==rib.id||roadAt(root,after.u,after.v).id!==rib.id)continue
+        const node=child(streetNode,'crossTree',Math.round((rib.cross?.u??first.u)*1024),n)
         const side=bits(node,'side',0)%2?1:-1
-        const tu=u+side*((first.halfW??2.8)+TREE_CURB_OFFSET)
-        const o=ownsPt(tu,v)
-        if(!o||!tryReserve(tu,v,1.35))continue
+        const tu=ef.u+side*ef.nx*((ef.halfW??2.8)+TREE_CURB_OFFSET)
+        const tv=ef.v+side*ef.nv*((ef.halfW??2.8)+TREE_CURB_OFFSET)
+        const o=ownsPt(tu,tv)
+        if(!o||!tryReserve(tu,tv,1.35,{tx:ef.tx,tz:ef.tz,along:PIT_WIDTH/2,across:PIT_WIDTH/2}))continue
+        const pitYaw=Math.atan2(...frame.vecToDisplay(ef.tx,ef.tz))
         const species=['plane','camphor','pagoda'][bits(node,'species',0)%3]
-        emitOrganicTree(o.lx,finishedHeightAt(root,tu,v)-0.02,o.lz,node.a,full,{whitewash:true,species,pitYaw})
+        emitOrganicTree(o.lx,finishedHeightAt(root,tu,tv)-0.02,o.lz,node.a,full,{whitewash:true,species,pitYaw})
       }
       continue
     }
@@ -262,7 +298,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       // extents need not coincide with the older county core radius.
       if(isBack)return true
       const main=townPlan(root,Math.round(u/P),rowJ).streets.find(s=>s.v===SHELF_V)
-      return !!main&&u>=main.lo&&u<=main.hi
+      return !!main&&main.hi>main.lo&&u>=main.lo&&u<=main.hi
     }
     const nearJunc=(u,side)=>{
       if(!rib.juncs)return false
@@ -277,23 +313,24 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     // Deterministically shifts any pole that falls inside a compound entrance / landmark sightline corridor!
     if(isEW){
       const p0=Math.floor((uMinRib-30)/30), p1=Math.ceil((uMaxRib+30)/30)
-      const vMidEW=valleyAxisV(root,rowJ,(uMinRib+uMaxRib)*0.5)+SHELF_V
+      const poleVs=rib.pts.map(pt=>pt.v)
+      poleVs.push(streetV(root,rowJ,p0*30-28,SHELF_V),streetV(root,rowJ,p1*30+28,SHELF_V))
       // Query compounds ONCE for the entire pole span (deterministically identical across adjacent tiles!)
-      const poleCompounds=compoundsInBounds(root,p0*30-28,p1*30+28,vMidEW-48,vMidEW+48)
+      const poleCompounds=compoundsInBounds(root,p0*30-28,p1*30+28,Math.min(...poleVs)-48,Math.max(...poleVs)+48)
       const poles=[]
       for(let pIdx=p0;pIdx<=p1;pIdx++){
         let u=pIdx*30
         if(!isUrbanAt(u)||nearJunc(u,-1))continue
         let ef=ewFrame(rowJ,u,SHELF_V)
         let pu=ef.u-ef.nx*(4.2+1.02), pv=ef.v-ef.nv*(4.2+1.02)
-        if(blocksSightlineIn(pu,pv,poleCompounds)){
+        if(blocksSightlineIn(pu,pv,poleCompounds)||!clearOfPads(pu,pv,poleCompounds,.20)){
           let shifted=false
           for(const off of [5.8,-5.8,8.5,-8.5]){
             const u2=u+off
             if(!isUrbanAt(u2)||nearJunc(u2,-1))continue
             const ef2=ewFrame(rowJ,u2,SHELF_V)
             const pu2=ef2.u-ef2.nx*(4.2+1.02), pv2=ef2.v-ef2.nv*(4.2+1.02)
-            if(!blocksSightlineIn(pu2,pv2,poleCompounds)){u=u2;ef=ef2;pu=pu2;pv=pv2;shifted=true;break}
+            if(!blocksSightlineIn(pu2,pv2,poleCompounds)&&clearOfPads(pu2,pv2,poleCompounds,.20)){u=u2;ef=ef2;pu=pu2;pv=pv2;shifted=true;break}
           }
           if(!shifted)continue
         }
@@ -364,7 +401,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
             if(rd.kind!=='none'&&rd.dist<rd.halfW+0.75)continue
             if(blocksSightlineIn(tU,tv,nearCompounds))continue
             const o=ownsPt(tU,tv)
-            if(!tryReserve(tU,tv,1.6))continue
+            if(!tryReserve(tU,tv,1.6,{tx:ef.tx,tz:ef.tz,along:.23,across:.23}))continue
             if(o)tlSpots.push({tU,tv,o,ef,side})
             break
           }
@@ -381,19 +418,19 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       if(!nearJunc(u,lampSide)){
         const lu=ef.u+lampSide*ef.nx*(hw+0.92), lv=ef.v+lampSide*ef.nv*(hw+0.92)
         const o=ownsPt(lu,lv)
-        if(o&&tryReserve(lu,lv,1.4))lampSpots.push({sIdx,lu,lv,o,ef,lampSide})
+        if(o&&tryReserve(lu,lv,1.4,.20))lampSpots.push({sIdx,lu,lv,o,ef,lampSide})
       }
       const dNode=child(streetNode,'curb',rowJ,sIdx,isEW?0:Math.round(offsetV*1024))
       if(isEW&&Math.abs(sIdx)%4===2&&u-5>=uMinRib+1&&!nearJunc(u-5,-1)){
         const efB=ewFrame(rowJ,u-5,SHELF_V)
         const bu=efB.u-efB.nx*(hw+1.05), bv=efB.v-efB.nv*(hw+1.05)
         const o=ownsPt(bu,bv)
-        if(o&&tryReserve(bu,bv,2.2))busSpots.push({dNode,bu,bv,o,efB})
+        if(o&&tryReserve(bu,bv,2.2,{tx:efB.tx,tz:efB.tz,along:3.36,across:1.04}))busSpots.push({dNode,bu,bv,o,efB})
       }else if(unit(dNode,'bench',0)<0.36&&u+5<=uMaxRib-1&&!nearJunc(u+5,-1)){
         const efB=ewFrame(rowJ,u+5,offsetV)
         const bu=efB.u-efB.nx*(hw+0.95), bv=efB.v-efB.nv*(hw+0.95)
         const o=ownsPt(bu,bv)
-        if(o&&tryReserve(bu,bv,1.4))benchSpots.push({dNode,bu,bv,o,efB})
+        if(o&&tryReserve(bu,bv,1.4,{tx:efB.tx,tz:efB.tz,along:1.04,across:.32}))benchSpots.push({dNode,bu,bv,o,efB})
       }
     }
 
@@ -411,7 +448,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         if(nearJunc(u,side))continue
         const tu=ef.u+side*ef.nx*(hw+TREE_CURB_OFFSET), tv=ef.v+side*ef.nv*(hw+TREE_CURB_OFFSET)
         const o=ownsPt(tu,tv)
-        if(!o||!tryReserve(tu,tv,1.35))continue
+        if(!o||!tryReserve(tu,tv,1.35,{tx:ef.tx,tz:ef.tz,along:PIT_WIDTH/2,across:PIT_WIDTH/2}))continue
         const ty=finishedHeightAt(root,tu,tv)
         const tNode=child(streetNode,'stree',rowJ,tIdx,side>0?1:0,isEW?0:Math.round(offsetV*1024))
         const species=['plane','camphor','pagoda'][bits(tNode,'species',0)%3]
@@ -480,21 +517,71 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
           if(seenMouths.has(mouthKey))continue
           seenMouths.add(mouthKey)
           const v=center.v+s*(hw+3.15)
+          let approach=null,approachRib=null,best=Infinity
+          for(const crossRib of ribbons){
+            if(crossRib.axis!=='cross'||crossRib.pts.length<2)continue
+            if(jn.crossId&&crossRib.id!==jn.crossId&&!crossRib.id.startsWith(jn.crossId+'/'))continue
+            const cf=crossFrame(crossRib,v)
+            if(!cf)continue
+            const dist=Math.abs(cf.u-jn.u)
+            if(dist<best&&dist<5&&roadAt(root,cf.u,cf.v).id===crossRib.id){best=dist;approach=cf;approachRib=crossRib}
+          }
+          // A caller may supply only the main ribbon. Recover the same local
+          // ribbon geometry so its tapered mouth normal also matches the paint.
+          if(!approach){
+            const localRibbons=roadRibbonsInBounds(root,jn.u-8,jn.u+8,v-8,v+8).ribbons
+            for(const crossRib of localRibbons){
+              if(crossRib.axis!=='cross'||crossRib.pts.length<2)continue
+              if(jn.crossId&&crossRib.id!==jn.crossId&&!crossRib.id.startsWith(jn.crossId+'/'))continue
+              const cf=crossFrame(crossRib,v)
+              if(!cf)continue
+              const dist=Math.abs(cf.u-jn.u)
+              if(dist<best&&dist<5&&roadAt(root,cf.u,cf.v).id===crossRib.id){best=dist;approach=cf;approachRib=crossRib}
+            }
+          }
+          // Partial synthetic plans can lack that ribbon altogether.
+          if(!approach){
+            let cu=jn.u,rd=roadAt(root,cu,v)
+            const match=r=>r.id?.startsWith('urban/cross/')&&(!jn.crossId||r.id===jn.crossId||r.id.startsWith(jn.crossId+'/'))
+            const matches=match(rd)
+            if(matches&&rd.tangent){
+              for(let iteration=0;iteration<3&&rd.dist>1e-5;iteration++){
+                const left=roadAt(root,cu-.05,v),right=roadAt(root,cu+.05,v)
+                if(!match(left)||!match(right))break
+                const direction=left.dist<right.dist?-1:1
+                const next=cu+direction*rd.dist/Math.max(.25,Math.abs(rd.tangent[1]))
+                const sample=roadAt(root,next,v)
+                if(!match(sample)||sample.dist>=rd.dist)break
+                cu=next;rd=sample
+              }
+              let [tx,tz]=rd.tangent
+              const length=Math.hypot(tx,tz)
+              if(length>1e-8){
+                tx/=length;tz/=length
+                if(tz<0){tx=-tx;tz=-tz}
+                approach={u:cu,v,nx:tz,nv:-tx,tx,tz}
+                approachRib={id:rd.id}
+              }
+            }
+          }
+          if(!approach)continue
           for(let i=-4;i<=4;i++){
-            const u=jn.u+i*0.55
-            const origin=ownsPt(u,v)
+            const u=approach.u+approach.nx*i*.55, pv0=approach.v+approach.nv*i*.55
+            const origin=ownsPt(u,pv0)
             if(!origin)continue
-            const a=roadAt(root,u,v-1.05), b=roadAt(root,u,v+1.05)
-            if(!a.id?.startsWith('urban/cross/')||a.id!==b.id||a.dist>a.halfW-0.22||b.dist>b.halfW-0.22)continue
-            const [tx,tz]=frame.vecToDisplay(0,1)
+            const a=roadAt(root,u-approach.tx*1.05,pv0-approach.tz*1.05)
+            const b=roadAt(root,u+approach.tx*1.05,pv0+approach.tz*1.05)
+            if(a.id!==approachRib.id||a.id!==b.id||a.dist>a.halfW-0.22||b.dist>b.halfW-0.22)continue
+            const [tx,tz]=frame.vecToDisplay(approach.tx,approach.tz)
             for(const part of (full?[-1,0,1]:[0])){
-              const pv=v+part*0.7, o=part===0?origin:tilePoint(u,pv,false)
-              const y=finishedHeightAt(root,u,pv)+0.025
+              const pu=u+approach.tx*part*.7,pv=pv0+approach.tz*part*.7
+              const o=part===0?origin:tilePoint(pu,pv,false)
+              const y=finishedHeightAt(root,pu,pv)+0.025
               local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
                 if(full)flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint)
                 else{
-                  const top=finishedHeightAt(root,u,pv+1.05)+0.025-y
-                  const bottom=finishedHeightAt(root,u,pv-1.05)+0.025-y
+                  const top=finishedHeightAt(root,pu+approach.tx*1.05,pv+approach.tz*1.05)+0.025-y
+                  const bottom=finishedHeightAt(root,pu-approach.tx*1.05,pv-approach.tz*1.05)+0.025-y
                   quad([-0.19,top,1.05],[0.19,top,1.05],[0.19,bottom,-1.05],[-0.19,bottom,-1.05],0xd4d0bb,M.paint)
                 }
               })
@@ -580,7 +667,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       if(unit(dNode,'tuft',0)<0.55&&!nearJunc(u,dSide)){
         const tu=ef.u+dSide*ef.nx*(hw+1.22), tv=ef.v+dSide*ef.nv*(hw+1.22)
         const oT=ownsPt(tu,tv)
-        if(oT)tuft(oT.lx,finishedHeightAt(root,tu,tv)+0.01,oT.lz,0.42,dNode.a)
+        if(oT&&!blocksSightlineIn(tu,tv,nearCompounds)&&clearOfPads(tu,tv,nearCompounds,.42))tuft(oT.lx,finishedHeightAt(root,tu,tv)+0.01,oT.lz,0.42,dNode.a)
       }
     }
   }

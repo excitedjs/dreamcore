@@ -4,7 +4,7 @@
 in vec2 vUV;
 uniform sampler2D uImage,uPrevious,uDepth,uMain;
 uniform mat4 uReproject;
-uniform float uHistory;
+uniform float uHistory,uHistoryDepth;
 out vec4 frag;
 vec3 yCoCg(vec3 a){return vec3(dot(a,vec3(.25,.5,.25)),.5*(a.r-a.b),.5*a.g-.25*(a.r+a.b));}
 vec3 rgb(vec3 a){return vec3(a.x+a.y-a.z,a.x+a.z,a.x-a.y-a.z);}
@@ -18,8 +18,8 @@ void main(){
     frag=now;return;
   }
   vec4 previous=textureLod(uPrevious,uv,0.);
-  float z=exp2(now.a/.111)-1.;
-  float expected=log2(1.+z*clip.w)*.111;
+  float z=exp2(now.a/uHistoryDepth)-1.;
+  float expected=log2(1.+z*clip.w)*uHistoryDepth;
   float dz=abs(previous.a-expected);
   float confidence=1.-smoothstep(.004,.017,dz);
   vec2 px=1./uSize;

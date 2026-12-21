@@ -422,6 +422,17 @@ void main(){
     if(fx!=7)micro*=1.-.51*weight*(1.-contact);
   }
   color+=lit*(.61+.34*corner);
+  // Continue the same rock and vegetation across the proxy boundary.
+  // Mix in the regional slope material on nearby high ground as well.
+  if(uTerrainHorizon>.5){
+    float edge=smoothstep(uDistrict.z-48.,uDistrict.z-2.,max(abs(p.x),abs(p.z)));
+    if(fx==7&&edge>0.)color=mix(color,regionalWater(V),edge);
+    if((mat==4||mat==8)&&face.y>.28){
+      float slope=smoothstep(17.,41.,p.y)*smoothstep(.15,.39,length(face.xz));
+      float weight=max(edge,.76*slope);
+      if(weight>0.)color=mix(color,regionalGround(p,face,dx,dy,shadow),weight);
+    }
+  }
   // Analytic occlusion below small objects. The narrow core darkens the
   // point of contact, the wider penumbra fades across adjacent stones.
   if(path&&dist<6.75&&face.y>.65&&uContactCount>0){

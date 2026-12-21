@@ -2,11 +2,11 @@
 // Selects county archetype, name, dry-shelf town seat, portals, and world survey frame.
 import {child,unit,pick,bits} from './seed.js'
 import {toQ,createFrame} from './frame.js'
-import {BASIN_PITCH} from './limits.js'
-import {basinNode,valleyAxisV,basinProfileAt,gapSaddleU} from './watershed.js'
+import {streetV} from './alignment.js'
+import {siteU} from './sites.js'
+import {basinNode,basinProfileAt,gapSaddleU,departureU} from './watershed.js'
 import {slopeAt} from './terrain.js'
 
-const P=BASIN_PITCH // 1152 m
 
 const ARCHETYPES=Object.freeze([
   'riverTrade',   // 河埠商贸
@@ -37,10 +37,10 @@ export function countyPlan(root,k,j){
   const quarterTurn=bits(cn,'turn',0)&3
   const eraYear=1982+Math.floor(unit(cn,'era',0)*16) // 1982..1997 primary build cohort
 
-  // Guaranteed dry-shelf anchor at U = k*P, V = C_j(k*P) + 120 (RFC §3.2).
+  // Start surveying at the actual site on this valley's dry shelf.
   // Bank blend ends <= 68 m, range begins >= 208 m -> v in [76, 196] is guaranteed dry low-gradient alluvium!
-  const fallbackU=k*P
-  const fallbackV=valleyAxisV(root,j,fallbackU)+120
+  const fallbackU=siteU(root,k,j)
+  const fallbackV=streetV(root,j,fallbackU)
 
   // Sites lie on the trunk, leaving space east of town for both pass roads.
   let best={u:fallbackU,v:fallbackV,score:Infinity,sample:slopeAt(root,fallbackU,fallbackV),isFallback:true}
@@ -52,8 +52,8 @@ export function countyPlan(root,k,j){
     const penalty=Math.abs(du)*0.002+idx*0.0001
     if(surveyed.has(du)||penalty>=best.score)continue
     surveyed.add(du)
-    const u=k*P+du
-    const v=valleyAxisV(root,j,u)+120
+    const u=fallbackU+du
+    const v=streetV(root,j,u)
     const s=idx===0?best.sample:slopeAt(root,u,v)
     if(s.wet||s.bedY<s.floodY+0.65||s.grad12>0.09||s.grad12*100+penalty>=best.score)continue
     // Verify 4 surrounding 36 m corners are dry and gentle.
@@ -70,7 +70,7 @@ export function countyPlan(root,k,j){
 
   const prof=basinProfileAt(root,k,j,best.u)
   const saddleNorthU=gapSaddleU(root,k,j-1)
-  const saddleSouthU=gapSaddleU(root,k,j)
+  const saddleSouthU=departureU(root,k,j)
   const seatUQ=toQ(best.u), seatVQ=toQ(best.v)
 
   const plan=Object.freeze({

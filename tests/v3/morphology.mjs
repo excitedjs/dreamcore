@@ -14,12 +14,18 @@ const api=await loadSurvey()
 const small=Array.from({length:64},(_,i)=>i)
 const seeds=[...small,731,1998,2025,5435,12345,4294967295]
 const failures=[],signatures=new Set(),allKinds=new Set()
-let legacyCore=0,v3Core=0
+let legacyCore=0,v3Core=0,infill432=0
 function check(ok,message){if(!ok)failures.push(message)}
 for(const seed of seeds){
   const legacy=metrics(legacySurvey(api,seed)),town=v3Survey(api,seed),m=metrics(town)
   const ratio=m.coverage[144]/legacy.coverage[144]
   legacyCore+=legacy.coverage[144];v3Core+=m.coverage[144]
+  // Measure the additional built frontage inside the wider town. Counting
+  // nominal pads or outlying plots would hide gaps in this window.
+  const infill=town.shapes.filter(p=>p.kind.startsWith('infill/'))
+    .reduce((sum,p)=>sum+clippedArea(p.points,216),0)/(432*432)
+  check(infill>.01,`seed ${seed}: too little infill inside the 432m window (${infill})`)
+  infill432+=infill
   // Individual towns can reserve more room for water, parks and campuses.
   check(ratio>=1,`seed ${seed}: 144m coverage ${(m.coverage[144]*100).toFixed(2)}%, legacy ${(legacy.coverage[144]*100).toFixed(2)}%, ratio ${ratio.toFixed(3)} < 1`)
   check(m.coverage[288]>=.22,`seed ${seed}: 288m coverage ${(m.coverage[288]*100).toFixed(2)}% < 22%`)
@@ -52,6 +58,8 @@ for(const seed of seeds){
   if([42,731,2025,5435].includes(seed))console.log(JSON.stringify({seed,legacy:legacy.coverage,v3:m.coverage,coreRatio:ratio,extent:m.extent,anisotropy:m.anisotropy,spreadRatio:m.spreadRatio,courts:multi.length,campuses:m.campuses}))
 }
 check(v3Core/legacyCore>=1.20,`Corpus mean 144m coverage ratio ${(v3Core/legacyCore).toFixed(3)} < 1.20`)
+check(infill432/seeds.length>=.025,'Infill adds less than 2.5 percentage points of coverage in the 432m window')
+console.log(`Mean 432m infill ${(infill432*100/seeds.length).toFixed(2)}%`)
 check(signatures.size>=6,`Only ${signatures.size} distinct physical layouts across ${seeds.length} seeds`)
 for(const kind of ['estate','commerce','market','hamlet','school','hospital','factory'])check(allKinds.has(kind),`Missing ${kind} across samples`)
 assert.equal(failures.length,0,`Town morphology regressions (${failures.length}):\n${failures.join('\n')}`)

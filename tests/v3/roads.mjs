@@ -5,10 +5,13 @@ import {M} from '../../src/world/geometry.js'
 import {world} from '../../src/world/v3/seed.js'
 import {Q,TILE_SIZE,TILE_TICKS,TRUNK_MAX_GRADE,LANE_MAX_GRADE} from '../../src/world/v3/limits.js'
 import {toQ,fromQ} from '../../src/world/v3/frame.js'
-import {valleyAxisV,gapSaddleU} from '../../src/world/v3/watershed.js'
+import {valleyAxisV,departureU,gapSaddleU} from '../../src/world/v3/watershed.js'
 import {createSurvey} from '../../src/world/v3/county.js'
 import {townPlan} from '../../src/world/v3/plan.js'
-import {roadAt,saddlePassY,bridgesInBounds,SHELF_V,BRIDGE_HALF} from '../../src/world/v3/roads.js'
+import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,ROAD_LIFT,SHELF_V,BRIDGE_HALF} from '../../src/world/v3/roads.js'
+import {passStation} from '../../src/world/v3/pass.js'
+import {streetV} from '../../src/world/v3/alignment.js'
+import {heightAt,saddleCrestY} from '../../src/world/v3/terrain.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
 
@@ -23,9 +26,9 @@ for(const seed of SEEDS){
   let maxEWGrade=0, maxEWCross=0
   for(let du=-600;du<=800;du+=4){
     const u=home.seatU+du
-    const v=valleyAxisV(root,0,u)+SHELF_V
+    const v=streetV(root,0,u)
     const r0=roadAt(root,u,v)
-    const r1=roadAt(root,u+4,valleyAxisV(root,0,u+4)+SHELF_V)
+    const r1=roadAt(root,u+4,streetV(root,0,u+4))
     assert.ok(r0.kind==='trunk',`Expected E-W trunk at u=${u}`)
     const g=Math.abs(r1.roadY-r0.roadY)/4
     if(g>maxEWGrade)maxEWGrade=g
@@ -40,20 +43,27 @@ for(const seed of SEEDS){
 
   // 2. Verify N-S saddle pass trunk grade <= 6% from valley row 0 across mountain saddle & river bridge to row 1!
   const us=gapSaddleU(root,0,0)
-  const vStart=valleyAxisV(root,0,us)+SHELF_V
+  const from=departureU(root,0,0)
+  const vStart=valleyAxisV(root,0,from)+SHELF_V
   const vEnd=valleyAxisV(root,1,us)+SHELF_V
   let maxNSGrade=0, sawBridge=false, sawPass=false
   for(let v=vStart;v<vEnd;v+=4){
-    const r0=roadAt(root,us,v)
-    const r1=roadAt(root,us,Math.min(vEnd,v+4))
+    const v1=Math.min(vEnd,v+4)
+    const p0=passStation(root,0,0,v), p1=passStation(root,0,0,v1)
+    const r0=roadAt(root,p0.u,v), r1=roadAt(root,p1.u,v1)
     assert.ok(r0.kind==='trunk'||r0.kind==='bridge',`Seed ${seed} disconnected N-S pass at v=${v}: ${r0.kind}`)
-    const dv=Math.min(vEnd,v+4)-v
-    if(dv>0.1){
-      const g=Math.abs(r1.roadY-r0.roadY)/dv
+    const distance=Math.hypot(v1-v,p1.u-p0.u)
+    if(distance>0.1){
+      const g=Math.abs(r1.roadY-r0.roadY)/distance
       if(g>maxNSGrade)maxNSGrade=g
     }
     if(r0.kind==='bridge')sawBridge=true
-    if(r0.roadY>7.2)sawPass=true
+    if(r0.roadY>saddleCrestY((vEnd-vStart)/2)-.35)sawPass=true
+  }
+  for(const [u,v] of [[from,vStart+8],[us,vEnd-8]]){
+    const road=roadAt(root,u,v)
+    assert.ok(!heightAt(root,u,v).wet,`Seed ${seed} saddle junction is wet`)
+    assert.ok(road.dist<=road.halfW,`Seed ${seed} saddle junction lacks road support`)
   }
   assert.equal(sawBridge,true,`Seed ${seed} N-S pass missing river bridge`)
   assert.equal(sawPass,true,`Seed ${seed} N-S pass never climbed saddle`)
@@ -123,17 +133,26 @@ for(const seed of SEEDS){
 
 // 4. Actual emitted triangle regression guards (gpt-astra Phase 2 counterexamples!).
 {
-  // Seed 21 (-5,-8): bridge deck MUST be strictly above cleared terrain (never buried!).
-  const s21=createSurvey(21,world(21))
-  const c21=compileV3Tile(s21,-5,-8,true)
-  const samp21=createSupportSampler(c21.tile.support,-5*TILE_SIZE+18,-8*TILE_SIZE+18)
-  const fy21=samp21(-152.462890625,-285.3828125)
-  assert.ok(Number.isFinite(fy21),`Seed 21 (-5,-8) bridge centerline lost support`)
-  // Verify exact asphalt ribbon support (deck + 0.025m) isn't buried by terrain > deck + 0.06m
-  const [u21Q,v21Q]=s21.frame.pointToSurvey(toQ(-152.462890625),toQ(-285.3828125))
-  const rd21=roadAt(s21.root,fromQ(u21Q),fromQ(v21Q))
-  if(rd21.kind==='bridge'){
-    assert.ok(Math.abs(fy21-(rd21.roadY+0.025))<0.05,`Seed 21 bridge buried: support=${fy21} vs deck=${rd21.roadY+0.025}`)
+  const surveyFor=seed=>createSurvey(seed,world(seed))
+  function probeTile(survey,u,v){
+    const [xQ,zQ]=survey.frame.pointToDisplay(toQ(u),toQ(v))
+    const [i,j]=survey.frame.tileOfDisplay(xQ,zQ)
+    const [x,z]=survey.frame.toTileLocalM(xQ,zQ,i,j)
+    return {i,j,x,z,tile:compileV3Tile(survey,i,j,true)}
+  }
+  function passBridge(survey){
+    const {root}=survey, u=gapSaddleU(root,0,0), v=valleyAxisV(root,1,u)
+    const span=bridgesInBounds(root,u-4,u+4,v-1,v+1).find(b=>b.id==='bridge/0/0')
+    assert.ok(span,`Seed ${survey.seed} missing pass bridge`)
+    return span
+  }
+  // Seed 21: both ends of the level deck must be above the banks.
+  const s21=surveyFor(21), br21=passBridge(s21)
+  for(const v of [br21.bridgeV0+.19,br21.bridgeV1-.19]){
+    const {i,j,x,z,tile}=probeTile(s21,br21.us+.23,v)
+    const sample=createSupportSampler(tile.tile.support,i*TILE_SIZE+18,j*TILE_SIZE+18)
+    const y=sample(x+i*TILE_SIZE+18,z+j*TILE_SIZE+18)
+    assert.ok(Math.abs(y-br21.deckY-ROAD_LIFT)<0.05,`Seed 21 bridge buried: support=${y}, deck=${br21.deckY}`)
   }
 
   // Packed support triangles on seed 731 (0,-6), (7,-3), seed 482 (7,30), seed 78 (7,0), seed 20 (-2,-5):
@@ -158,7 +177,7 @@ for(const seed of SEEDS){
   const terminalProbes=survey=>{
     const street=townPlan(survey.root,0,0).streets.find(s=>s.v>SHELF_V)
     return [street.lo-3.2,street.hi+3.2].flatMap(u=>{
-      const v=valleyAxisV(survey.root,0,u)+street.v
+      const v=streetV(survey.root,0,u,street.v)
       const rd=roadAt(survey.root,u,v)
       assert.ok(rd.id?.startsWith('urban/back/0/0/'),`missing terminal asphalt at U=${u}`)
       const [tu,tv]=rd.tangent
@@ -170,9 +189,12 @@ for(const seed of SEEDS){
     assert.equal(roadAt(s20.root,u,v).blendT,1,`Seed 20 terminal roadbed under-blended at ${u}, ${v}`)
   }
 
-  // Full-quad min-slope triangulation keeps every asphalt triangle in these tiles below 2%.
-  for(const [seed,i,j] of [[78,7,0],[100,-25,-1]]){
-    const {tile}=compileV3Tile(createSurvey(seed,world(seed)),i,j,true)
+  // Retain the two-percent mesh limit on a town street and a remote
+  // intercity arc, locating the tiles from their real aligned centerlines.
+  for(const seed of [78,100]){
+    const survey=surveyFor(seed), {root,home}=survey
+    const u=seed===78?home.seatU+38:gapSaddleU(root,0,0)+175
+    const {i,j,tile:{tile}}=probeTile(survey,u,streetV(root,0,u))
     let triangles=0
     for(const m of tile.meshes){
       if(m.detail)continue
@@ -210,44 +232,47 @@ for(const seed of SEEDS){
     return hits
   }
 
-  // Seed 731 (0,0) display z=2 x=4.0..4.4: single continuous asphalt across curved E-W/cross junction!
-  const c731=compileV3Tile(createSurvey(731,world(731)),0,0,true)
-  for(const tx of [4.0,4.15,4.22,4.3,4.4]){
-    const hits=rayHits(c731.tile,tx-18,2-18).filter(h=>h.mat===M.asphalt)
-    assert.equal(hits.length,1,`Seed 731 (0,0) (${tx},2) expected 1 asphalt hit, got ${hits.length}`)
+  const oneAsphalt=(survey,u,v)=>{
+    const {tile,x,z}=probeTile(survey,u,v)
+    const hits=rayHits(tile.tile,x,z).filter(h=>h.mat===M.asphalt)
+    assert.equal(hits.length,1,`Seed ${survey.seed} asphalt gap or overlap at ${u}, ${v}`)
+    return tile
   }
-  // Seed 731 (0,-7) & (0,-8) junctions + (-5,-7) bridge abutment: single continuous asphalt (0 gap, 0 double)!
-  const s731=createSurvey(731,world(731))
-  const c07=compileV3Tile(s731,0,-7,true)
-  for(const tx of [3.84,3.90,4.00,4.12]){
-    const hits=rayHits(c07.tile,tx-18,-241.853515625-(-7*36+18)).filter(h=>h.mat===M.asphalt)
-    assert.equal(hits.length,1,`Seed 731 (0,-7) junction gap/overlap at x=${tx}: ${hits.length}`)
-  }
-  const c57=compileV3Tile(s731,-5,-7,true)
-  const h57=rayHits(c57.tile,-149.4619140625-(-5*36+18),-242.0634765625-(-7*36+18)).filter(h=>h.mat===M.asphalt)
-  assert.equal(h57.length,1,`Seed 731 (-5,-7) bridge abutment duplicate asphalt: ${h57.length}`)
-
-  // Seed 140 (-8,0): mandatory junction knots survive merging -> 0 missing asphalt along z=15.1..16.2!
-  const c140=compileV3Tile(createSurvey(140,world(140)),-8,0,true)
-  for(const tz of [15.2,15.5,15.8,16.1]){
-    const hits=rayHits(c140.tile,-255-(-8*36+18),tz-18).filter(h=>h.mat===M.asphalt)
-    assert.equal(hits.length,1,`Seed 140 (-8,0) junction gap at z=${tz}: ${hits.length}`)
-  }
-
-  // Seed 651 (8,-3): bridge abutment exact 0-tick match AND zero trees penetrating bridge parapet!
-  const s651=createSurvey(651,world(651))
-  const c651=compileV3Tile(s651,8,-3,true)
-  const h651=rayHits(c651.tile,293.216797-(8*36+18),-72.009277-(-3*36+18)).filter(h=>h.mat===M.asphalt)
-  assert.equal(h651.length,1,`Seed 651 (8,-3) bridge abutment gap/overlap: ${h651.length}`)
-  for(const [tx,tz] of c651.trees){
-    const wx=8*36+18+tx, wz=-3*36+18+tz
-    assert.ok(Math.hypot(wx-296.529297,wz-(-86.620117))>1.5,`Seed 651 (8,-3) tree penetrated bridge at (${wx},${wz})`)
+  // Probe the join from the trunk rail into the junction patch, then from
+  // the patch into the local ribbon. Absolute display points move with sites.
+  for(const seed of [731,140]){
+    const survey=surveyFor(seed), {root,home}=survey
+    const cross=townPlan(root,0,0).crossings.find(c=>c.from===SHELF_V&&c.u===home.seatU)
+    assert.ok(cross)
+    const u=cross.u, center=streetV(root,0,u)
+    const {junctions}=roadRibbonsInBounds(root,u-5,u+5,center-8,center+12)
+    const patch=junctions.find(p=>p.kind==='lane'&&Math.abs(p.stopL.u-(u-cross.halfW))<.01&&p.stopL.v>center)
+    assert.ok(patch,`Seed ${seed} missing trunk junction patch`)
+    const probeU=u+.13
+    const railIndex=patch.rail.findIndex(p=>p.u>probeU)
+    assert.ok(railIndex>0)
+    const a=patch.rail[railIndex-1], b=patch.rail[railIndex]
+    const railV=a.v+(b.v-a.v)*(probeU-a.u)/(b.u-a.u)
+    for(const v of [railV-.17,railV-.023,railV+.023,railV+.17,patch.stopL.v-.065,patch.stopL.v+.065]){
+      oneAsphalt(survey,probeU,v)
+    }
   }
 
-  // Seed 864 (-9,1): zero bridge abutment overlap!
-  const s864=createSurvey(864,world(864))
-  const c864=compileV3Tile(s864,-9,1,true)
-  assert.ok(c864.tile.support.kind.length>0)
+  // Exact abutments and parapet setbacks follow the moved bridge.
+  for(const seed of [731,651,864]){
+    const survey=surveyFor(seed), span=passBridge(survey)
+    for(const v of [span.v0,span.v1]){
+      for(const d of [-.18,-.026,.026,.18])oneAsphalt(survey,span.us+.17,v+d)
+    }
+    if(seed===651){
+      const {i,j,tile}=probeTile(survey,span.us,span.bridgeV1-2)
+      for(const [x,z] of tile.trees){
+        const [uQ,vQ]=survey.frame.pointToSurvey(toQ(x+(i+.5)*TILE_SIZE),toQ(z+(j+.5)*TILE_SIZE))
+        assert.ok(Math.abs(fromQ(uQ)-span.us)>span.halfW+1.5||fromQ(vQ)<span.v0-1||fromQ(vQ)>span.v1+1,
+          'Seed 651 tree penetrated the bridge parapet')
+      }
+    }
+  }
 
   // Terminal asphalt must sit at least 2 cm above its underlying terrain.
   const s160=createSurvey(160,world(160))

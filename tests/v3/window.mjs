@@ -7,6 +7,64 @@ import {createSupportSampler} from '../../src/world/v3/support.js'
 import {world} from '../../src/world/v3/seed.js'
 import {createSurvey} from '../../src/world/v3/county.js'
 import {sectorAt,compoundsInBounds} from '../../src/world/v3/zoning.js'
+import {townPlan} from '../../src/world/v3/plan.js'
+import {streetV} from '../../src/world/v3/alignment.js'
+import {valleyAxisV} from '../../src/world/v3/watershed.js'
+import {heightAt} from '../../src/world/v3/terrain.js'
+import {roadAt} from '../../src/world/v3/roads.js'
+import {toQ,fromQ,createFrame} from '../../src/world/v3/frame.js'
+import {begin,finish,local,at} from '../../src/world/geometry.js'
+
+// Search the planned town itself, rather than assuming a fixed region grid or
+// a fixed distance from the river to the county seat.
+function townCompounds(sv){
+  const {root,home}=sv, plan=townPlan(root,home.k,home.j)
+  let uMin=Infinity,uMax=-Infinity,vMin=Infinity,vMax=-Infinity
+  for(const street of plan.streets){
+    uMin=Math.min(uMin,street.lo);uMax=Math.max(uMax,street.hi)
+    for(let u=street.lo;u<street.hi;u+=6){
+      const v=streetV(root,home.j,u,street.v)
+      vMin=Math.min(vMin,v);vMax=Math.max(vMax,v)
+    }
+    const v=streetV(root,home.j,street.hi,street.v)
+    vMin=Math.min(vMin,v);vMax=Math.max(vMax,v)
+  }
+  return compoundsInBounds(root,uMin-64,uMax+64,vMin-64,vMax+64)
+}
+
+// Match the emitter: snap the survey centre to ticks, turn the facing vector
+// into yaw, then use local +Z for the front and local +X for the right.
+function compoundFrame(sv,c,sd=sv.seed){
+  const [dxQ,dzQ]=sv.frame.pointToDisplay(toQ(c.su),toQ(c.sv))
+  let dx=fromQ(dxQ),dz=fromQ(dzQ)
+  // Shared courts restore sub-tick survey offsets so adjoining rotated pads
+  // meet exactly; tile ownership still uses the snapped centre above.
+  if(c.court){
+    const [x,z]=sv.frame.vecToDisplay(c.su-fromQ(toQ(c.su)),c.sv-fromQ(toQ(c.sv)))
+    dx+=x;dz+=z
+  }
+  const [faceX,faceZ]=sv.frame.vecToDisplay(c.faceU??0,c.faceV??1)
+  const length=Math.hypot(faceX,faceZ)
+  assert.ok(Number.isFinite(length)&&length>0,`invalid compound facing: ${c.id}`)
+  const fx=faceX/length,fz=faceZ/length,rx=fz,rz=-fx
+  const ti=Math.floor(dxQ/(36*1024)),tj=Math.floor(dzQ/(36*1024))
+  const toWorld=(x,z)=>[dx+rx*x+fx*z,dz+rz*x+fz*z]
+  return {sd,sv,c,dx,dz,fx,fz,rx,rz,ti,tj,toWorld}
+}
+
+// Exercise arbitrary angles in every display orientation even before zoning
+// happens to place a particular institution on an angled plot.
+for(let turn=0;turn<4;turn++)for(const yaw of [-2.2,-.47,.31,1.8]){
+  const sv={seed:0,frame:createFrame(toQ(43.17),toQ(-71.25),turn)}
+  const c={id:'frame-fixture',su:101.12345,sv:-219.87654,faceU:Math.sin(yaw),faceV:Math.cos(yaw)}
+  const f=compoundFrame(sv,c),angle=Math.atan2(f.fx,f.fz)
+  begin({diagnostics:false})
+  const expected=local(f.dx,0,f.dz,angle,()=>at(7.25,0,-11.5))
+  finish()
+  const actual=f.toWorld(7.25,-11.5)
+  assert.ok(Math.hypot(actual[0]-expected[0],actual[1]-expected[2])<1e-10,
+    `compound frame differs from emitted geometry for turn=${turn}, yaw=${yaw}`)
+}
 
 function hashMessage(msg){
   const h=createHash('sha256')
@@ -216,29 +274,28 @@ for(let step=1;step<=400;step++){
 
   // Locate an actual compound and derive its display-space frame from the plan.
   const findCompound=(kind,accept=()=>true)=>{
-    for(let sd=0;sd<24;sd++){
+    let fallback=null
+    for(let sd=0;sd<48;sd++){
       const r=world(sd), sv=createSurvey(sd,r)
-      const cs=compoundsInBounds(r,sv.home.seatU-420,sv.home.seatU+420,sv.home.seatV-420,sv.home.seatV+420)
+      const cs=townCompounds(sv)
       for(const c of cs){
         if(c.kind!==kind)continue
-        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
-        const dx=dxQ/1024, dz=dzQ/1024
-        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
-        const rx=fz, rz=-fx // local +X in display XZ (matches geometry.js::local at(x,0,z)!)
-        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
-        const toWorld=(lx,lz)=>[dx+rx*lx+fx*lz,dz+rz*lx+fz*lz]
-        const match={sd,sv,c,dx,dz,fx,fz,rx,rz,ti,tj,toWorld}
-        if(accept(c,match))return match
+        const match=compoundFrame(sv,c,sd)
+        if(!accept(c,match))continue
+        if(Math.abs(match.fx)>1e-6&&Math.abs(match.fz)>1e-6)return match
+        fallback??=match
       }
     }
+    if(fallback)return fallback
     throw new Error(`No compound of kind ${kind} found`)
   }
 
   // (1) Full-detail school support: upper flag dais (+0.38), school plinth outer rim (+0.24), & terrace perimeter (+0.00)!
   {
+    const pierContact=sc=>sc.toWorld(2.35,(sc.c.large?21.8:11.8)+.48)
     for(const sc of [false,true].map(large=>findCompound('school',(c,m)=>{
       if(!!c.large!==large)return false
-      const [x,z]=m.toWorld(2.35,large?21.8:11.8)
+      const [x,z]=pierContact(m)
       return !large||!!proxyShiftAt(m.ti,m.tj,x,z)
     }))){
       const wb=new V3WindowBuilder(sc.sd)
@@ -253,12 +310,28 @@ for(let step=1;step<=400;step++){
       probe(0,sc.c.large?-8.2:-0.4,0.38,'upper flag dais')
       probe(0,sc.c.large?-15.2+5.65:-6.6+5.25,0.24,'plinth outer rim')
       probe(sc.c.w*0.5+0.10,0,0.00,'terrace perimeter')
-      // Paired full vs proxy school gate pier stop at identical world coordinates!
-      const [gx,gz]=sc.toWorld(2.35,sc.c.large?21.8:11.8)
+      // Approach the pier from the street. Starting at the centre of a
+      // square collider ties its exit directions and makes rebasing roundoff
+      // select different depenetration axes.
+      const [gx,gz]=pierContact(sc)
       const shift=proxyShiftAt(sc.ti,sc.tj,gx,gz)
-      // Compact schools can fit wholly inside their owner tile, so no
-      // proxy-overhang window exists for that particular gate.
-      if(!shift){assert.ok(!sc.c.large);continue}
+      // If a compact gate never overhangs a full tile, still verify its
+      // proxy pier against the full-detail collider at the actual local gate.
+      if(!shift){
+        assert.ok(!sc.c.large)
+        const fF=wk.floor(gx-ox,gz-oz,Infinity)
+        const [fx,,fz]=wk.resolve(gx-ox,gz-oz,fF)
+        assert.ok(Number.isFinite(fF)&&Math.hypot(fx-(gx-ox),fz-(gz-oz))>.05,
+          'Compact school gate pier must block the full-detail Walker')
+        const pa=sc.ti-3,pb=sc.tj
+        const mProxy=wb.build(pa,pb,[],{needRays:false}).message
+        assert.ok(mProxy.blocks.some(b=>b.key===`far/${sc.ti}/${sc.tj}`&&b.tile),
+          'Compact school gate must render in a proxy tile')
+        const [sx,sz]=sc.toWorld(2.35,11.8+1.5)
+        const hit=rayHitWall(mProxy,sx-pa*36,sc.c.padY+1.5,sz-pb*36,-sc.fx,-sc.fz,3)
+        assert.ok(hit>1&&hit<2,`Compact school proxy gate pier missing at t=${hit}`)
+        continue
+      }
       const [pa,pb]=shift
       const mProxy=wb.build(pa,pb,[],{needRays:false}).message
       const wkP=mkWalker(mProxy)
@@ -267,41 +340,27 @@ for(let step=1;step<=400;step++){
       const [fx,,fz]=wk.resolve(gx-ox,gz-oz,fF)
       const [px,,pz]=wkP.resolve(gx-pa*36,gz-pb*36,fP)
       const fullPush=Math.hypot(fx-(gx-ox),fz-(gz-oz))
-      const proxyPush=Math.hypot(px-(gx-pa*36),pz-(gz-pb*36))
-      assert.ok(fullPush>.05&&Math.abs(fullPush-proxyPush)<.02,
-        `School gate pier collision differs: full=${fullPush} proxy=${proxyPush}`)
+      const delta=Math.hypot(fx+ox-(px+pa*36),fz+oz-(pz+pb*36))
+      assert.ok(fullPush>.05&&delta<1e-6,
+        `School gate pier collision differs for ${sc.c.id}: full push=${fullPush}, endpoint delta=${delta}`)
     }
   }
 
-  // (2) Paired full vs proxy cinema landing support + zero push (testing BOTH X and Z proxy-ring shifts!):
+  // (2) Paired full/proxy cinema landing support and zero collision push.
   {
-    let checkedCinema=0
-    for(let sd=0;sd<48&&!checkedCinema;sd++){
-      const r=world(sd), sv=createSurvey(sd,r)
-      const cs=compoundsInBounds(r,sv.home.seatU-420,sv.home.seatU+420,sv.home.seatV-420,sv.home.seatV+420)
-      for(const c of cs){
-        if(c.kind!=='cinema')continue
-        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
-        const dx=dxQ/1024, dz=dzQ/1024
-        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
-        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
-        const lx=dx+fx*8.4, lz=dz+fz*8.4
-        const pickShift=proxyShiftAt(ti,tj,lx,lz)
-        if(!pickShift)continue
-        const [pa,pb]=pickShift
-        const wb=new V3WindowBuilder(sd)
-        const wkF=mkWalker(wb.build(ti,tj,[],{needRays:false}).message)
-        const wkP=mkWalker(wb.build(pa,pb,[],{needRays:false}).message)
-        const yF=wkF.floor(lx-ti*36,lz-tj*36,Infinity)
-        const yP=wkP.floor(lx-pa*36,lz-pb*36,Infinity)
-        assert.ok(Math.abs(yF-yP)<0.02,`Cinema proxy landing Y mismatch: full=${yF} proxy=${yP}`)
-        const [px,,pz]=wkP.resolve(lx-pa*36,lz-pb*36,yP)
-        assert.ok(Math.hypot(px-(lx-pa*36),pz-(lz-pb*36))<0.02,'Cinema proxy landing pushed Walker!')
-        checkedCinema++
-        break
-      }
-    }
-    assert.ok(checkedCinema>0,'Expected at least one proxy-overhanging cinema landing inside playable window')
+    const cm=findCompound('cinema',(c,m)=>{
+      const [x,z]=m.toWorld(0,8.4)
+      return !!proxyShiftAt(m.ti,m.tj,x,z)
+    })
+    const [lx,lz]=cm.toWorld(0,8.4),[pa,pb]=proxyShiftAt(cm.ti,cm.tj,lx,lz)
+    const wb=new V3WindowBuilder(cm.sd)
+    const wkF=mkWalker(wb.build(cm.ti,cm.tj,[],{needRays:false}).message)
+    const wkP=mkWalker(wb.build(pa,pb,[],{needRays:false}).message)
+    const yF=wkF.floor(lx-cm.ti*36,lz-cm.tj*36,Infinity)
+    const yP=wkP.floor(lx-pa*36,lz-pb*36,Infinity)
+    assert.ok(Math.abs(yF-yP)<0.02,`Cinema proxy landing Y mismatch: full=${yF} proxy=${yP}`)
+    const [px,,pz]=wkP.resolve(lx-pa*36,lz-pb*36,yP)
+    assert.ok(Math.hypot(px-(lx-pa*36),pz-(lz-pb*36))<0.02,'Cinema proxy landing pushed Walker!')
   }
 
   // (3) Test both estate gate models. A pier hit proves the ray actually
@@ -311,7 +370,7 @@ for(let step=1;step<=400;step++){
       const gateZ=es.c.d*.5-(es.c.court?.gate ? .17 : 1.55)
       const [gateX,gateWorldZ]=es.toWorld(0,gateZ)
       const gateTi=Math.floor(gateX/36),gateTj=Math.floor(gateWorldZ/36)
-      const pa=gateTi-2,pb=gateTj
+      const pa=gateTi-3,pb=gateTj
       const mProxy=new V3WindowBuilder(es.sd).build(pa,pb,[],{needRays:false}).message
       assert.ok(mProxy.blocks.some(b=>b.key===`far/${gateTi}/${gateTj}`&&b.tile),
         'Estate gate geometry must be in a proxy tile')
@@ -328,44 +387,30 @@ for(let step=1;step<=400;step++){
     }
   }
 
-  // (4) Park pavilion bench collision in the full tile agrees with the
-  // visible geometry of the same bench when its tile is a proxy.
+  // (4) Park pavilion full-detail collision agrees with the same bench
+  // rendered in a proxy tile, including at an angled compound.
   {
-    let checkedPark=0
-    for(let sd=0;sd<48&&!checkedPark;sd++){
-      const r=world(sd), sv=createSurvey(sd,r)
-      const cs=compoundsInBounds(r,sv.home.seatU-420,sv.home.seatU+420,sv.home.seatV-420,sv.home.seatV+420)
-      for(const c of cs){
-        if(c.kind!=='park')continue
-        const [dxQ,dzQ]=sv.frame.pointToDisplay(c.su*1024,c.sv*1024)
-        const dx=dxQ/1024, dz=dzQ/1024
-        const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
-        const rx=fz, rz=-fx
-        const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
-        const sx=dx+rx*3.2+fx*(-1.8), sz=dz+rz*3.2+fz*(-1.8)
-        const benchTi=Math.floor(sx/36),benchTj=Math.floor(sz/36)
-        const pa=benchTi-2,pb=benchTj
-        const wb=new V3WindowBuilder(sd)
-        const wkF=mkWalker(wb.build(ti,tj,[],{needRays:false}).message)
-        const mProxy=wb.build(pa,pb,[],{needRays:false}).message
-        assert.ok(mProxy.blocks.some(b=>b.key===`far/${benchTi}/${benchTj}`&&b.tile),
-          'Park bench must be rendered in a proxy tile')
-        let x=sx-ti*36, z=sz-tj*36
-        const x0=x, z0=z, y0=wkF.floor(x,z,Infinity)
-        assert.ok(Number.isFinite(y0),'Park bench must have full-tile support')
-        for(let i=0;i<25;i++){
-          const fy=wkF.floor(x,z,Infinity)
-          const res=wkF.resolve(x-rx*0.08,z-rz*0.08,fy)
-          x=res[0]; z=res[2]
-        }
-        const walked=Math.hypot(x-x0,z-z0)
-        const hit=rayHitWall(mProxy,sx-pa*36,y0+0.7,sz-pb*36,-rx,-rz,2.2)
-        assert.ok(Number.isFinite(hit)&&Math.abs((hit-walked)-0.26)<0.12,`Proxy park pavilion bench stop (${walked}) disagreed with raycast (${hit})`)
-        checkedPark++
-        break
-      }
+    const pk=findCompound('park')
+    const [sx,sz]=pk.toWorld(3.2,-1.8)
+    const benchTi=Math.floor(sx/36),benchTj=Math.floor(sz/36)
+    const pa=benchTi-3,pb=benchTj
+    const wb=new V3WindowBuilder(pk.sd)
+    const wkF=mkWalker(wb.build(pk.ti,pk.tj,[],{needRays:false}).message)
+    const mProxy=wb.build(pa,pb,[],{needRays:false}).message
+    assert.ok(mProxy.blocks.some(b=>b.key===`far/${benchTi}/${benchTj}`&&b.tile),
+      'Park bench must be rendered in a proxy tile')
+    let x=sx-pk.ti*36,z=sz-pk.tj*36
+    const x0=x,z0=z,y0=wkF.floor(x,z,Infinity)
+    assert.ok(Number.isFinite(y0),'Park bench must have full-tile support')
+    for(let i=0;i<25;i++){
+      const fy=wkF.floor(x,z,Infinity)
+      const res=wkF.resolve(x-pk.rx*.08,z-pk.rz*.08,fy)
+      x=res[0];z=res[2]
     }
-    assert.ok(checkedPark>0,'Expected at least one real park pavilion bench')
+    const walked=Math.hypot(x-x0,z-z0)
+    const hit=rayHitWall(mProxy,sx-pa*36,y0+.7,sz-pb*36,-pk.rx,-pk.rz,2.2)
+    assert.ok(Number.isFinite(hit)&&Math.abs((hit-walked)-.26)<.12,
+      `Proxy park pavilion bench stop (${walked}) disagreed with raycast (${hit})`)
   }
 
   // (e) Seed 69 county seat sector is NOT wilderness + industrial compounds exist across seeds!
@@ -375,15 +420,45 @@ for(let step=1;step<=400;step++){
   let indCount=0
   for(let sd=0;sd<24;sd++){
     const r=world(sd), sv=createSurvey(sd,r)
-    const comps=compoundsInBounds(r,sv.home.seatU-420,sv.home.seatU+420,sv.home.seatV-420,sv.home.seatV+420)
+    const comps=townCompounds(sv)
     for(const c of comps)if(c.kind==='factory')indCount++
   }
   assert.ok(indCount>0,'Expected industrial factory compounds across 24-seed census')
-  // (f) Exact mixed wet/dry shoreline clipping: 731 (-4,-5) underwater is -Infinity & dry bank is finite!
-  const t45=compileV3Tile(sv731,-4,-5,true)
-  const s45=createSupportSampler(t45.tile.support,-4*36+18,-5*36+18)
-  assert.equal(s45(-110.9,-161.95),-Infinity,'731 (-4,-5) underwater point must return -Infinity')
-  assert.ok(Number.isFinite(s45(-108.09,-153.045)),'731 (-4,-5) dry bank must remain walkable')
+  // (f) Find wet and dry points on the current river in one tile. Classify
+  // independently using all four 3 m terrain-grid corners, away from roads;
+  // this remains valid when regional sites move the valley alignment.
+  {
+    const points=new Map(),{root,home,frame}=sv731
+    let pair=null
+    for(let du=-179.63;du<=180&&!pair;du+=9){
+      const u=home.seatU+du,axis=valleyAxisV(root,home.j,u)
+      for(let dv=-25;dv<=25;dv+=.75){
+        const v=axis+dv,rd=roadAt(root,u,v)
+        if(rd.kind!=='none'&&(rd.isBridge||rd.blendT>0||rd.dist<rd.halfW+4))continue
+        const [x,z]=frame.pointToDisplay(toQ(u),toQ(v)).map(fromQ)
+        const ti=Math.floor(x/36),tj=Math.floor(z/36)
+        const tx=x-ti*36,tz=z-tj*36
+        if(tx<.1||tz<.1||tx>35.9||tz>35.9)continue
+        const x0=Math.floor(x/3)*3,z0=Math.floor(z/3)*3,diffs=[]
+        for(const xx of [x0,x0+3])for(const zz of [z0,z0+3]){
+          const [uq,vq]=frame.pointToSurvey(toQ(xx),toQ(zz))
+          const h=heightAt(root,fromQ(uq),fromQ(vq))
+          diffs.push(h.bedY-h.stageY)
+        }
+        const kind=diffs.every(d=>d<-.1)?'wet':diffs.every(d=>d>.1)?'dry':null
+        if(!kind)continue
+        const key=`${ti},${tj}`,entry=points.get(key)??{ti,tj}
+        entry[kind]??=[x,z]
+        points.set(key,entry)
+        if(entry.wet&&entry.dry){pair=entry;break}
+      }
+    }
+    assert.ok(pair,'Expected wet and dry independently classified points in one riverbank tile')
+    const tile=compileV3Tile(sv731,pair.ti,pair.tj,true)
+    const sample=createSupportSampler(tile.tile.support,(pair.ti+.5)*36,(pair.tj+.5)*36)
+    assert.equal(sample(...pair.wet),-Infinity,'Underwater point must return -Infinity')
+    assert.ok(Number.isFinite(sample(...pair.dry)),'Dry bank must remain walkable')
+  }
 
   // (g) buildRays eviction preserves supportCopy & landmarks on subsequent warm build!
   const wRay=new V3WindowBuilder(731)

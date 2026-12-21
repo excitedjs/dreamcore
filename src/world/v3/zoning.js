@@ -7,36 +7,57 @@ import {slopeAt,heightAt} from './terrain.js'
 import {countyPlan} from './county.js'
 import {townPlan} from './plan.js'
 import {roadAt,SHELF_V} from './roads.js'
+import {streetV,crossStation} from './alignment.js'
+import {alignFrontages} from './frontage.js'
+import {settlementRank} from './settlements.js'
+import {siteU,SITE_U_REACH,AXIS_REACH,valleyRow} from './sites.js'
 
 export const SECTORS=Object.freeze(['oldStreet','newTown','civicEdu','industry','village','wilderness'])
-export const COMPOUNDS=Object.freeze(['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet'])
+export const COMPOUNDS=Object.freeze(['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet','infill'])
 
 const layouts=new WeakMap()
 const halfRoad=v=>v===SHELF_V?4.2:2.6
 const clamp=(x,lo,hi)=>Math.max(lo,Math.min(hi,x))
 const midpoint=(a,b)=>(a+b)/2
 
-// Use local dimensions everywhere, including the north/south end streets.
+// Local +Z is the unit vector out of the gate, local +X its right angle.
 export function padExtents(c){
-  return c.faceU?[c.d/2,c.w/2]:[c.w/2,c.d/2]
+  const a=Math.abs(c.faceU??0),b=Math.abs(c.faceV??1)
+  return [(b*c.w+a*c.d)/2,(a*c.w+b*c.d)/2]
 }
 
-function districtAt(plan,u,v){
-  return plan.bands.find(b=>v>=b.from&&v<=b.to&&u>=b.xs[0]&&u<=b.xs.at(-1))
+export function padContains(c,u,v,margin=0){
+  const x=u-c.su,z=v-c.sv,a=c.faceU??0,b=c.faceV??1
+  return Math.abs(x*b-z*a)<c.w/2+margin&&Math.abs(x*a+z*b)<c.d/2+margin
+}
+
+function districtAt(root,j,plan,u,v,rel){
+  for(const band of plan.bands){
+    const {links,from,to}=band
+    if(rel<from-16||rel>to+16)continue
+    const vLo=streetV(root,j,u,from),vHi=streetV(root,j,u,to)
+    if(v<vLo||v>vHi)continue
+    const edge=c=>crossStation({u:c.u,endU:c.endU,vLo:vLo+halfRoad(from)+1.8,vHi:vHi-halfRoad(to)-1.8},v).u
+    if(u>=edge(links[0])&&u<=edge(links.at(-1)))return band
+  }
 }
 
 export function isUrbanPavedAt(root,U,V){
-  const k=Math.round(U/P), j=Math.round(V/P)
-  if(U-k*P < -355||U-k*P>208||Math.abs(V-j*P)>395)return false
+  const k=Math.round(U/P), j=valleyRow(root,U,V)
+  const du=U-siteU(root,k,j)
+  if(du< -355||du>208||Math.abs(V-j*P)>AXIS_REACH+355)return false
   const rel=V-valleyAxisV(root,j,U)
   if(rel< -208||rel>353||Math.abs(rel)<25)return false
   const plan=townPlan(root,k,j)
-  if(districtAt(plan,U,rel))return true
+  if(!plan.bands.length)return false
+  if(districtAt(root,j,plan,U,V,rel))return true
   const quays=plan.bands[0].xs
-  if(U>=quays[0]&&U<=quays.at(-1)&&Math.abs(rel)>29&&rel>=plan.opposite&&rel<=plan.bank)return true
+  if(U>=quays[0]&&U<=quays.at(-1)&&Math.abs(rel)>29&&
+    V>=streetV(root,j,U,plan.opposite)&&V<=streetV(root,j,U,plan.bank))return true
   // Keep paving continuous along market corners, but follow the actual
   // street ends at the outskirts instead of painting a rectangular apron.
-  return plan.streets.some(s=>U>=s.lo-5&&U<=s.hi+5&&Math.abs(s.v-rel)<halfRoad(s.v)+2)
+  return plan.streets.some(s=>U>=s.lo-5&&U<=s.hi+5&&Math.abs(s.v-rel)<20&&
+    Math.abs(streetV(root,j,U,s.v)-V)<halfRoad(s.v)+2)
 }
 
 export function sectorAt(root,U,V){
@@ -46,19 +67,19 @@ export function sectorAt(root,U,V){
   const urban=dry&&isUrbanPavedAt(root,U,V)
   let sector='wilderness'
   if(urban){
-    const district=districtAt(townPlan(root,k,j),U,ws.v)
+    const district=districtAt(root,j,townPlan(root,k,j),U,V,ws.v)
     sector=district?sectorName(district.index,U-c.seatU):'oldStreet'
-  }else if(dry&&ws.d>=ws.halfW+18&&base.grad12<=.14)sector='village'
+  }else if(dry&&ws.channelD>=ws.halfW+18&&base.grad12<=.14)sector='village'
   return {sector,county:c,base,ws,node:child(c.node,'sector',sector),inUrbanBand:urban}
 }
 
 // Survey the surface before levelling a plot. Large pads share one datum,
 // including all the slabs in a housing court. The road envelope is reserved
 // at block level, so interior points need no per-metre road searches.
-function foundation(root,x,z,w,d){
+function foundation(root,x,z,w,d,a=0,b=1){
   let min=Infinity,max=-Infinity
   for(const dx of [-w/2,0,w/2])for(const dz of [-d/2,0,d/2]){
-    const h=heightAt(root,x+dx,z+dz)
+    const h=heightAt(root,x+dx*b+dz*a,z+dz*b-dx*a)
     if(h.wet||h.bedY<h.floodY+.48)return null
     min=Math.min(min,h.bedY)
     max=Math.max(max,h.bedY)
@@ -76,12 +97,16 @@ function building(c,node,sector,kind,su,sv,w,d,faceU,faceV,padY,extras={}){
 }
 
 // For a bend, use the most restrictive edge over this particular frontage.
-// The valley axis is monotone between successive half-basin knots.
+// Include all six-metre stations, the two frontage ends and their midpoint.
+function roadEdge(root,j,left,right,v,sign){
+  const at=x=>sign*streetV(root,j,x,v)
+  let hi=Math.max(at(left),at(right),at(midpoint(left,right)))
+  for(let u=Math.ceil(left/6)*6;u<right;u+=6)hi=Math.max(hi,at(u))
+  return hi*sign
+}
 function plot(root,c,from,to,left,right){
-  const a=valleyAxisV(root,c.j,left), b=valleyAxisV(root,c.j,right)
-  const m=valleyAxisV(root,c.j,clamp(c.k*P,left,right))
-  const top=Math.max(a,b,m)+from+halfRoad(from)+1.75
-  const bottom=Math.min(a,b,m)+to-halfRoad(to)-1.75
+  const top=roadEdge(root,c.j,left,right,from,1)+halfRoad(from)+1.65
+  const bottom=roadEdge(root,c.j,left,right,to,-1)-halfRoad(to)-1.65
   return {left,right,top,bottom}
 }
 
@@ -90,14 +115,19 @@ function plot(root,c,from,to,left,right){
 function court(root,c,block,rect,sideways,sign,out){
   const {left,right,top,bottom}=rect
   const span=right-left, depth=bottom-top
-  const width=sideways?depth:span, length=sideways?span:depth
-  const cols=Math.ceil(width/39), rows=Math.ceil(length/24)
-  if(width/cols<19.8||length/rows<17.6)return false
+  // Do not lose a whole court because the last strip is a few metres
+  // too shallow for another apartment. Give that strip to the approach.
+  const spaceW=sideways?depth:span,spaceD=sideways?span:depth
+  const cols=Math.min(Math.ceil(spaceW/39),Math.floor(spaceW/19.8))
+  const rows=Math.min(Math.ceil(spaceD/24),Math.floor(spaceD/17.6))
+  const width=Math.min(spaceW,39*cols),length=Math.min(spaceD,24*rows)
+  if(!cols||!rows||spaceW-width>2||spaceD-length>5.1)return false
   const su=midpoint(left,right),sv=midpoint(top,bottom)
   const padY=foundation(root,su,sv,span,depth)
   if(padY===null)return false
   const node=child(block.node,'compound','court')
   const faceU=sideways?sign:0, faceV=sideways?0:sign
+  const frontage=sideways?(sign>0?block.rightId:block.leftId):(sign>0?block.to:block.from)
   const cohort=(bits(node,'housing')%3+(c.eraYear<1990?0:3))%6
   const gate=Math.floor((cols-1)*.5+unit(node,'entrance'))
   const cuts=[0]
@@ -112,7 +142,7 @@ function court(root,c,block,rect,sideways,sign,out){
     const u=su+faceV*x+faceU*z, v=sv-faceU*x+faceV*z
     const court={id:node.id,seed:node.a,index,gate:row===rows-1&&col===gate,
       left:col===0,right:col===cols-1,front:row===rows-1,rear:row===0}
-    out.push(building(c,child(block.node,'compound','estateSlab',index),block.sector,'estate',u,v,w,d,faceU,faceV,padY,{cohort,court}))
+    out.push(building(c,child(block.node,'compound','estateSlab',index),block.sector,'estate',u,v,w,d,faceU,faceV,padY,{cohort,court,frontage}))
   }
   return true
 }
@@ -139,7 +169,7 @@ function frontage(root,c,block,rect,side,row,theme,anchor,out){
     if(sizes[kind][1]>bottom-top+.00001)kind=bottom-top>=16.4?'commerce':'hamlet'
     slots.push({node,kind,w:sizes[kind][0],d:sizes[kind][1]})
   }
-  let spare=width-slots.reduce((s,p)=>s+p.w,0)-(n-1)*.95
+  let spare=width-slots.reduce((s,p)=>s+p.w,0)-(n-1)*.88
   const extend=slots.filter(p=>['commerce','market','estate','park','hamlet'].includes(p.kind))
   for(let i=0;i<extend.length;i++){
     const p=extend[i],extra=clamp(spare/(extend.length-i),0,(p.kind==='hamlet'?21:p.kind==='estate'?24:27)-p.w)
@@ -156,12 +186,13 @@ function frontage(root,c,block,rect,side,row,theme,anchor,out){
     const setback=Math.min(Math.max(0,bottom-top-d),unit(node,'setback')*(main?.38:.84))
     const sv=edgeV-side*(d/2+setback)
     const padY=foundation(root,su,sv,w,d)
-    if(padY!==null)out.push(building(c,node,block.sector,kind,su,sv,w,d,0,side,padY))
-    edge+=w+.95+gap
+    if(padY!==null)out.push(building(c,node,block.sector,kind,su,sv,w,d,0,side,padY,{frontage:street}))
+    edge+=w+.88+gap
   }
 }
 
 function neighbourhood(root,c,b,out){
+  const before=out.length
   const r=b.rect
   const {left,right,top,bottom}=r
   const {node,sector}=b
@@ -178,7 +209,7 @@ function neighbourhood(root,c,b,out){
   }
   const anchor=b.corner
   const first=Math.max(anchor?sizes[anchor][1]:0,onMain?16.4:17.6)
-  const gap=1.05
+  const gap=.9
   const deep=bottom-top-first-gap
   const front=side===1?{...r,top:bottom-first}:{...r,bottom:top+first}
   const rear=side===1?{...r,bottom:bottom-first-gap}:{...r,top:top+first+gap}
@@ -197,6 +228,30 @@ function neighbourhood(root,c,b,out){
     const dir=count===1?-side:i===0?-1:1
     const theme=old&&i===0?['hamlet']:homes
     frontage(root,c,b,sub,dir,1+i,theme,null,out)
+  }
+  // A narrow remnant can still hold a traditional single cottage. Keep the
+  // small lot and its front apron inside the surveyed block and off roads.
+  if(out.length===before&&right-left>=15.4&&bottom-top>=14.2){
+    const w=14.8,d=12.8,su=midpoint(left,right),sv=midpoint(top,bottom)
+    const padY=foundation(root,su,sv,w,d)
+    let clear=padY!==null
+    const clearAt=(x,z,margin)=>{
+      const rd=roadAt(root,su+x,sv+side*z)
+      return rd.kind==='none'||rd.dist>=rd.halfW+margin
+    }
+    // Cover the full footprint edge; the half-metre sampling guard keeps
+    // the 1.25 m sidewalk clear between adjacent road queries.
+    const padW=w+.3,padD=d+.3
+    for(let i=0;i<=16&&clear;i++)for(const z of [-padD/2,padD/2])
+      if(!clearAt(-padW/2+padW*i/16,z,1.8)){clear=false;break}
+    for(let i=0;i<=14&&clear;i++)for(const x of [-padW/2,padW/2])
+      if(!clearAt(x,-padD/2+padD*i/14,1.8)){clear=false;break}
+    for(const x of [-2.8,0,2.8])if(!clearAt(x,d/2+1.2,.2))clear=false
+    if(clear){
+      const lot=child(node,'compound','sliverCottage')
+      out.push(building(c,lot,sector,'hamlet',su,sv,w,d,0,side,padY,
+        {frontage:side===1?b.to:b.from}))
+    }
   }
 }
 
@@ -221,10 +276,9 @@ function quays(root,c,plan,pads){
         const lot=child(node,'compound',col)
         const kind=unit(lot,'shop')<.36?'commerce':'hamlet'
         const w=clamp(step-1.1,19.8,kind==='hamlet'?21:27), d=sizes[kind][1]
-        const aV=valleyAxisV(root,c.j,su-w/2),bV=valleyAxisV(root,c.j,su+w/2)
-        const sv=(side>0?Math.min(aV,bV):Math.max(aV,bV))+road-side*(4.7+d/2)
+        const sv=roadEdge(root,c.j,su-w/2,su+w/2,road,-side)-side*(4.7+d/2)
         const padY=foundation(root,su,sv,w,d)
-        if(padY!==null)pads.push(building(c,lot,sector,kind,su,sv,w,d,0,side,padY))
+        if(padY!==null)pads.push(building(c,lot,sector,kind,su,sv,w,d,0,side,padY,{frontage:road}))
       }
     }
   }
@@ -235,13 +289,15 @@ function allocate(root,c){
   if(cached)return cached
   const plan=townPlan(root,c.k,c.j)
   const blocks=[],pads=[]
-  for(const {index:band,from,to,xs} of plan.bands){
+  for(const {index:band,from,to,xs,links} of plan.bands){
     for(let i=1;i<xs.length;i++){
       const west=xs[i-1],east=xs[i], x=midpoint(west,east)-c.seatU
-      const rect=plot(root,c,from,to,west+4.45,east-4.45)
+      const left=Math.max(links[i-1].u,links[i-1].endU)+4.25
+      const right=Math.min(links[i].u,links[i].endU)-4.25
+      const rect=plot(root,c,from,to,left,right)
       const sector=sectorName(band,x)
       const node=child(child(c.node,'sector',sector),'district',band,west-c.seatU)
-      blocks.push({west,east,x,band,from,to,rect,sector,node})
+      blocks.push({west,east,x,band,from,to,rect,sector,node,leftId:links[i-1].id,rightId:links[i].id})
     }
   }
   // Allocate civic land before infill. Each anchor gets one intact road-facing
@@ -252,30 +308,79 @@ function allocate(root,c){
     hospital:b=>Math.abs(b.x+38)+Math.abs(b.band-2)*52,
     factory:b=>b.x+Math.abs(b.band-2)*34,
   }
-  for(const kind of ['school','hospital','factory']){
+  for(const kind of plan.rank==='county'?['school','hospital','factory']:[]){
     const score=b=>scores[kind](b)+unit(b.node,kind)*45
     const sites=blocks.filter(b=>!b.used&&b.rect.right-b.rect.left>=62&&
       (b.band>1||b.band<0||Math.abs(b.x)>95)).sort((a,b)=>score(a)-score(b))
     for(const b of sites){
-      const su=midpoint(b.west,b.east)
-      const {top,bottom}=plot(root,c,b.from,b.to,su-31,su+31)
-      if(bottom-top<46)continue
-      const faceV=kind==='factory'&&unit(b.node,'gate')<.5?1:-1
-      const sv=faceV===1?bottom-23:top+23
-      const padY=foundation(root,su,sv,62,46)
-      if(padY===null)continue
+      const midpointU=midpoint(b.rect.left,b.rect.right)
+      const preferred=kind==='factory'&&unit(b.node,'gate')<.5?1:-1
+      let chosen=null
+      const {top,bottom}=plot(root,c,b.from,b.to,midpointU-31,midpointU+31)
+      if(bottom-top>=46){
+        const sv=preferred===1?bottom-23:top+23
+        const padY=foundation(root,midpointU,sv,62,46)
+        if(padY!==null)chosen={su:midpointU,sv,padY,faceU:0,faceV:preferred}
+      }
+      if(!chosen){
+        // The street corridor can be diagonal even though the conservative
+        // rectangle above is axis aligned. Fit the whole campus to a local
+        // curb chord, then verify its rotated perimeter against real roads.
+        const withinRoadClearance=(u,v,margin)=>{
+          const rd=roadAt(root,u,v)
+          return rd.kind==='none'||rd.dist>=rd.halfW+margin
+        }
+        const span=b.rect.right-b.rect.left
+        const shifts=[0,-2,2,-4,4,-6,6]
+        search:for(const shift of shifts){
+          const su=midpointU+shift
+          for(const face of [preferred,-preferred]){
+            const road=face>0?b.to:b.from
+            const slope=(streetV(root,c.j,su+31,road)-streetV(root,c.j,su-31,road))/62
+            const faceV=face/Math.hypot(1,slope),faceU=-slope*faceV
+            const extent=31.15*Math.abs(faceV)+23.15*Math.abs(faceU)
+            if(span<2*extent||su-extent<b.rect.left||su+extent>b.rect.right)continue
+            const sv=streetV(root,c.j,su,road)-(halfRoad(road)+3+23)/faceV
+            const point=(x,z)=>[su+faceV*x+faceU*z,sv-faceU*x+faceV*z]
+            let clear=true
+            // Sampling the edge at <=1 m and keeping 1.8 m from the road
+            // preserves the 1.25 m sidewalk, including between samples.
+            for(let i=0;i<=63&&clear;i++)for(const z of [-23.15,23.15]){
+              const [u,v]=point(-31.15+62.3*i/63,z)
+              if(!withinRoadClearance(u,v,1.8)){clear=false;break}
+            }
+            for(let i=0;i<=47&&clear;i++)for(const x of [-31.15,31.15]){
+              const [u,v]=point(x,-23.15+46.3*i/47)
+              if(!withinRoadClearance(u,v,1.8)){clear=false;break}
+            }
+            // The entrance apron extends 1.14 m beyond the front wall.
+            for(const x of [-2.8,0,2.8]){
+              const [u,v]=point(x,24.2)
+              if(!withinRoadClearance(u,v,.2))clear=false
+            }
+            if(!clear)continue
+            const padY=foundation(root,su,sv,62.3,46.3,faceU,faceV)
+            if(padY===null)continue
+            chosen={su,sv,padY,faceU,faceV}
+            break search
+          }
+        }
+      }
+      if(!chosen)continue
       b.sector=kind==='factory'?'industry':'civicEdu'
       b.used=true
       b.node=child(child(c.node,'sector',b.sector),'district',b.band,b.west-c.seatU)
-      pads.push(building(c,child(b.node,'compound',kind),b.sector,kind,su,sv,62,46,0,faceV,padY,{large:true}))
+      pads.push(building(c,child(b.node,'compound',kind),b.sector,kind,chosen.su,chosen.sv,62,46,
+        chosen.faceU,chosen.faceV,chosen.padY,{large:true,frontage:chosen.faceV>0?b.to:b.from}))
       break
     }
   }
+
   // Different civic corners, not a repeated set of four lots around every spawn.
   const centers=blocks.filter(b=>!b.used&&b.band>=0&&b.band<2&&(b.east===c.seatU||b.west===c.seatU))
     .sort((a,b)=>unit(a.node,'corner')-unit(b.node,'corner'))
   const focus={marketAgri:'market',factoryTown:'civicShop',passTransit:'commerce',civicCulture:'cinema',riverTrade:'market'}
-  if(centers[0])centers[0].corner=focus[c.archetype]
+  if(centers[0])centers[0].corner=plan.rank==='market'?'market':focus[c.archetype]
   if(centers[1])centers[1].corner=pick(c.node,['park','hospital','civicShop','estate'],'greens')
   if(centers[2])centers[2].corner=pick(c.node,['commerce','school','cinema','factory','market'],'third')
   // Reserve a single frontage before the remaining blocks draw their own
@@ -295,6 +400,7 @@ function allocate(root,c){
     neighbourhood(root,c,b,pads)
   }
   quays(root,c,plan,pads)
+  alignFrontages(root,c,pads,foundation,plan,blocks)
   const result={blocks,pads}
   layouts.set(c,result)
   return result
@@ -302,46 +408,68 @@ function allocate(root,c){
 
 // Cluster small groups off the intercity road, leaving the canal side and
 // high slopes for agriculture and woodland. The group owns all of its plots.
-function villages(root,uMin,uMax,vMin,vMax,add){
+const villageCache=new WeakMap()
+function cluster(root,c,i,u,rank,delta){
+  let map=villageCache.get(c)
+  if(!map){map=new Map();villageCache.set(c,map)}
+  if(map.has(i))return map.get(i)
+  const plots=[],j=c.j
+  map.set(i,plots)
+  const node=child(child(c.node,'sector','village'),'district',i)
+  if((rank!=='village'||Math.abs(delta)>112)&&unit(node,'village')>.59)return plots
+  const side=unit(node,'bank')<.5?-1:1
+  const count=2+bits(node,'size')%3
+  for(let n=0;n<count;n++){
+    const lot=child(node,'compound',n)
+    const su=u+(n-(count-1)/2)*21+unit(lot,'stagger')*2
+    const w=14.8,d=12.8
+    const along=(streetV(root,j,su+w/2)-streetV(root,j,su-w/2))/w
+    const a=side*along/Math.hypot(1,along), b=-side/Math.hypot(1,along)
+    const edge=roadEdge(root,j,su-w/2,su+w/2,SHELF_V,side)
+    const sv=edge+side*(15+unit(lot,'edge')*6)
+    // A saddle road can be beyond roadAt's blend radius at the pivot
+    // and still graze the cottage. Reserve its whole approach here.
+    if(Math.min(Math.abs(su-c.saddleNorthU),Math.abs(su-c.saddleSouthU))<w/2+5.5)continue
+    const padY=foundation(root,su,sv,w,d,a,b)
+    if(padY===null)continue
+    const r=roadAt(root,su,sv)
+    if(r.kind!=='none'&&r.dist<r.halfW+10.5)continue
+    plots.push(building(c,lot,'village','hamlet',su,sv,w,d,a,b,padY,{frontage:SHELF_V}))
+  }
+  return plots
+}
+
+function intersects(c,uMin,uMax,vMin,vMax){
+  const [x,z]=padExtents(c)
+  return c.su+x+4>=uMin&&c.su-x-4<=uMax&&c.sv+z+4>=vMin&&c.sv-z-4<=vMax
+}
+
+export function villagePlotsInBounds(root,uMin,uMax,vMin,vMax){
+  const out=[]
   for(let i=Math.floor((uMin-65)/108);i<=Math.floor((uMax+65)/108);i++){
     const u=i*108+54
     const k=Math.round(u/P)
-    if(u-k*P>=-392&&u-k*P<=262)continue
-    for(let j=Math.ceil((vMin-210)/P);j<=Math.floor((vMax+10)/P);j++){
+    for(let j=Math.ceil((vMin-250-AXIS_REACH)/P);j<=Math.floor((vMax+AXIS_REACH)/P);j++){
+      const delta=u-siteU(root,k,j)
+      const rank=settlementRank(root,k,j)
+      if(rank!=='village'&&delta>=-392&&delta<=262)continue
       const c=countyPlan(root,k,j)
-      const node=child(child(c.node,'sector','village'),'district',i)
-      if(unit(node,'village')>.69)continue
-      const side=unit(node,'bank')<.5?-1:1
-      const count=2+bits(node,'size')%3
-      for(let n=0;n<count;n++){
-        const lot=child(node,'compound',n)
-        const su=u+(n-(count-1)/2)*21+unit(lot,'stagger')*2
-        const sv=valleyAxisV(root,j,su)+SHELF_V+side*(15+unit(lot,'edge')*6)
-        const w=14.8,d=12.8
-        // A saddle road can be beyond roadAt's blend radius at the pivot
-        // and still graze the cottage. Reserve its whole approach here.
-        if(Math.min(Math.abs(su-c.saddleNorthU),Math.abs(su-c.saddleSouthU))<w/2+5.5)continue
-        const padY=foundation(root,su,sv,w,d)
-        if(padY===null)continue
-        const r=roadAt(root,su,sv)
-        if(r.kind!=='none'&&r.dist<r.halfW+10.5)continue
-        add(building(c,lot,'village','hamlet',su,sv,w,d,0,-side,padY))
-      }
+      for(const lot of cluster(root,c,i,u,rank,delta))
+        if(intersects(lot,uMin,uMax,vMin,vMax))out.push(lot)
     }
   }
+  return out
 }
 
 export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
   const out=[]
-  const add=c=>{
-    const [x,z]=padExtents(c)
-    if(c.su+x+4>=uMin&&c.su-x-4<=uMax&&c.sv+z+4>=vMin&&c.sv-z-4<=vMax)out.push(c)
-  }
-  for(let k=Math.ceil((uMin-210)/P);k<=Math.floor((uMax+360)/P);k++){
-    for(let j=Math.ceil((vMin-400)/P);j<=Math.floor((vMax+255)/P);j++){
-      for(const pad of allocate(root,countyPlan(root,k,j)).pads)add(pad)
+  for(let k=Math.ceil((uMin-215-SITE_U_REACH)/P);k<=Math.floor((uMax+360+SITE_U_REACH)/P);k++){
+    for(let j=Math.ceil((vMin-355-AXIS_REACH)/P);j<=Math.floor((vMax+221+AXIS_REACH)/P);j++){
+      if(settlementRank(root,k,j)==='village')continue
+      if(uMax<siteU(root,k,j)-360||uMin>siteU(root,k,j)+215)continue
+      for(const pad of allocate(root,countyPlan(root,k,j)).pads)
+        if(intersects(pad,uMin,uMax,vMin,vMax))out.push(pad)
     }
   }
-  villages(root,uMin,uMax,vMin,vMax,add)
-  return out
+  return out.concat(villagePlotsInBounds(root,uMin,uMax,vMin,vMax))
 }

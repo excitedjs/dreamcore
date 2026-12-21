@@ -83,7 +83,7 @@ float ridgeNoise(vec2 metres,float count){
   return mix(mix(hash(a),hash(vec2(b.x,a.y)),f.x),mix(hash(vec2(a.x,b.y)),hash(b),f.x),f.y);
 }
 vec3 hills(vec3 col,vec3 origin,vec3 v){
-  if(uDistrict.z==0.||v.y>.24||v.y<-.04)return col;
+  if(uSeededV3>.5||uDistrict.z==0.||v.y>.24||v.y<-.04)return col;
   vec2 base=origin.xz+uRange.xy;
   for(int i=0;i<2;i++){
     bool farHill=i==0;

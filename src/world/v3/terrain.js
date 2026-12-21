@@ -1,33 +1,42 @@
 // L0 Continuous Base Terrain & Ecology Field (pure O(1) query, strictly upstream of towns & roads).
 import {smooth,mix,geologyAt,smoothNoise2D} from './geology.js'
-import {watershedAt} from './watershed.js'
-import {BASIN_PITCH,REGION_PITCH} from './limits.js'
+import {alluvialShelf,departureU,gapSaddleU,valleyAxisV,watershedAt} from './watershed.js'
+import {BASIN_PITCH} from './limits.js'
+import {passStation,passCrestOffset,PASS_REACH} from './pass.js'
+import {siteU} from './sites.js'
+import {mountainCragDetail,mountainRelief} from './mountains.js'
+import {passOpen,settlementRank} from './settlements.js'
 
 const clamp=(x,a,b)=>x<a?a:x>b?b:x
+const SADDLE_FLOOR=30, SADDLE_SHOULDER=235
+const MIN_SHELF_START=132
+const SADDLE_MASK_REACH=PASS_REACH+SADDLE_FLOOR+SADDLE_SHOULDER
+const PASS_PORTAL_CENTER=247, PASS_PORTAL_RADIUS=183 // Portal interval [64, 430] within a county address
 
-function softenedRidge(n){
-  return 1-Math.sqrt(n*n+0.0016)/Math.sqrt(1.0016)
+// Protect the actual developed terraces and let foothills advance or recede
+// across the gaps between towns. Each bank has its own continuous edge.
+export function shelfStart(root,U,ws){
+  const south=ws.v>0, edgeV=ws.j*BASIN_PITCH+(south?230:-230)
+  const wilderness=183+34*smoothNoise2D(root,'shelfWidth',U,edgeV,510)+
+    17*smoothNoise2D(root,'shelfSpurs',U,edgeV,195)
+  const k=Math.floor(U/BASIN_PITCH)
+  const fan=kk=>{
+    const d=U-siteU(root,kk,ws.j)
+    if(d<=-535||d>=410)return 0
+    const rank=settlementRank(root,kk,ws.j)
+    if(rank==='village')return 0
+    const compact=rank==='market'
+    const width=compact?smooth((d+418)/134)*smooth((284-d)/150):
+      smooth((d+535)/175)*smooth((410-d)/192)
+    const protectedDepth=south?(compact?270:345):208
+    return width*Math.max(0,protectedDepth-wilderness)
+  }
+  const floodplain=alluvialShelf(root,U,ws.j)*Math.max(0,(south?255:178)-wilderness)
+  return wilderness+Math.max(floodplain,fan(k),fan(k+1))
 }
 
-function knotRidgeF(root,U,V,knot){
-  // Fixed knot-local oriented frame (zero spatially-varying rotation, zero atan2 branch cut!).
-  const du=U-knot.kx*REGION_PITCH, dv=V-knot.kz*REGION_PITCH
-  const rU=du*knot.ca+dv*knot.sa, rV=-du*knot.sa+dv*knot.ca
-  const wU=rU+32*smoothNoise2D(root,'warpU',rU,rV,190)
-  const wV=rV+32*smoothNoise2D(root,'warpV',rU,rV,190)
-  const f1=softenedRidge(smoothNoise2D(root,'ridge1',wU,wV*1.35,360))
-  const f2=softenedRidge(smoothNoise2D(root,'ridge2',wU*1.15,wV,150))
-  const f3=softenedRidge(smoothNoise2D(root,'ridge3',wU,wV,60))
-  return clamp(0.65*f1+0.25*f2+0.10*f3,0,1)
-}
-
-// Broad south-facing alluvial fans around divides narrow towards the lake.
-// The north bank, shoreline and watershed stay untouched. Blend to a common
-// mountain field well before the midpoint between successive valleys.
-export function shelfStart(U,ws){
-  if(ws.v<=0)return 208
-  const du=U-Math.round(U/BASIN_PITCH)*BASIN_PITCH
-  return 208+137*smooth((du+535)/175)*smooth((410-du)/192)
+export function saddleCrestY(halfGap){
+  return 7.5-.65*(1-smooth((halfGap-390)/130))
 }
 
 function evalScalarHeight(root,U,V,geo,ws){
@@ -36,27 +45,48 @@ function evalScalarHeight(root,U,V,geo,ws){
   // Valley floor & bank cross section.
   const B=ws.stageY+1.8+0.006*ws.d+eta
   let valleyY
-  if(ws.d<=ws.halfW){
-    valleyY=ws.stageY-ws.depth*(1-smooth(ws.d/ws.halfW))
-  }else if(ws.d<=ws.halfW+24){
-    valleyY=mix(ws.stageY,B,smooth((ws.d-ws.halfW)/24))
+  if(ws.channelD<=ws.halfW){
+    valleyY=ws.stageY-ws.depth*(1-smooth(ws.channelD/ws.halfW))
+  }else if(ws.channelD<=ws.halfW+24){
+    valleyY=mix(ws.stageY,B,smooth((ws.channelD-ws.halfW)/24))
   }else{
     valleyY=B
   }
 
-  // Seamless blend across gap (at equidistant boundary d >= 536, S((d-208)/222) === 1 exactly).
-  const start=shelfStart(U,ws)
-  const tRange=smooth((ws.d-start)/(430+(start-208)*0.62-start))
-  const p=tRange>0?smooth((ws.minSaddleDist-30)/180):0
-  let ridgeH=0
-  if(tRange>0&&p>0){
-    for(const knot of geo.knots){
-      if(knot.w>0)ridgeH+=knot.w*knot.rangeAmp*knotRidgeF(root,U,V,knot)
+  // Complete the blend on both sides before the local watershed midpoint.
+  if(ws.d<=MIN_SHELF_START)return {bedY:valleyY,tRange:0}
+  const start=shelfStart(root,U,ws)
+  if(ws.d<=start)return {bedY:valleyY,tRange:0}
+  const peer=valleyAxisV(root,ws.j+(ws.v>0?1:-1),U)
+  const halfGap=Math.abs(peer-ws.axisV)/2
+  const end=Math.min(430+(start-208)*.62,halfGap-8)
+  const tRange=smooth((ws.d-start)/(end-start))
+  // Use the same relief budget on both banks. Tall ridges have room to
+  // rise in wide gaps, while compressed gaps retain lower foothills.
+  const lowerRow=ws.v>0?ws.j:ws.j-1
+  const opposite=ws.v>0?shelfStart(root,U,{j:lowerRow+1,v:-1}):shelfStart(root,U,{j:lowerRow,v:1})
+  const reliefScale=smooth((halfGap-8-Math.max(start,opposite))/255)
+  const foothillT=smooth((ws.d-start)/(halfGap-8-start))
+  const county=Math.round((U-PASS_PORTAL_CENTER)/BASIN_PITCH)
+  let shoulder=1, crest=saddleCrestY(halfGap)
+  // This address follows the portal band rather than the site or the
+  // nearest watershed saddle. Its 553 m mask reach stops before the seam.
+  if(Math.abs(U-county*BASIN_PITCH-PASS_PORTAL_CENTER)<PASS_PORTAL_RADIUS+SADDLE_MASK_REACH&&
+    passOpen(root,county,ws.gapRow)){
+    const from=departureU(root,county,ws.gapRow), to=gapSaddleU(root,county,ws.gapRow)
+    if(U>=Math.min(from,to)-SADDLE_MASK_REACH&&U<=Math.max(from,to)+SADDLE_MASK_REACH){
+      const saddle=passStation(root,county,ws.gapRow,V)
+      shoulder=smooth((Math.abs(U-saddle.u)-SADDLE_FLOOR)/SADDLE_SHOULDER)
+      if(shoulder<1)crest+=(1-shoulder)*passCrestOffset(root,county,ws.gapRow)
     }
   }
-  const R=7.5+eta+p*ridgeH
-  const bedY=tRange===0?valleyY:tRange===1?R:mix(valleyY,R,tRange)
-  return {bedY,valleyY,rangeY:R,tRange}
+  const relief=shoulder>0?reliefScale*mountainRelief(root,U,V,geo):0
+  // Add crag detail on substantial upper slopes, using the same continuous
+  // ridge-width and pass shoulder masks as the underlying terrain.
+  const cragMask=smooth((foothillT-.45)/.45)*smooth((relief-30)/55)
+  const crags=cragMask>0?reliefScale*cragMask*mountainCragDetail(root,U,V):0
+  const bedY=mix(valleyY,crest+eta,tRange)+foothillT*shoulder*(relief+crags)
+  return {bedY,tRange}
 }
 
 // Fast single-point L0 scalar height & wetness query (bit-identical to baseAt().bedY, 9x fewer evaluations!).
@@ -64,7 +94,7 @@ export function heightAt(root,U,V){
   const geo=geologyAt(root,U,V)
   const ws=watershedAt(root,U,V)
   const {bedY,tRange}=evalScalarHeight(root,U,V,geo,ws)
-  const wet=bedY<=ws.stageY+1e-4&&ws.d<=ws.halfW+0.5
+  const wet=bedY<=ws.stageY+1e-4&&ws.channelD<=ws.halfW+0.5
   return {bedY,stageY:ws.stageY,wet,floodY:ws.stageY+0.65,tRange,geo,ws}
 }
 
@@ -81,11 +111,11 @@ export function slopeAt(root,U,V){
   const gx12=(hxP12-hxM12)/24, gz12=(hzP12-hzM12)/24
   const grad12=Math.hypot(gx12,gz12)
   const curvature=(hxP12+hxM12+hzP12+hzM12-4*bedY)/144
-  const wet=bedY<=ws.stageY+1e-4&&ws.d<=ws.halfW+0.5
+  const wet=bedY<=ws.stageY+1e-4&&ws.channelD<=ws.halfW+0.5
   const floodY=ws.stageY+0.65
   const exposure=clamp(smooth((grad12-0.25)/0.35)*0.65+smooth(curvature*35)*0.35+tRange*0.2*geo.hardness,0,1)
   const soilDepth=clamp((1.15-0.85*exposure)*(1-0.4*geo.hardness)+(wet?0.3:0),0.05,1.8)
-  const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.d/90)-0.3*exposure-0.25*smooth(grad12/0.5),0,1)
+  const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.channelD/90)-0.3*exposure-0.25*smooth(grad12/0.5),0,1)
   return {bedY,stageY:ws.stageY,wet,reachId:ws.reachId,floodY,grad12,curvature,hardness:geo.hardness,soilDepth,moisture,exposure,rock:geo.rock,tRange}
 }
 
@@ -108,11 +138,11 @@ export function baseAt(root,U,V){
   const grad12=Math.hypot(gx12,gz12)
   const curvature=(hxP12+hxM12+hzP12+hzM12-4*bedY)/144
 
-  const wet=bedY<=ws.stageY+1e-4&&ws.d<=ws.halfW+0.5
+  const wet=bedY<=ws.stageY+1e-4&&ws.channelD<=ws.halfW+0.5
   const floodY=ws.stageY+0.65
   const exposure=clamp(smooth((grad12-0.25)/0.35)*0.65+smooth(curvature*35)*0.35+tRange*0.2*geo.hardness,0,1)
   const soilDepth=clamp((1.15-0.85*exposure)*(1-0.4*geo.hardness)+(wet?0.3:0),0.05,1.8)
-  const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.d/90)-0.3*exposure-0.25*smooth(grad12/0.5),0,1)
+  const moisture=clamp(0.35+0.4*geo.rainfall+0.35*smooth(1-ws.channelD/90)-0.3*exposure-0.25*smooth(grad12/0.5),0,1)
 
   return {
     bedY,

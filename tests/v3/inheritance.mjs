@@ -116,8 +116,8 @@ assert.equal(layouts.size,ESTATE_LAYOUTS.length,`Expected all ${ESTATE_LAYOUTS.l
 assert.equal(shopProgs.size,4,`Expected all 4 commercial street programs, got ${shopProgs.size}`)
 assert.equal(civicInst.size,3,`Expected all 3 civic shop institutions (post/coop/books), got ${civicInst.size}`)
 assert.ok(archetypes.size>=5,`Expected all 5 county archetypes, got ${archetypes.size}`)
-for(const k of ['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet']){
+for(const k of ['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet','infill']){
   assert.ok(seenKinds.has(k),`Compound kind '${k}' never spawned across 64-seed corpus!`)
 }
 
-console.log(`v3 Phase 3 Gate 1 (15-level inheritance & corpus diversity) PASS — ${uniqueIds.size} distinct sub-seeds/estate, ${cohorts.size} cohorts, ${seenKinds.size}/10 compound kinds`)
+console.log(`v3 Phase 3 Gate 1 (15-level inheritance & corpus diversity) PASS — ${uniqueIds.size} distinct sub-seeds/estate, ${cohorts.size} cohorts, ${seenKinds.size}/11 compound kinds`)

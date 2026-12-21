@@ -2,7 +2,7 @@ in vec2 vUV;
 out vec4 frag;
 uniform sampler2D uMain,uDepth,uAO,uBloom,uFog;
 uniform sampler2D uPrevious,uSurface,uRays;
-uniform float uWeight,uNightGain;
+uniform float uWeight,uNightGain,uHistoryDepth;
 uniform vec2 uClip,uAOsize;
 uniform float uShowAO,uReflect;
 #ifndef FAST
@@ -44,7 +44,7 @@ vec3 scatterAir(vec3 color,vec2 uv,float z){
     ivec2 k=clamp(ivec2(floor(p))+ivec2(x,y),ivec2(0),dim-ivec2(1));
     vec2 st=(vec2(k)+.5)/vec2(dim);
     float neighbor=linearZ(textureLod(uDepth,st,0.).r);
-    float dz=neighbor-z;
+    float dz=uTerrainHorizon>.5?min(91.,neighbor)-min(91.,z):neighbor-z;
     float bilinear=(x==0?1.-frac.x:frac.x)*(y==0?1.-frac.y:frac.y);
     float diff=abs(dz)/(.074+.048*z);
     float w=bilinear/(1.+diff*diff);
@@ -151,7 +151,12 @@ void main(){
     if(uShowAO>.5&&z<83.)color*=obscurance(uv,z);
     // Fade only the outermost proxy ring into the lower sky so distant mountain ridges
     // and hillside towns stay crisp and legible instead of disappearing into a near fog wall.
-    if(uDistrict.z>0.&&z>70.){
+    if(uTerrainHorizon>.5){
+      if(z>60.&&rayTag(texelFetch(uSurface,ivec2(gl_FragCoord.xy),0))!=8){
+        vec3 p=worldPos(uv,depth);
+        color=terrainAir(color,p,length(p-uEye));
+      }
+    }else if(uDistrict.z>0.&&z>70.){
       vec3 p=worldPos(uv,depth);
       float reach=length(p.xz-uEye.xz);
       float fade=max(smoothstep(.66,.98,reach/uDistrict.z),
@@ -166,7 +171,11 @@ void main(){
   }else if(uQuality>.5)color=scatterAir(color,uv,z);
   else if(depth<.999999){
     vec3 p=worldPos(uv,depth);
-    color=air(color,p,normalize(uEye-p),length(p-uEye));
+    float dist=length(p-uEye);
+    if(uTerrainHorizon>.5){
+      float nearFog=1.-smoothstep(480.,1800.,dist);
+      color=mix(color,air(color,p,normalize(uEye-p),min(91.,dist)),nearFog);
+    }else color=air(color,p,normalize(uEye-p),dist);
   }
   vec4 bloom=texture(uBloom,uv);
   color+=decodeColor(bloom.rgb)*(uQuality>.5?.109+.313*uLamps:.081+.143*uLamps);
@@ -180,5 +189,5 @@ void main(){
     float weight=layer.a>.01?min(.62,uWeight):uWeight;
     color=mix(color,previous,weight);
   }
-  frag=vec4(color,.111*log2(z+1.));
+  frag=vec4(color,uHistoryDepth*log2(z+1.));
 }

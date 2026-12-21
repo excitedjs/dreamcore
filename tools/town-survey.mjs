@@ -73,10 +73,17 @@ export function legacySurvey(api,seed){
   }
   return {shapes,roads,waterAt}
 }
-function componentShapes(api,c){
+export function componentShapes(api,c){
   const spec=api.spec.buildCompoundSpec(c), items=[]
   const add=(x,z,w,d,yaw=0,kind=c.kind)=>items.push({x,z,w,d,yaw,kind})
   switch(c.kind){
+    case 'infill':
+      // The foundation includes a small setback; count the closed building
+      // body once, in its local orientation, rather than the whole pad.
+      if(!['shop','home','shed'].includes(c.use)||c.w<=.2||c.d<=.58)
+        throw Error(`Invalid infill footprint: ${c.id}`)
+      add(0,-.21,c.w-.20,c.d-.58,0,`infill/${c.use}`)
+      break
     case 'estate':{
       const b=spec.building
       const x=c.court?(b.offset??0):(c.w<21.5?0:spec.layout==='staggeredYard'?1.4:spec.layout==='workUnitCourt'?-1.2:0)
@@ -111,11 +118,16 @@ function componentShapes(api,c){
     case 'hospital':
       add(0,c.large?-13.7:-1.8,c.large?46:21,c.large?13.5:11)
       if(c.large)for(const x of [-25.5,25.5])add(x,1.5,6.8,14)
-      add(c.large?-25:-8,c.large?14:6.2,7.6,2.73,0,'bikeShed')
+      if(c.large&&api.civic.largeCampusAdditions){
+        for(const p of api.civic.largeCampusAdditions('hospital'))add(p.x,p.z,p.w,p.d,p.yaw,p.kind)
+      }else add(c.large?-25:(api.civic?.hospitalShedX??-8),c.large?14:6.2,7.6,2.73,0,'bikeShed')
       break
     case 'factory':
       add(c.large?-4:0,c.large?-9:-2,c.large?40:21.2,c.large?22:12.4)
-      add(c.large?-23:-7.2,c.large?14:6.6,7.6,2.73,0,'bikeShed');break
+      if(c.large&&api.civic.largeCampusAdditions){
+        for(const p of api.civic.largeCampusAdditions('factory'))add(p.x,p.z,p.w,p.d,p.yaw,p.kind)
+      }else add(c.large?-23:-7.2,c.large?14:6.6,7.6,2.73,0,'bikeShed')
+      break
     case 'park':break
     default:throw Error(`Unknown compound kind ${c.kind}`)
   }
@@ -186,7 +198,7 @@ async function diagram(current,old,seeds,path){
       if(data.roadAt?.(x+1.5,z+1.5)){ctx.fillStyle='#838582';ctx.fillRect(x0+x+216,y0+z+216,3,3)}
     }
     if(data.roads){ctx.fillStyle='#838582';for(const p of data.roads)fillPoly(ctx,p,project)}
-    const colors={estate:'#b16851',house:'#b16851',commerce:'#b98c51',market:'#b98c51',highStreet:'#b98c51',oldLaneHouse:'#d09a6c',hamlet:'#d09a6c',school:'#826d94',hospital:'#826d94',factory:'#795c54'}
+    const colors={estate:'#b16851',house:'#b16851',commerce:'#b98c51',market:'#b98c51',highStreet:'#b98c51',oldLaneHouse:'#d09a6c',hamlet:'#d09a6c',school:'#826d94',hospital:'#826d94',factory:'#795c54','infill/shop':'#b98c51','infill/home':'#b16851','infill/shed':'#795c54'}
     for(const p of data.shapes){ctx.fillStyle=colors[p.kind]??'#a47667';fillPoly(ctx,p,project)}
     ctx.restore();ctx.strokeStyle='#52635a';ctx.lineWidth=1;ctx.strokeRect(x0,y0,size,size)
     // Mark the two nested measurement windows; the outer border is 432m.

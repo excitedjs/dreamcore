@@ -2,7 +2,9 @@
 // u is absolute. v measures distance up the bank from the local river axis.
 import {countyPlan} from './county.js'
 import {pick,unit} from './seed.js'
-import {BASIN_PITCH} from './limits.js'
+import {settlementRank} from './settlements.js'
+import {BASIN_PITCH as P} from './limits.js'
+import {siteU} from './sites.js'
 
 const plans=new WeakMap()
 export function townPlan(root,k,j){
@@ -10,11 +12,19 @@ export function townPlan(root,k,j){
   const hit=plans.get(county)
   if(hit)return hit
   const {node,archetype,seatU}=county
+  const rank=settlementRank(root,k,j)
+  if(rank==='village'){
+    const result={rank,bands:[],crossings:[],streets:[{v:120,lo:seatU,hi:seatU,halfW:3.6}]}
+    plans.set(county,result)
+    return result
+  }
+  const small=rank==='market'
   const mill=archetype==='factoryTown', wharf=archetype==='riverTrade'
   const civic=archetype==='civicCulture', market=archetype==='marketAgri'
   // Leave a clear approach to both mountain highways east of the town.
-  const east=k*BASIN_PITCH+198
-  const west=k*BASIN_PITCH-345
+  const origin=siteU(root,k,j)
+  const east=Math.min(origin+198,k*P+408)
+  const west=Math.max(origin-345,k*P-500)
   const width=(role,i)=>pick(node,[82,86,91,94,101],role,i)
   const stations=[seatU]
   for(let i=0;i<4;i++){
@@ -27,12 +37,17 @@ export function townPlan(root,k,j){
     if(x>east)break
     stations.push(x)
   }
+  if(small){
+    const i=stations.indexOf(seatU)
+    stations.splice(i+2)
+    stations.splice(0,Math.max(0,i-(unit(node,'streetLength')<.34?2:1)))
+  }
   const center=stations.indexOf(seatU)
-  const bank=pick(node,[48,49,50,51],'bank')
-  const back=120+pick(node,[76,78,80,81],'rear')
+  const bank=pick(node,[48,49],'bank')
+  const back=120+pick(node,[81,82,83,84],'rear')
   const school=back+pick(node,[61,64,67],'school')
-  const offsets=[bank,120,back,school]
-  if(mill||civic||(!wharf&&unit(node,'annex')<.65))offsets.push(Math.min(324,school+pick(node,[62,66,69],'edge')))
+  const offsets=small?(unit(node,'expansion')<.5?[bank,120]:[bank,120,back]):[bank,120,back,school]
+  if(!small&&(mill||civic||(!wharf&&unit(node,'annex')<.65)))offsets.push(Math.min(324,school+pick(node,[62,66,69],'edge')))
 
   // Adjacent neighbourhoods share some through streets. Shorter streets end in
   // T junctions at the edges of older blocks, factories and school grounds.
@@ -53,7 +68,6 @@ export function townPlan(root,k,j){
         xs[t]+=dir*18
     }
     const from=offsets[i],to=offsets[i+1]
-    for(const u of xs)crossings.push({u,from,to,halfW:2.8})
     bands.push({from,to,xs,index:i})
   }
   // Old riverside wards face one another across the channel. The bridge
@@ -61,22 +75,47 @@ export function townPlan(root,k,j){
   const opposite=-pick(node,[52,54,57,60],'quay')
   const parallel=opposite-pick(node,[64,67,71],'warehouse')
   const quayXs=bands[0].xs
-  const bridgeU=pick(node,quayXs.filter(u=>Math.abs(u-k*BASIN_PITCH)<150),'bridge')
-  crossings.push({u:bridgeU,from:opposite,to:bank,halfW:2.8,bridge:true})
+  const bridgeU=pick(node,quayXs.filter(u=>Math.abs(u-origin)<150),'bridge')
+  crossings.push({u:bridgeU,endU:bridgeU,from:opposite,to:bank,halfW:2.8,bridge:true})
   const addBank=(from,to,xs,index)=>{
     offsets.unshift(from)
-    for(const u of xs)crossings.push({u,from,to,halfW:2.8})
     bands.push({from,to,xs,index})
   }
   offsets.unshift(opposite)
   addBank(parallel,opposite,quayXs,-1)
-  if(wharf||market||unit(node,'north')<.48)
+  if(!small&&(wharf||market||unit(node,'north')<.48))
     addBank(parallel-64,parallel,quayXs.length>4?quayXs.slice(1):quayXs,-2)
+  // A through street has a single meeting point on each street, even when
+  // its neighbouring blocks are planned independently. Preserve the quay,
+  // bridge approaches and civic square. Routes fan out beyond the old core.
+  const slant=pick(node,[-1,1],'slant')
+  const angle=.075+unit(node,'avenue')*.095
+  function junction(x,v){
+    if(v===bank||v===opposite)return x
+    const run=x-seatU, central=Math.abs(run)<=105
+    // Carry an avenue through successive blocks on the same bearing.
+    // Keep the high street crossing at the seat and the dock on its bridge.
+    const rate=slant*(angle+(unit(node,'bearing',run)-.5)*.08)
+    const shift=v<0?(v-opposite)*rate:central?
+      (v<=back?(run===0?0:Math.sign(run)*Math.min(9,(v-bank)*.10)):Math.sign(run)*9+(v-back)*rate):
+      (v-bank)*rate
+    return Math.max(west,Math.min(east,x+Math.round(shift)))
+  }
+  for(const band of bands){
+    const {from,to}=band
+    band.links=band.xs.map(station=>{
+      const u=junction(station,from),endU=junction(station,to)
+      const link={station,u,endU,from,to,halfW:2.8}
+      crossings.push(link)
+      return link
+    })
+  }
+  for(const c of crossings)c.id=`urban/cross/${k}/${j}/${c.from}/${c.u}`
   const streets=offsets.map(v=>{
-    const us=crossings.filter(c=>c.from===v||c.to===v).map(c=>c.u)
+    const us=crossings.filter(c=>c.from===v||c.to===v).map(c=>c.from===v?c.u:c.endU)
     return {v,lo:Math.min(...us),hi:Math.max(...us),halfW:v===120?4.2:2.6}
   })
-  const result={streets,crossings,bands,bridgeU,bank,opposite}
+  const result={rank,streets,crossings,bands,bridgeU,bank,opposite}
   plans.set(county,result)
   return result
 }

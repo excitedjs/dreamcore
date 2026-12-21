@@ -2,7 +2,7 @@ uniform sampler3D uCloudVolume;
 uniform sampler2D uShadow,uNearShadow;
 uniform mat4 uNearVP;
 uniform vec3 uNearCenter;
-uniform float uShaftGain,uHazeGain;
+uniform float uShaftGain;
 float aerosolPhase(float c,float g){
   float a=max(.0001,1.+g*g-2.*g*c);
   return (1.-g*g)*inversesqrt(a)/a;
@@ -51,7 +51,8 @@ vec3 lampsInAir(vec4 irr,vec3 p,vec3 dir,int i,float dist){
 // the reflective surface to the first hit (or sky) along the outgoing ray.
 vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
   float leg=length(origin-uEye);
-  float reach=min(z,sky?91.:129.);
+  bool terrainCamera=uTerrainHorizon>.5&&!reflected;
+  float reach=min(z,(sky||terrainCamera)?91.:129.);
   float c=clamp(dot(dir,uLight),-1.,1.);
   float scatter=.624*aerosolPhase(c,.676)+.263*aerosolPhase(c,.27)+.113*aerosolPhase(c,-.192);
   // Forward Mie lobe, with a weak wide-angle contribution from dust.
@@ -91,7 +92,7 @@ vec4 integrateAir(vec3 origin,vec3 dir,float z,bool sky,float h,bool reflected){
     trans*=pass;
     from=to;
   }
-  if(z>reach&&!sky){
+  if(z>reach&&!sky&&!terrainCamera){
     float tail=exp(-(.0042+.016*uRain+.019*uMist)*(z-reach)*uHazeGain);
     gather+=horizon(dir)*(trans*(1.-tail));
     trans*=tail;

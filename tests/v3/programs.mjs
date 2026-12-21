@@ -3,29 +3,116 @@ import assert from 'node:assert/strict'
 import {begin,finish,M} from '../../src/world/geometry.js'
 import {Walker} from '../../src/simulation/navigation.js'
 import {world,child} from '../../src/world/v3/seed.js'
-import {createSurvey} from '../../src/world/v3/county.js'
+import {countyPlan,createSurvey} from '../../src/world/v3/county.js'
+import {settlementRank,nextCounty} from '../../src/world/v3/settlements.js'
+import {siteU,SITE_U_REACH,AXIS_REACH} from '../../src/world/v3/sites.js'
+import {BASIN_PITCH} from '../../src/world/v3/limits.js'
 import {compileV3Tile,V3WindowBuilder} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
-import {toQ,fromQ} from '../../src/world/v3/frame.js'
+import {toQ,fromQ,createFrame} from '../../src/world/v3/frame.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
+import {emitInfill} from '../../src/world/v3/programs/infill.js'
 import {emitEstateCompound} from '../../src/world/v3/programs/estate.js'
 import {emitCommerceCompound} from '../../src/world/v3/programs/commerce.js'
 import {emitCivicCompound,hamletCottageLayouts} from '../../src/world/v3/programs/civic.js'
 import {COMPOUNDS,compoundsInBounds,isUrbanPavedAt} from '../../src/world/v3/zoning.js'
 import {townPlan} from '../../src/world/v3/plan.js'
 import {valleyAxisV,watershedAt} from '../../src/world/v3/watershed.js'
-import {roadAt} from '../../src/world/v3/roads.js'
+import {streetV,streetFrame,crossStation} from '../../src/world/v3/alignment.js'
+import {roadAt,roadRibbonsInBounds} from '../../src/world/v3/roads.js'
 import {plateUV} from '../../src/world/plates.js'
 
 const root=world(731)
 const survey=createSurvey(731,root)
 
+// Local +Z faces the street; local +X is its clockwise perpendicular.
+// Match the emitter's atan2 yaw while checking the promised unit-vector input.
+function face(c){
+  const length=Math.hypot(c.faceU,c.faceV)
+  assert.ok(Number.isFinite(length)&&Math.abs(length-1)<1e-6,`Invalid compound facing: ${c.faceU},${c.faceV}`)
+  return [c.faceU/length,c.faceV/length]
+}
+function displayFace(sv,c){
+  return sv.frame.vecToDisplay(...face(c))
+}
+// Separating-axis test in survey metres. Contact is not an overlap; the
+// existing micrometre tolerance absorbs arithmetic noise on shared edges.
+function compoundsOverlap(a,b){
+  const [au,av]=face(a),[bu,bv]=face(b)
+  const axesA=[[av,-au],[au,av]],axesB=[[bv,-bu],[bu,bv]]
+  const du=b.su-a.su,dv=b.sv-a.sv
+  for(const [u,v] of [...axesA,...axesB]){
+    const project=(axes,c)=>c.w*.5*Math.abs(u*axes[0][0]+v*axes[0][1])+
+      c.d*.5*Math.abs(u*axes[1][0]+v*axes[1][1])
+    if(Math.abs(du*u+dv*v)>=project(axesA,a)+project(axesB,b)-1e-6)return false
+  }
+  return true
+}
+
+// Regression fixtures exercise real rotated rectangles, including the case
+// where their axis-aligned bounding boxes intersect but the pads do not.
+{
+  const s=Math.SQRT1_2, a={su:0,sv:0,w:2,d:10,faceU:s,faceV:s}
+  for(const [distance,expected] of [[3,false],[2,false],[2.0001,false],[1.9999,true],[1,true]]){
+    const b={...a,su:distance*s,sv:-distance*s}
+    assert.equal(compoundsOverlap(a,b),expected,`Rotated pad separation ${distance}`)
+    assert.equal(compoundsOverlap(b,a),expected,`Reversed rotated pad separation ${distance}`)
+  }
+  const crossing={...a,faceU:-s,faceV:s}
+  assert.ok(compoundsOverlap(a,crossing),'Crossing rotated pads must overlap')
+  assert.ok(compoundsOverlap(crossing,a),'Overlap must be symmetric')
+  const separated={...a,su:3*s,sv:-3*s}
+  const bound=(a.w+a.d)*s*.5
+  assert.ok(Math.abs(separated.su)<2*bound&&Math.abs(separated.sv)<2*bound,'Fixture must have overlapping AABBs')
+  assert.equal(compoundsOverlap(a,separated),false,'Disjoint rotated pads must not be rejected for overlapping AABBs')
+  const remote={...a,su:1e9,sv:-1e9}
+  const remoteOverlap={...remote,su:remote.su+1.9999*s,sv:remote.sv-1.9999*s}
+  const remoteGap={...remote,su:remote.su+2.0001*s,sv:remote.sv-2.0001*s}
+  assert.ok(compoundsOverlap(remote,remoteOverlap),'Remote rotated overlap must remain detectable')
+  assert.equal(compoundsOverlap(remote,remoteGap),false,'Remote rotated separation must remain detectable')
+  for(const angle of [1e-8,Math.PI/7,Math.PI/3,-2.2]){
+    const rect={...a,faceU:Math.sin(angle),faceV:Math.cos(angle)}
+    const moved=d=>({...rect,su:rect.faceV*d,sv:-rect.faceU*d})
+    assert.ok(compoundsOverlap(rect,moved(1.9)),`Expected overlap at angle ${angle}`)
+    assert.equal(compoundsOverlap(rect,moved(2.1)),false,`Expected separation at angle ${angle}`)
+  }
+
+  // Compare the local offset with an independently transformed survey point
+  // for every display-frame quarter turn and several non-cardinal facings.
+  for(let turn=0;turn<4;turn++)for(const angle of [0,Math.PI/7,Math.PI/3,-2.2]){
+    const frame=createFrame(toQ(12.5),toQ(-8.25),turn)
+    const c={su:25.125,sv:-31.25,faceU:Math.sin(angle),faceV:Math.cos(angle)}
+    const x=3.7,z=-2.3,[dx,dz]=location({frame},c,x,z)
+    const [xq,zq]=frame.pointToDisplay(toQ(c.su+c.faceV*x+c.faceU*z),toQ(c.sv-c.faceU*x+c.faceV*z))
+    assert.ok(Math.hypot(dx-fromQ(xq),dz-fromQ(zq))<.001,`Rotated local probe mismatch, turn ${turn}, angle ${angle}`)
+  }
+}
+
+// Include the whole planned town even when its regional site or river axis
+// is displaced. Keep the former seat-centred search rectangle as well.
+function townSearchBounds(root,k,j){
+  const county=countyPlan(root,k,j),plan=townPlan(root,k,j)
+  let uMin=county.seatU-400,uMax=county.seatU+300
+  let vMin=county.seatV-200,vMax=county.seatV+400
+  assert.ok(plan.streets.length>0,`County ${k},${j} has no streets`)
+  for(const street of plan.streets){
+    const lo=Math.min(street.lo,street.hi),hi=Math.max(street.lo,street.hi)
+    uMin=Math.min(uMin,lo-60);uMax=Math.max(uMax,hi+60)
+    for(let u=lo;u<hi;u+=24){
+      const v=streetV(root,j,u,street.v)
+      vMin=Math.min(vMin,v-60);vMax=Math.max(vMax,v+60)
+    }
+    const v=streetV(root,j,hi,street.v)
+    vMin=Math.min(vMin,v-60);vMax=Math.max(vMax,v+60)
+  }
+  return [uMin,uMax,vMin,vMax]
+}
+
 // Search the actual seat plan rather than assuming a particular tile owns a site.
 function findCompound(kind,predicate=()=>true){
   for(let seed=0;seed<24;seed++){
     const r=world(seed), sv=createSurvey(seed,r)
-    const h=sv.home
-    const c=compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)
+    const c=compoundsInBounds(r,...townSearchBounds(r,0,0))
       .find(c=>c.kind===kind&&predicate(c))
     if(c)return {seed,sv,c}
   }
@@ -33,7 +120,7 @@ function findCompound(kind,predicate=()=>true){
 }
 function location(sv,c,x=0,z=0){
   const [xq,zq]=sv.frame.pointToDisplay(toQ(c.su),toQ(c.sv))
-  const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+  const [fx,fz]=displayFace(sv,c)
   return [fromQ(xq)+fz*x+fx*z,fromQ(zq)-fx*x+fz*z]
 }
 function owner(sv,c){
@@ -48,42 +135,46 @@ function roadAtDisplay(sv,x,z){
 function trunkProbe(seed,crossing){
   const r=world(seed),sv=createSurvey(seed,r),plan=townPlan(r,0,0)
   const crosses=plan.crossings.filter(c=>c.from===120||c.to===120)
-  const mouths=[...new Set(crosses.map(c=>c.u))].sort((a,b)=>a-b)
+  // The two ends of a diagonal cross street meet different U coordinates.
+  const endpoint=c=>c.from===120?c.u:(c.endU??c.u)
+  const mouths=[...new Set(crosses.map(endpoint))].sort((a,b)=>a-b)
   const mouth=mouths.find(u=>{
-    const at=crosses.filter(c=>c.u===u)
+    const at=crosses.filter(c=>endpoint(c)===u)
     return crossing?at.some(c=>c.from===120)&&at.some(c=>c.to===120):at.length===1
   })
   assert.notEqual(mouth,undefined,`Seed ${seed} lacks ${crossing?'through':'T'} junction fixture`)
-  const arm=crosses.find(c=>c.u===mouth)
-  const u=mouth+1.23
-  const v=valleyAxisV(r,0,u)+120+(crossing?.31:arm.from===120?-.31:.31)
+  const arm=crosses.find(c=>endpoint(c)===mouth)
+  const station=mouth+1.23, {nx,nv}=streetFrame(r,0,station,120)
+  const side=crossing?.31:arm.from===120?-.31:.31
+  const u=station+nx*side, v=streetV(r,0,station,120)+nv*side
   const [xq,zq]=sv.frame.pointToDisplay(toQ(u),toQ(v)),x=fromQ(xq),z=fromQ(zq)
   const ti=Math.floor(x/36),tj=Math.floor(z/36)
   return {sv,ti,tj,lx:x-(ti*36+18),lz:z-(tj*36+18)}
 }
 
-// 1. Assemble ALL 10 compound kinds in BOTH full and proxy LOD across all 4 rotations!
+// 1. Assemble all compound kinds in both LODs at cardinal and oblique rotations.
 for(const kind of COMPOUNDS){
   const cNode=child(child(survey.home.node,'district',1,0),'compound',kind,0)
   const comp={
     id:cNode.id,node:cNode,kind,cohort:3,countyName:survey.home.name,
     su:survey.home.seatU,sv:survey.home.seatV,padY:4.2,w:22.4,d:20.4,floors:4,faceU:0,faceV:1,
   }
+  if(kind==='infill')Object.assign(comp,{use:'shop',w:9.5,d:6.2,floors:2})
   const spec=buildCompoundSpec(comp)
   // Verify sign plate consistency: if plateId is a plates.js slot, it MUST exist!
   if(spec.plateId&&spec.kind!=='commerce'&&spec.kind!=='factory'){
     assert.ok(plateUV[spec.plateId],`Compound ${kind} plateId '${spec.plateId}' missing from plates.js!`)
   }
-  for(const rot of [0,1,2,3]){
-    const yaw=rot*Math.PI*0.5
+  for(const yaw of [0,Math.PI/7,Math.PI/2,Math.PI,3*Math.PI/2,-.73]){
     for(const proxy of [false,true]){
       begin({diagnostics:false})
-      if(kind==='estate')emitEstateCompound(0,0,comp,spec,yaw,proxy)
+      if(kind==='infill')emitInfill(0,0,comp,spec,yaw,proxy)
+      else if(kind==='estate')emitEstateCompound(0,0,comp,spec,yaw,proxy)
       else if(kind==='commerce'||kind==='market'||kind==='civicShop')emitCommerceCompound(0,0,comp,spec,yaw,proxy)
       else emitCivicCompound(0,0,comp,spec,yaw,proxy)
       const built=finish()
       const tris=built.meshes.reduce((s,m)=>s+m.index.length/3,0)
-      assert.ok(tris>0,`Compound ${kind} rot=${rot} proxy=${proxy} emitted 0 triangles`)
+      assert.ok(tris>0,`Compound ${kind} yaw=${yaw} proxy=${proxy} emitted 0 triangles`)
       if(proxy){
         assert.equal(built.collision.length,0,`Proxy compound ${kind} emitted collisions!`)
         assert.equal(built.levels.length,0,`Proxy compound ${kind} emitted levels!`)
@@ -109,8 +200,8 @@ const budgetTiles=[
 ]
 // Add dense owner tiles and large civic sites discovered from each actual plan.
 for(const seed of [0,42,731]){
-  const r=world(seed),sv=createSurvey(seed,r),h=sv.home
-  const cs=compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)
+  const r=world(seed),sv=createSurvey(seed,r)
+  const cs=compoundsInBounds(r,...townSearchBounds(r,0,0))
   const counts=new Map()
   for(const c of cs){
     const [i,j]=owner(sv,c),key=`${i},${j}`
@@ -125,14 +216,14 @@ for(const seed of [0,42,731]){
 // happened to occupy the historical worst-case tile coordinates.
 for(const kind of ['market','park']){
   let found=false
-  for(let seed=0;seed<24&&!found;seed++){
-    const r=world(seed),sv=createSurvey(seed,r),h=sv.home,byTile=new Map()
-    for(const c of compoundsInBounds(r,h.seatU-400,h.seatU+300,h.seatV-200,h.seatV+400)){
+  for(let seed=0;seed<128&&!found;seed++){
+    const r=world(seed),sv=createSurvey(seed,r),byTile=new Map()
+    for(const c of compoundsInBounds(r,...townSearchBounds(r,0,0))){
       const [i,j]=owner(sv,c),key=`${i},${j}`
       if(!byTile.has(key))byTile.set(key,[])
       byTile.get(key).push(c.kind)
     }
-    for(const [key,kinds] of byTile)if(kinds.length>=4&&kinds.includes(kind)){
+    for(const [key,kinds] of byTile)if(kinds.filter(k=>k!=='infill').length>=4&&kinds.includes(kind)){
       budgetTiles.push([seed,...key.split(',').map(Number)]);found=true;break
     }
   }
@@ -187,12 +278,12 @@ for(const sd of [4,16,42,51,731]){
     const ta=Math.floor(dx/36), tb=Math.floor(dz/36)
     if(ta<-1||ta>1||tb<-1||tb>1)continue // strictly interior full-ring compounds
     checkedCompounds++
-    const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
-    const zLoc=(c.kind==='estate'||c.kind==='park'||c.kind==='school')?Math.min(6.0,c.d*0.5-3.2):c.kind==='cinema'?10.2:c.kind==='commerce'?7.4:4.5
+    const [fx,fz]=displayFace(sv,c)
+    const zLoc=c.kind==='infill'?c.d*.5-.08:(c.kind==='estate'||c.kind==='park'||c.kind==='school')?Math.min(6.0,c.d*0.5-3.2):c.kind==='cinema'?10.2:c.kind==='commerce'?7.4:4.5
     const px=dx+fx*zLoc, pz=dz+fz*zLoc
     const fy=wk.floor(px,pz,Infinity)
     assert.ok(Number.isFinite(fy)&&fy>=c.padY-0.02&&fy<=c.padY+0.55,`Seed ${sd} ${c.kind} terrace foot sink: padY=${c.padY} vs fy=${fy}`)
-    const gZ=c.large&&['school','hospital','factory'].includes(c.kind)?21.8:c.kind==='estate'?(c.d*0.5-1.2):c.kind==='school'?11.8:c.kind==='cinema'?9.2:c.kind==='hospital'?5.2:c.kind==='civicShop'?4.8:c.kind==='commerce'?7.8:6.0
+    const gZ=c.kind==='infill'?zLoc:c.large&&['school','hospital','factory'].includes(c.kind)?21.8:c.kind==='estate'?(c.d*0.5-1.2):c.kind==='school'?11.8:c.kind==='cinema'?9.2:c.kind==='hospital'?5.2:c.kind==='civicShop'?4.8:c.kind==='commerce'?7.8:6.0
     let probes=[[0,gZ,'gate/threshold']]
     if(c.court){
       const b=buildCompoundSpec(c).building
@@ -249,9 +340,7 @@ for(let sd=0;sd<24;sd++){
     if(Math.abs(fromQ(dxQ))<=54&&Math.abs(fromQ(dzQ))<=54)totalCoreCompounds++
     for(let j=i+1;j<cs.length;j++){
       const o=cs[j]
-      const extents=p=>[(Math.abs(p.faceV)*p.w+Math.abs(p.faceU)*p.d)*.5,(Math.abs(p.faceU)*p.w+Math.abs(p.faceV)*p.d)*.5]
-      const [cu,cv]=extents(c), [ou,ov]=extents(o)
-      assert.ok(!(Math.abs(c.su-o.su)<cu+ou-1e-6&&Math.abs(c.sv-o.sv)<cv+ov-1e-6),`Seed ${sd} overlapping compounds: ${c.kind} & ${o.kind}`)
+      assert.ok(!compoundsOverlap(c,o),`Seed ${sd} overlapping compounds: ${c.kind} ${c.id} & ${o.kind} ${o.id}`)
     }
     const sp=buildCompoundSpec(c)
     if(sp.kind==='commerce'){
@@ -274,6 +363,35 @@ for(let sd=0;sd<24;sd++){
   }
 }
 assert.ok(totalCoreCompounds/24>=10,`Expected dense urban core (>=10 compounds per 108x108m), got ${(totalCoreCompounds/24).toFixed(1)}`)
+
+// Exercise overlap detection at actual full county seats, including both
+// adjacent rows. Intermediate sites can be rural and have no urban plan.
+{
+  const r=world(731),seen=new Set()
+  const counties=[[0,0],[nextCounty(r,0,0,-1),0],[nextCounty(r,0,0,1),0],
+    [nextCounty(r,0,-1,-1),-1],[nextCounty(r,0,-1,1),-1],
+    [nextCounty(r,0,1,-1),1],[nextCounty(r,0,1,1),1]]
+  let shiftedSites=0,shiftedValleys=0
+  for(const [k,j] of counties){
+    assert.ok(Number.isInteger(k),`Invalid county index on row ${j}`)
+    assert.equal(settlementRank(r,k,j),'county',`Site ${k},${j} is not a county`)
+    const key=`${k},${j}`
+    assert.ok(!seen.has(key),`Duplicate county fixture ${key}`);seen.add(key)
+    const u=siteU(r,k,j),du=Math.abs(u-k*BASIN_PITCH)
+    const dv=Math.abs(valleyAxisV(r,j,u)-j*BASIN_PITCH)
+    assert.ok(du<=SITE_U_REACH,`County ${key} exceeds site reach`)
+    assert.ok(dv<=AXIS_REACH+1e-6,`County ${key} exceeds river-axis reach`)
+    if(du>1)shiftedSites++
+    if(dv>40)shiftedValleys++
+    const cs=compoundsInBounds(r,...townSearchBounds(r,k,j))
+    const countyId=countyPlan(r,k,j).id
+    const own=cs.filter(c=>c.id.startsWith(`${countyId}/`))
+    assert.ok(own.length>=10,`Expected compound fixtures in county ${key}; got ${own.length}`)
+    for(let i=0;i<cs.length;i++)for(let n=i+1;n<cs.length;n++)
+      assert.ok(!compoundsOverlap(cs[i],cs[n]),`County ${key} overlapping compounds: ${cs[i].id} & ${cs[n].id}`)
+  }
+  assert.ok(shiftedSites>0&&shiftedValleys>0,'Expected displaced regional sites and river axes')
+}
 
 // Grounded curb precision checks:
 // (a) Seed 224 (0,1) junction cap near (2.806055, 37.333984) plunges well below actual 4.932 m moss!
@@ -355,7 +473,21 @@ assert.ok(totalCoreCompounds/24>=10,`Expected dense urban core (>=10 compounds p
   assert.ok(wireTile&&wireTris>=256,`Expected dense dark-tinted overhead conductor span, got ${wireTris}`)
   // Select an actual moss triangle beside a road; the old coordinate is now paving.
   let moss=null
-  for(const [ti,tj] of [[-3,-4],[-4,-4],[-3,-3],[-4,-3],[-2,-4]]){
+  const mossTiles=[[-3,-4],[-4,-4],[-3,-3],[-4,-3],[-2,-4],[-6,6]]
+  for(const street of townPlan(root,0,0).streets){
+    for(let u=street.lo;u<=street.hi;u+=36){
+      const f=streetFrame(root,0,u,street.v)
+      for(const side of [-1,1]){
+        const [x,z]=survey.frame.pointToDisplay(toQ(u+side*f.nx*(street.halfW+3.5)),toQ(f.v+side*f.nv*(street.halfW+3.5)))
+        mossTiles.push([Math.floor(fromQ(x)/36),Math.floor(fromQ(z)/36)])
+      }
+    }
+  }
+  const seenMossTiles=new Set()
+  for(const [ti,tj] of mossTiles){
+    const key=`${ti},${tj}`
+    if(seenMossTiles.has(key))continue
+    seenMossTiles.add(key)
     const tile=compileV3Tile(survey,ti,tj,true).tile
     for(const m of tile.meshes){
       if(m.detail)continue
@@ -412,7 +544,7 @@ const vertRayTop=(tile,lx,lz)=>{
       const [dxQ,dzQ]=sv.frame.pointToDisplay(toQ(c.su),toQ(c.sv))
       const ti=Math.floor(dxQ/(36*1024)), tj=Math.floor(dzQ/(36*1024))
       const cxT=ti*36+18, czT=tj*36+18
-      const [fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+      const [fx,fz]=displayFace(sv,c)
       if(c.kind==='factory'&&!checkedFactory){
         const pf=compileV3Tile(sv,ti,tj,false)
         const px=fromQ(dxQ)+fx*(-2.0)-cxT, pz=fromQ(dzQ)+fz*(-2.0)-czT
@@ -461,7 +593,7 @@ const vertRayTop=(tile,lx,lz)=>{
     const {seed,sv,c}=findCompound('factory',c=>!!c.large===large)
     const [ti,tj]=owner(sv,c), tile=compileV3Tile(sv,ti,tj,false).tile
     const [x,z]=location(sv,c,large?22:21.2*.38,large?-14:-2-12.4*.28)
-    const [cx,cz]=location(sv,c),[fx,fz]=sv.frame.vecToDisplay(c.faceU,c.faceV)
+    const [cx,cz]=location(sv,c),[fx,fz]=displayFace(sv,c)
     const lx=x-(ti*36+18),lz=z-(tj*36+18)
     let redWall=0,chimney=0
     for(const m of tile.meshes){
@@ -526,6 +658,60 @@ const vertRayTop=(tile,lx,lz)=>{
       const [rx,,rz]=wk.resolve(px,pz,fy)
       assert.ok(Math.hypot(rx-px,rz-pz)<0.01,`Seed 25 (0,3) landmark approach blocked at d=${d}: push=${Math.hypot(rx-px,rz-pz)}`)
     }
+  }
+  // Diagonal cross-street centreline must agree with the road query and have
+  // exactly one asphalt layer, with no sidewalk covering the carriageway.
+  {
+    let checked=0
+    for(const seed of [0,1,42,731]){
+      let found=false
+      const r=world(seed),sv=createSurvey(seed,r),plan=townPlan(r,0,0)
+      for(const cross of plan.crossings){
+        if(cross.bridge||Math.abs(cross.endU-cross.u)<6)continue
+        const va=streetV(r,0,cross.u,cross.from),vb=streetV(r,0,cross.endU,cross.to)
+        const {ribbons}=roadRibbonsInBounds(r,Math.min(cross.u,cross.endU)-12,Math.max(cross.u,cross.endU)+12,Math.min(va,vb)-12,Math.max(va,vb)+12)
+        const rib=ribbons.find(x=>x.id===cross.id&&x.axis==='cross')
+        if(!rib)continue
+        for(let n=0;n<rib.pts.length-1;n++){
+          const a=rib.pts[n],b=rib.pts[n+1], mid=(rib.cross.vLo+rib.cross.vHi)*.5
+          if(Math.abs((a.v+b.v)*.5-mid)>5)continue
+          const expected=crossStation({u:cross.u,endU:cross.endU,vLo:rib.cross.vLo,vHi:rib.cross.vHi},a.v)
+          assert.ok(Math.abs(a.u-expected.u)<1e-6&&Math.abs(a.u-cross.u)>1,`Seed ${seed} diagonal ribbon ignores planned endpoint`)
+          const u=a.u+(b.u-a.u)*.37+a.nx*.21,v=a.v+(b.v-a.v)*.37+a.nv*.21
+          const [xq,zq]=sv.frame.pointToDisplay(toQ(u),toQ(v)),x=fromQ(xq),z=fromQ(zq)
+          const ti=Math.floor(x/36),tj=Math.floor(z/36),lx=x-(ti*36+18),lz=z-(tj*36+18)
+          if(Math.abs(lx)>16||Math.abs(lz)>16)continue
+          const rd=roadAt(r,u,v)
+          assert.equal(rd.id,cross.id,`Seed ${seed} diagonal centre selects ${rd.id}`)
+          assert.ok(rd.dist<.5,`Seed ${seed} diagonal centre is ${rd.dist} m from road query`)
+          const tile=compileV3Tile(sv,ti,tj,true).tile
+          let asphalt=0,stone=0
+          for(const m of tile.meshes){
+            if(m.detail)continue
+            const d=m.data,idx=m.index
+            for(let k=0;k<idx.length;k+=3){
+              const i=idx[k]*16,j=idx[k+1]*16,l=idx[k+2]*16
+              if(d[i+4]<.5)continue
+              const det=(d[j]-d[i])*(d[l+2]-d[i+2])-(d[l]-d[i])*(d[j+2]-d[i+2])
+              if(Math.abs(det)<1e-9)continue
+              const p=((lx-d[i])*(d[l+2]-d[i+2])-(d[l]-d[i])*(lz-d[i+2]))/det
+              const q=((d[j]-d[i])*(lz-d[i+2])-(lx-d[i])*(d[j+2]-d[i+2]))/det
+              if(p>=-1e-5&&q>=-1e-5&&p+q<=1+1e-5){
+                const mat=Math.round(d[i+11])
+                if(mat===M.asphalt)asphalt++
+                if(mat===M.stone)stone++
+              }
+            }
+          }
+          assert.equal(asphalt,1,`Seed ${seed} diagonal cross-street has ${asphalt} asphalt layers`)
+          assert.equal(stone,0,`Seed ${seed} diagonal cross-street has ${stone} sidewalk layers`)
+          found=true;checked++;break
+        }
+        if(found)break
+      }
+      assert.ok(found,`Seed ${seed} lacks a sampled diagonal cross-street`)
+    }
+    assert.equal(checked,4,'Expected diagonal cross-street samples across four seeds')
   }
   // Planned through junction: single asphalt layer, no sidewalk over the trunk.
   {

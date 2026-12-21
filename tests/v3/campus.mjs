@@ -4,7 +4,7 @@ import {basketballHoop,schoolGate} from '../../src/world/districts/civic.js'
 import {begin,finish} from '../../src/world/geometry.js'
 import {world,child} from '../../src/world/v3/seed.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
-import {emitCivicCompound} from '../../src/world/v3/programs/civic.js'
+import {emitCivicCompound,largeCampusAdditions} from '../../src/world/v3/programs/civic.js'
 
 const parent=child(child(world(731),'county',0),'district',0)
 const render=(comp,spec,yaw,proxy)=>{
@@ -76,6 +76,8 @@ for(const proxy of [false,true]){
   }
 }
 
+// Pre-upgrade proxy triangle counts; only large hospital/factory may add <=150 each.
+const proxyBaseline={school:1686,hospital:750,factory:488}
 for(const kind of ['school','hospital','factory']){
   const comp={kind,large:true,w:62,d:46,padY:0,cohort:0,countyName:'东风',node:child(parent,'compound',kind,0)}
   const spec=buildCompoundSpec(comp,{collectTrace:true})
@@ -84,6 +86,23 @@ for(const kind of ['school','hospital','factory']){
   assert.ok(spec.trace.some(x=>x.includes('detail')),'semantic detail node must be traced')
   assert.equal(spec.entry.standZ,25.5)
   assert.deepEqual(buildCompoundSpec(comp,{collectTrace:true}),spec)
+  const additions=largeCampusAdditions(kind)
+  if(kind==='school')assert.equal(additions.length,0,'school sports grounds must stay untouched')
+  else{
+    const roles=kind==='hospital'
+      ?['admission','emergency','gatehouse','pharmacy','bikeShed']
+      :['repairWing','rawWarehouse','finishedWarehouse','gatehouse','dispatch','bikeShed']
+    assert.deepEqual(additions.map(a=>a.role),roles,`${kind} support-building layout changed`)
+    for(const a of additions){
+      assert.ok(Math.abs(a.x)+a.w/2<=30&&a.z+a.d/2<=21.6&&a.z-a.d/2>=-21.6,`${kind} ${a.role} outside campus walls`)
+      assert.ok(a.w>2&&a.d>2&&a.h>2,`${kind} ${a.role} has degenerate footprint`)
+    }
+    for(let i=0;i<additions.length;i++)for(let j=i+1;j<additions.length;j++){
+      const a=additions[i],b=additions[j]
+      assert.ok(Math.abs(a.x-b.x)>=(a.w+b.w)/2-1e-6||Math.abs(a.z-b.z)>=(a.d+b.d)/2-1e-6,
+        `${kind} ${a.role} overlaps ${b.role}`)
+    }
+  }
   for(const yaw of [0,Math.PI/2,Math.PI,-Math.PI/2]){
     const full=render(comp,spec,yaw,false),proxy=render(comp,spec,yaw,true)
     if(kind==='school'&&yaw===0)for(const [built,isProxy] of [[full,false],[proxy,true]]){
@@ -93,6 +112,12 @@ for(const kind of ['school','hospital','factory']){
       assert.ok(rayTint(built,[firstBar,1.62,22.5],[0,0,-1],0x414d47),'campus gate must use distributed rails')
     }
     assert.ok(triangles(proxy)<1800,`${kind} proxy ${triangles(proxy)}`)
+    assert.ok(triangles(proxy)<=proxyBaseline[kind]+(kind==='school'?0:150),
+      `${kind} proxy ${triangles(proxy)} exceeds pre-upgrade ${proxyBaseline[kind]} + 150`)
+    if(kind==='school'){
+      assert.equal(triangles(proxy),proxyBaseline.school,'school proxy geometry must stay unchanged')
+      assert.equal(triangles(full),19040,'school full geometry must stay unchanged')
+    }
     assert.ok(triangles(full)<150000,`${kind} full ${triangles(full)}`)
     assert.equal(proxy.collision.length,0)
     assert.equal(proxy.levels.length,0)
@@ -112,6 +137,35 @@ for(const kind of ['school','hospital','factory']){
     for(const [x,z,blocked] of [[0,21.8,false],[15,21.8,true],[30.3,0,true],[0,-21.8,true]]){
       const [wx,wz]=toWorld(x,z)
       assert.equal(full.collision.some(b=>contains(b,wx,wz)),blocked,`${kind} wall at ${x},${z}`)
+    }
+    // Every new support building keeps an exact OBB collider and shared structural mass in both LODs.
+    for(const a of additions){
+      if(a.kind==='bikeShed')continue
+      const [wx,wz]=toWorld(a.x,a.z)
+      const cy=Math.cos(yaw),sy=Math.sin(yaw)
+      const match=full.collision.find(b=>Math.abs(b[0]-wx)<1e-4&&Math.abs(b[2]-wz)<1e-4&&
+        Math.abs(b[3]-a.w/2)<1e-4&&Math.abs(b[4]-a.h/2)<1e-4&&Math.abs(b[5]-a.d/2)<1e-4&&
+        Math.abs(b[6]-cy)<1e-4&&Math.abs(b[7]-sy)<1e-4)
+      assert.ok(match,`${kind} ${a.role} missing exact OBB collision at yaw ${yaw}`)
+      assert.ok(contains(match,wx,wz),`${kind} ${a.role} collision does not cover its footprint`)
+      for(const [lx,y,lz] of [[a.x-a.w/2,0,a.z-a.d/2],[a.x+a.w/2,a.h,a.z+a.d/2]]){
+        const [vx,vz]=toWorld(lx,lz)
+        assert.ok(hasVertex(full,vx,y,vz)&&hasVertex(proxy,vx,y,vz),
+          `${kind} ${a.role} structural mass differs between LODs`)
+      }
+    }
+    // Gates, central approach corridors and the factory loading yard stay walkable.
+    const clear=[]
+    if(kind==='hospital'){
+      for(const z of [21.8,19,15,11,7,4])for(const x of [-2.5,0,2.5])clear.push([x,z,'approach'])
+    }else if(kind==='factory'){
+      for(const z of [21.8,19,15,11,7,4])for(const x of [-2.5,0,2.5])clear.push([x,z,'approach'])
+      for(const x of [0,5,10,15])for(const z of [4,8,12,15])clear.push([x,z,'loading yard'])
+      for(const x of [-27,-25])clear.push([x,3.8,'repair wing service passage'])
+    }
+    for(const [x,z,label] of clear){
+      const [wx,wz]=toWorld(x,z)
+      assert.ok(!full.collision.some(b=>contains(b,wx,wz)),`${kind} ${label} blocked at ${x},${z}`)
     }
     assert.deepEqual(render(comp,spec,yaw,true),proxy,'proxy output must be deterministic')
   }
