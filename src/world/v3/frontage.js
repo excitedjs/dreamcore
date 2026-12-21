@@ -3,9 +3,14 @@
 import {streetV,crossStation} from './alignment.js'
 import {child,unit,bits} from './seed.js'
 import {siteU} from './sites.js'
-import {BASIN_PITCH} from './limits.js'
-import {roadRibbonsInBounds} from './roads.js'
+import {BASIN_PITCH,Q} from './limits.js'
+import {fromQ,toQ} from './frame.js'
+import {blocksSidewalk,roadRibbonsInBounds,SIDEWALK_W,WALK_LIFT} from './roads.js'
+import {heightAt} from './terrain.js'
 import {commercialDistance,commercialProbability} from './commercial.js'
+
+const MAX_FRONTAGE_GAP=5.5
+const MAX_CUT=.54, MAX_FILL=.58
 
 function polygon(points){
   const us=points.map(p=>p[0]), vs=points.map(p=>p[1])
@@ -42,21 +47,32 @@ const overlaps=(a,b)=>near(a,b)&&!separated(a,b)&&!separated(b,a)
 
 function roadSpace(root,c){
   const {ribbons}=roadRibbonsInBounds(root,c.seatU-400,c.seatU+300,c.seatV-466,c.seatV+365)
-  const roads=[],crossings=new Map()
-  const edge=(p,s)=>{
-    const r=s*(p.halfW+1.36)
+  const roads=[],crossings=new Map(),walks=new Map()
+  const edge=(p,s,add=1.36)=>{
+    const r=s*(p.halfW+add)
     return [p.u+r*p.nx,p.v+r*p.nv]
   }
   for(const rib of ribbons){
     if(rib.cross)crossings.set(rib.cross.id,rib.cross)
+    const street=rib.axis==='ew'&&rib.id===`trunk/ew/${c.j}`?120:
+      rib.axis==='back'&&rib.id.startsWith(`urban/back/${c.k}/${c.j}/`)?rib.offsetV:
+      rib.cross?.id.startsWith(`urban/cross/${c.k}/${c.j}/`)?rib.cross.id:null
+    if(street!==null&&!walks.has(street))walks.set(street,[])
     for(let i=1;i<rib.pts.length;i++){
       const a=rib.pts[i-1],b=rib.pts[i]
       roads.push(polygon([edge(a,1),edge(a,-1),edge(b,-1),edge(b,1)]))
+      if(street===null||!a.isUrban&&!b.isUrban)continue
+      for(const side of [-1,1]){
+        if(blocksSidewalk(rib,a,b,side))continue
+        const [u,v]=edge(a,side,SIDEWALK_W),[u1,v1]=edge(b,side,SIDEWALK_W)
+        walks.get(street).push({u,v,du:u1-u,dv:v1-v,nu:side*a.nx,nv:side*a.nv,
+          y0:fromQ(toQ(a.y)+toQ(WALK_LIFT)),y1:fromQ(toQ(b.y)+toQ(WALK_LIFT))})
+      }
     }
     if(rib.cross)for(const p of [rib.pts[0],rib.pts.at(-1)])
       roads.push(rect(p.u,p.v,0,1,8.32,6))
   }
-  return {roads,crossings}
+  return {roads,crossings,walks}
 }
 
 function frame(group){
@@ -71,6 +87,122 @@ function frame(group){
   return {group,u,v,a,b,w:r-l,d:s-t,shape:rect(u,v,a,b,r-l,s-t)}
 }
 
+// Shoot from the actual front edge along the gate's bearing, onto the
+// rendered outer kerb. Side and stop-line clipping match the road stations.
+function landing(p,walk,across){
+  const {faceU:a,faceV:b}=p
+  const u=p.su+a*p.d/2+b*across,v=p.sv+b*p.d/2-a*across
+  let best=null
+  for(const s of walk){
+    if(a*s.nu+b*s.nv>=-.35)continue
+    const det=a*s.dv-b*s.du
+    if(Math.abs(det)<1e-7)continue
+    const du=s.u-u,dv=s.v-v,t=(du*b-dv*a)/det
+    if(t<0||t>1)continue
+    const run=(du*s.dv-dv*s.du)/det
+    if(run<-.025||run>MAX_FRONTAGE_GAP||(best&&run>=best.run))continue
+    best={run,y:s.y0+t*(s.y1-s.y0)}
+  }
+  return best
+}
+
+// A long level court can meet several streets, and the narrow lots behind
+// a shop may have no surveyed footway. Transfer the entrance elevations
+// into the block subject to the available run between actual pad edges.
+// A group is one rigid terrace, even if its slabs have different owners.
+function tieNeighbours(lots){
+  const links=[]
+  const distance=(a,b)=>{
+    const u=b.u-a.u,v=b.v-a.v
+    const cos=Math.abs(a.a*b.a+a.b*b.b),sin=Math.abs(a.a*b.b-a.b*b.a)
+    const gap=(p,q)=>Math.max(
+      Math.abs(u*p.b-v*p.a)-(p.w+q.w*cos+q.d*sin)*.5,
+      Math.abs(u*p.a+v*p.b)-(p.d+q.d*cos+q.w*sin)*.5)
+    return Math.max(gap(a,b),gap(b,a))
+  }
+  const range=4
+  lots.sort((a,b)=>a.shape.l-b.shape.l)
+  for(let i=0;i<lots.length;i++){
+    const a=lots[i]
+    for(let j=i+1;j<lots.length;j++){
+      const b=lots[j]
+      if(b.shape.l>a.shape.r+range)break
+      if(!near(a.shape,b.shape,range))continue
+      const d=distance(a,b)
+      if(d<=range)links.push({a,b,limit:toQ(Math.max(.025,d*.115))})
+    }
+  }
+  // Project the lot heights onto the pairwise limits. Give an actual
+  // doorway priority over the estimated floor of a back lot. At a hard
+  // constraint the remaining rise belongs at the retaining wall.
+  for(let pass=0;pass<8;pass++){
+    let changed=false
+    for(const {a,b,limit} of links){
+      const high=a.y>b.y?a:b,low=high===a?b:a
+      const excess=high.y-low.y-limit
+      if(excess<=0)continue
+      const up=low.hi-low.y,down=high.y-high.lo
+      if(low.group[0].court&&low.entry&&excess<toQ(.12))continue
+      const share=high.entry===low.entry ? .5 : high.entry ? 1 : 0
+      const raise=Math.min(up,Math.max(excess-down,Math.round(excess*share)))
+      const lower=Math.min(down,excess-raise)
+      low.y+=raise
+      high.y-=lower
+      if(raise||lower)changed=true
+    }
+    if(!changed)break
+  }
+  for(const {group,y} of lots)for(const p of group)p.padY=fromQ(y)
+}
+
+function gradeFrontages(root,pads,walks){
+  const lots=[]
+  const groups=new Map()
+  for(const p of pads){
+    if(p.sector==='village')continue
+    const key=p.court?.id??p.id
+    if(!groups.has(key))groups.set(key,[])
+    groups.get(key).push(p)
+  }
+  for(const group of groups.values()){
+    const gate=group[0].court?group.find(p=>p.court.gate):group[0]
+    const walk=walks.get(gate?.frontage)
+    const entry=gate&&walk&&landing(gate,walk,0)
+    const lot=frame(group)
+    const {u,v,a,b,w,d}=lot
+    let minY=-Infinity,maxY=Infinity,dry=true
+    for(const x of [-w/2,0,w/2])for(const z of [-d/2,0,d/2]){
+      const ground=heightAt(root,u+b*x+a*z,v-a*x+b*z)
+      if(ground.wet)dry=false
+      minY=Math.max(minY,ground.bedY-MAX_CUT,ground.floodY+.48)
+      maxY=Math.min(maxY,ground.bedY+MAX_FILL)
+    }
+    if(!dry)continue
+    // A level bay can span a sloping street. Keep its ends near the same
+    // kerb grade while centring the landing on the actual entrance.
+    if(entry)for(const p of group){
+      if(p.court&&!p.court.front)continue
+      for(const across of [-p.w*.47,p.w*.47]){
+        const edge=landing(p,walk,across)
+        if(!edge)continue
+        const step=Math.min(.24,.13+Math.max(0,edge.run)*.08)
+        minY=Math.max(minY,edge.y-step)
+        maxY=Math.min(maxY,edge.y+step+(p.court ? .134 : 0))
+      }
+    }
+    const lo=Math.ceil(minY*Q), hi=Math.floor(maxY*Q)
+    if(lo>hi)continue
+    const target=entry?entry.y+Math.max(.012,Math.min(.023,(entry.run-.15)/12)):group[0].padY
+    const y=Math.max(lo,Math.min(hi,toQ(target)))
+    const slack=entry?toQ(.006):Infinity
+    // A gated compound has a built-in 134 mm step. It can take that
+    // rise at the gate if the uphill lots would otherwise be undercut.
+    const climb=entry&&gate.court?toQ(.134):slack
+    lots.push({...lot,entry:!!entry,y,lo:Math.max(lo,y-slack),hi:Math.min(hi,y+climb)})
+  }
+  tieNeighbours(lots)
+}
+
 export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
   if(!pads.length)return
   const groups=new Map()
@@ -79,7 +211,7 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
     if(!groups.has(key))groups.set(key,[])
     groups.get(key).push(p)
   }
-  const {roads,crossings}=roadSpace(root,c)
+  const {roads,crossings,walks}=roadSpace(root,c)
   // Rotate campuses and shared courts first: individual shops can find room
   // around their rigid frames, whereas the reverse can pin a gate or campus
   // at an obsolete bearing.
@@ -145,6 +277,7 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
   }
   if(center)subdivideCoreHousing(root,c,pads,center)
   closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings,center)
+  gradeFrontages(root,pads,walks)
 }
 
 // Behind the four shop corners land is shared by narrow, deep dwellings.

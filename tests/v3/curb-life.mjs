@@ -13,6 +13,7 @@ import {shopLayout,thresholdDepth} from '../../src/world/districts/highstreet.js
 const bytes=b=>b.meshes.reduce((n,m)=>n+m.data.byteLength+m.index.byteLength,0)
 const axes=new Set(),types=new Set()
 let peak=0,scenes=0
+const grounded=new Set()
 for(const seed of [42,2025]){
   const root=world(seed),survey=createSurvey(seed,root)
   for(let i=-2;i<=2;i++)for(let j=-2;j<=2;j++){
@@ -23,8 +24,8 @@ for(const seed of [42,2025]){
     const u0=Math.min(...us),u1=Math.max(...us),v0=Math.min(...vs),v1=Math.max(...vs)
     const ribbons=roadRibbonsInBounds(root,u0-8,u1+8,v0-8,v1+8).ribbons
     const compounds=compoundsInBounds(root,u0-22,u1+22,v0-22,v1+22)
-    const build=(full,enabled,found=[])=>{
-      begin();emitUrbanStreetlife(survey,bounds,ribbons,full,compounds,{curbLife:enabled,onCurbLife:x=>found.push(x)});return finish()
+    const build=(full,enabled,found=[],sampleSurface)=>{
+      begin();emitUrbanStreetlife(survey,bounds,ribbons,full,compounds,{curbLife:enabled,sampleSurface,onCurbLife:x=>found.push(x)});return finish()
     }
     const found=[],withLife=build(true,true,found)
     if(!found.length)continue
@@ -44,6 +45,30 @@ for(const seed of [42,2025]){
     assert.deepEqual(proxyScenes,[],'curb life emitted in proxy')
     assert.equal(bytes(proxy),bytes(proxyBase),'curb life added proxy geometry')
     assert.equal(scene.positions.length,scene.type==='bikes'?2:1)
+    if(!grounded.has(scene.type)){
+      const planted=[],slope=(x,z)=>10+.02*x+.01*z,mesh=build(true,true,planted,slope)
+      const item=planted.find(x=>x.type===scene.type)
+      assert.ok(item,`missing sampled ${scene.type} fixture`)
+      for(const p of item.positions){
+        const offsets=item.type==='bikes'?[-.55,.55]:[-1.74,1.74],c=Math.cos(p.yaw),s=Math.sin(p.yaw)
+        for(let n=0;n<2;n++){
+          const x=p.lx+c*offsets[n],z=p.lz-s*offsets[n]
+          assert.ok(Math.abs(p.feet[n]-slope(x,z))<.001,`${item.type} sampled the wrong surface`)
+          if(item.type==='bikes'){
+            let bottom=Infinity
+            for(const m of mesh.meshes)for(let q=0;q<m.data.length;q+=16){
+              const d=m.data
+              if(Math.abs(d[q+8]-41/255)>1e-5||Math.abs(d[q+9]-44/255)>1e-5||Math.abs(d[q+10]-41/255)>1e-5)continue
+              if(Math.hypot(d[q]-x,d[q+2]-z)<.08)bottom=Math.min(bottom,d[q+1])
+            }
+            assert.ok(Math.abs(bottom-p.feet[n])<.012,`tire is not touching the sampled paver: ${bottom-p.feet[n]}`)
+          }
+        }
+      }
+      const missing=[];build(true,true,missing,()=>null)
+      assert.equal(missing.length,0,'unsupported curb life was emitted')
+      grounded.add(scene.type)
+    }
     for(const p of scene.positions){
       const rd=roadAt(root,p.u,p.v)
       assert.equal(rd.id,scene.roadId,'curb scene left its street')
@@ -60,6 +85,7 @@ for(const seed of [42,2025]){
 assert.ok(scenes>=4,'curb-life fixtures are vacuous')
 for(const axis of ['ew','back','cross'])assert.ok(axes.has(axis),`no ${axis} curb scene`)
 for(const type of ['bikes','notice'])assert.ok(types.has(type),`no ${type} scene`)
+for(const type of ['bikes','notice'])assert.ok(grounded.has(type),`no sampled ${type} scene`)
 // The full-size authored shelter must really occur, stand clear of entrances
 // and remain wholly owned by one streamed tile, including collision.
 for(const seed of [42,2025,731]){

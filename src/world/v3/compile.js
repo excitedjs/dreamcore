@@ -12,7 +12,7 @@ import {prepareBlockMesh} from '../../render/geometry-pages.js'
 import {townFields} from '../../resources/town-light.js'
 import {rayPrimitives} from '../../render/reflections/rayworld.js'
 import {buildRayTree,MAX_PRIMITIVES} from '../../render/reflections/raytree.js'
-import {Q,TILE_SIZE,TILE_TICKS} from './limits.js'
+import {Q,TILE_SIZE,TILE_TICKS,NATURAL_WALK_MAX_GRADE} from './limits.js'
 import {world,pick} from './seed.js'
 import {toQ,fromQ} from './frame.js'
 import {clipConvexPolyToTile,clipSegment3DToTile,clipTriToTile,clipCapToTile,clipBarrierToTile} from './clip.js'
@@ -21,7 +21,7 @@ import {createSurvey} from './county.js'
 import {streetV} from './alignment.js'
 import {heightAt} from './terrain.js'
 import {smooth,mix} from './geology.js'
-import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT} from './roads.js'
+import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,finishedGroundAt,finishedHeightAt,SHELF_V,BRIDGE_HALF,ROAD_LIFT,WALK_LIFT,SIDEWALK_W,blocksSidewalk} from './roads.js'
 import {compoundsInBounds,isUrbanPavedAt,padExtents} from './zoning.js'
 import {createFarmland} from './farmland.js'
 import {emitRiverLife} from './river-life.js'
@@ -35,6 +35,7 @@ import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
 import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
 import {emitStreetScatter} from './scatter.js'
 import {paveWalk} from './pavement.js'
+import {gradeJoins} from './grade-joins.js'
 import {streetSurface} from './street-surface.js'
 import {waterTowersInBounds,emitWaterTower} from './water-tower.js'
 
@@ -48,7 +49,7 @@ const MAX_FULL_TREES=14
 const MAX_ROCKS_PROXY=8
 const MAX_ROCKS_FULL=12
 const MAX_SHRUBS_FULL=20
-const MAX_WALKABLE_NAT_GRAD=0.345 // Strictly below RFC 35% natural walkable slope limit
+const MAX_WALKABLE_NAT_GRAD=NATURAL_WALK_MAX_GRADE-.005 // Strictly below RFC 35% natural walkable slope limit
 
 const ROCK_COLORS={
   sandstone:[0x8c7f6c,0x7a6f5e],
@@ -104,7 +105,7 @@ function tileSurveyBounds(frame,i,j,marginM=0){
   return {uMin,uMax,vMin,vMax,bounds:b}
 }
 
-// Exact 3D triangle slope (|nx, nz| / |ny|) directly from quantized vertices [p0, p1, p2].
+// Exact 3D triangle slope (|nx, nz| / |ny|) directly from the emitted vertices [p0, p1, p2].
 function triSlopeFromQ(p0,p1,p2){
   const e1x=p1[0]-p0[0], e1y=p1[1]-p0[1], e1z=p1[2]-p0[2]
   const e2x=p2[0]-p0[0], e2y=p2[1]-p0[1], e2z=p2[2]-p0[2]
@@ -554,6 +555,10 @@ export function compileV3Tile(survey,i,j,full=true){
   const pavementBed=full?streetSurface():null
   const toLocal=(xQ,yQ,zQ)=>[fromQ(xQ-cx),fromQ(yQ),fromQ(zQ-cz)]
 
+  // Where the terrain is cut to the road outline, the road carries
+  // its own compacted base. It follows the exact same clipped rails.
+  let roadBase=false
+  const subgrade=([x,y,z])=>[x,y-ROAD_LIFT,z]
   const pushGroundTri=(p0,p1,p2,col,mat,fx,passable,isStair=false,datum=0,edge=null)=>{
     const a=toLocal(...p0), b=toLocal(...p1), c=toLocal(...p2)
     if(fx===FX.earth){
@@ -563,6 +568,7 @@ export function compileV3Tile(survey,i,j,full=true){
     if(full&&mat===M.asphalt)visibleStreet.add(a,b,c)
     const uv=[a[0]/4,a[2]/4,b[0]/4,b[2]/4,c[0]/4,c[2]/4]
     triangle(a,b,c,col,mat,fx,datum,uv,edge)
+    if(roadBase&&mat===M.asphalt)triangle(subgrade(a),subgrade(b),subgrade(c),0x645f56,M.paving,0,0,uv)
     if(!proxy&&fx!==FX.rainwater){
       supportTris.push({
         tri:[
@@ -638,6 +644,8 @@ export function compileV3Tile(survey,i,j,full=true){
     return emitted
   }
 
+  const joins=gradeJoins(frame,bounds,compoundsAll,triSlopeFromQ)
+  const townFaces=[]
   // 3a. Shared 12x12 terrain lattice with EXACT signed bed-stage shoreline clipping!
   // Guarantees: 0.000 mm walkable underwater terrain, 0.000 mm dry bank returning -Infinity, and 0-tick water seam match!
   for(let gz=0;gz<GRID_N;gz++){
@@ -674,7 +682,8 @@ export function compileV3Tile(survey,i,j,full=true){
           if(area2<1)continue
           const triGrad=triSlopeFromQ(p0,p1,p2)
           if(!wet.length&&!paved&&dryRole==='natural')dryFaces.push([p0,p1,p2])
-          pushGroundTri(p0,p1,p2,stDry.col,stDry.mat,stDry.fx,triGrad<=MAX_WALKABLE_NAT_GRAD)
+          if(joins&&!wet.length)townFaces.push([p0,p1,p2,stDry])
+          else pushGroundTri(p0,p1,p2,stDry.col,stDry.mat,stDry.fx,triGrad<=MAX_WALKABLE_NAT_GRAD)
         }
         for(const [w0,w1,w2] of wet){
           const b0=[w0.xQ,w0.yQ,w0.zQ], b1=[w1.xQ,w1.yQ,w1.zQ], b2=[w2.xQ,w2.yQ,w2.zQ]
@@ -691,24 +700,13 @@ export function compileV3Tile(survey,i,j,full=true){
   farm.emit(dryFaces)
 
   // 3b. Exact Clipped Continuous Road Ribbons (globally anchored, full-quad clipped -> crossfall < 0.2%!).
+  roadBase=Boolean(joins)
   const roads=[]
   const ROAD_LIFT_Q=toQ(ROAD_LIFT)
-  const WALK_LIFT_Q=toQ(ROAD_LIFT+0.06)
+  const WALK_LIFT_Q=toQ(WALK_LIFT)
   const snapPt=(u,v)=>{
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
     return [snapToTileGrid(dxQ),snapToTileGrid(dzQ)]
-  }
-  const blocksSidewalk=(rib,pA,pB,side)=>{
-    if(pA.noSidewalk||pB.noSidewalk)return true
-    if(!rib.juncs)return false
-    const u0=Math.min(pA.u,pB.u), u1=Math.max(pA.u,pB.u)
-    for(const jn of rib.juncs){
-      const matchSide=rib.axis==='back'?(jn.backSide===0||jn.backSide===side):(jn.side===0||jn.side===side)
-      if(!matchSide)continue
-      const pad=jn.swHw??jn.hw
-      if(jn.u+pad>u0&&jn.u-pad<u1)return true
-    }
-    return false
   }
   // Exact BigInt rational clipped vertical curb/retaining-skirt wall (shares BIT-IDENTICAL integer ticks
   // with clipConvexPolyToTile on the top edge -> 0.000 mm mismatch; plunges >= 35 cm below finished terrain!).
@@ -748,6 +746,7 @@ export function compileV3Tile(survey,i,j,full=true){
       const [axR,azR]=snapPt(pA.u+pA.nx*pA.halfW,pA.v+pA.nv*pA.halfW)
       const [bxL,bzL]=snapPt(pB.u-pB.nx*pB.halfW,pB.v-pB.nv*pB.halfW)
       const [bxR,bzR]=snapPt(pB.u+pB.nx*pB.halfW,pB.v+pB.nv*pB.halfW)
+      joins?.street([[axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL]])
       const hit=emitClippedQuad([axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL],colAsph,M.asphalt,FX.wet,true,rib.axis==='ns')
       if(hit){
         const [mxQ,mzQ]=frame.pointToDisplay(toQ((pA.u+pB.u)*0.5),toQ((pA.v+pB.v)*0.5))
@@ -760,7 +759,7 @@ export function compileV3Tile(survey,i,j,full=true){
       // Solid grounded concrete sidewalks: top slab + exact shared-tick inner curb riser + outer retaining skirt
       // plunged >= 0.35 m below BOTH finished terrain and base terrain + junction end-caps!
       if(pA.isUrban||pB.isUrban){
-        const swA=pA.halfW+1.25, swB=pB.halfW+1.25
+        const swA=pA.halfW+SIDEWALK_W, swB=pB.halfW+SIDEWALK_W
         const wYaQ=toQ(pA.y)+WALK_LIFT_Q, wYbQ=toQ(pB.y)+WALK_LIFT_Q
         for(const side of [-1,1]){
           if(blocksSidewalk(rib,pA,pB,side))continue
@@ -773,6 +772,12 @@ export function compileV3Tile(survey,i,j,full=true){
           const [sBx0,sBz0]=snapPt(uB0,vB0)
           const [sBx1,sBz1]=snapPt(uB1,vB1)
           const rails=[[sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0]]
+          if(joins){
+            // Let the outer kerb overhang the infill by two ticks to
+            // cover independent rounding of the two clipped surfaces.
+            const inset=(p,q)=>p.map((n,k)=>n+Math.round((q[k]-n)*2/(SIDEWALK_W*Q)))
+            joins.street([rails[0],inset(rails[1],rails[0]),inset(rails[2],rails[3]),rails[3]])
+          }
           const swHit=proxy?emitClippedQuad(...rails,0x8c8980,M.stone,FX.wet,true):
             paveWalk(root,bounds,rib,side,...rails,emitClippedQuad,(pA.u+pB.u)*.5,visibleStreet,pavementBed.sample)
           if(!proxy&&swHit){
@@ -831,15 +836,38 @@ export function compileV3Tile(survey,i,j,full=true){
     const sL=[sLx,toQ(jp.stopL.y)+ROAD_LIFT_Q,sLz]
     const sR=[sRx,toQ(jp.stopR.y)+ROAD_LIFT_Q,sRz]
     if(railQ.length===2){
+      joins?.street([...railQ,sR,sL])
       emitClippedQuad(railQ[0],railQ[1],sR,sL,colAsph,M.asphalt,FX.wet,true)
     }else{
       // Exact fan partitioning [R_0..R_{m-1}, sR, sL] with ZERO interior T-junctions on either boundary!
       const m=railQ.length
-      for(let k=0;k<m-2;k++)emitClippedTri(railQ[k],railQ[k+1],sL,colAsph,M.asphalt,FX.wet,true)
-      emitClippedTri(railQ[m-2],sR,sL,colAsph,M.asphalt,FX.wet,true)
-      emitClippedTri(railQ[m-2],railQ[m-1],sR,colAsph,M.asphalt,FX.wet,true)
+      const fill=(a,b,c)=>{
+        joins?.street([a,b,c])
+        emitClippedTri(a,b,c,colAsph,M.asphalt,FX.wet,true)
+      }
+      for(let k=0;k<m-2;k++)fill(railQ[k],railQ[k+1],sL)
+      fill(railQ[m-2],sR,sL)
+      fill(railQ[m-2],railQ[m-1],sR)
     }
   }
+
+  roadBase=false
+  for(const [a,b,c,style] of townFaces){
+    const emit=(p,q,r)=>pushGroundTri(p,q,r,style.col,style.mat,style.fx,triSlopeFromQ(p,q,r)<=MAX_WALKABLE_NAT_GRAD)
+    if(!joins.pave(a,b,c,emit,style))emit(a,b,c)
+  }
+  if(full&&joins){
+    // A neighbouring lot may be owned by a proxy. Keep its support inside
+    // its actual perimeter, never across the approach from the footway.
+    for(const pad of joins.pads){
+      const pts=clipConvexPolyToTile(pad.edges.map(e=>e.a),bounds)
+      for(let i=2;i<pts.length;i++){
+        const tri=[pts[0],pts[i-1],pts[i]].map(([x,y,z])=>[x-cx,y,z-cz])
+        if(triSlopeFromQ(...tri)===0)supportTris.push({tri,passable:true})
+      }
+    }
+  }
+  joins?.finish()
 
   // 3c. Certified Continuous River Bridges (exact same snapPt & toQ(baseY)+ROAD_LIFT_Q as trunk/ns -> 0-tick abutment join!).
   const bridgePiers=[]
@@ -946,7 +974,7 @@ export function compileV3Tile(survey,i,j,full=true){
     if(o)emitWaterTower(t,o.lx,o.lz,t.yaw+frame.turn*Math.PI/2,proxy)
   }
   const support=proxy?null:packSupport(supportTris)
-  const busStops=emitUrbanStreetlife(survey,bounds,ribbons,full,reserved)
+  const busStops=emitUrbanStreetlife(survey,bounds,ribbons,full,reserved,{sampleSurface:visibleStreet?.sample})
   emitRiverLife(survey,bounds,full,reserved)
   if(full)emitStreetScatter(survey,bounds,ribbons,reserved,createSupportSampler(support),busStops,visibleStreet.sample)
 
@@ -1252,7 +1280,7 @@ export class V3WindowBuilder{
     delete generated.tile
     if(full&&tile.support){
       generated.supportCopy={
-        xyzQ:new Int32Array(tile.support.xyzQ),
+        xyzQ:tile.support.xyzQ.slice(),
         kind:new Uint8Array(tile.support.kind),
         binStart:new Uint32Array(tile.support.binStart),
         binTri:new Uint32Array(tile.support.binTri),

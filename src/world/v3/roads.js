@@ -22,7 +22,7 @@ const SHELF_V=120   // Guaranteed dry alluvial shelf centerline offset
 const BACK_V=168    // Compatibility export for existing callers
 const STEP=6
 const MIN_STATION_GAP=0.09 // Keep a one-tick elevation change below 2% between short stations
-const SIDEWALK_W=1.25
+export const SIDEWALK_W=1.25
 const TERMINAL_PAD=5.5 // Leave room for the terminal crossing, sidewalk and curved end rails
 const JUNCTION_DEPTH=1.8
 const ROAD_QUERY_PAD=12
@@ -36,6 +36,20 @@ const BRIDGE_SHOULDER=8.5
 const BRIDGE_CLEAR_PAD=3 // Includes the terrain lattice around the abutments
 const BRIDGE_CLEAR_FADE=2
 export const ROAD_LIFT=0.055
+export const WALK_LIFT=ROAD_LIFT+0.06
+
+export function blocksSidewalk(rib,pA,pB,side){
+  if(pA.noSidewalk||pB.noSidewalk)return true
+  if(!rib.juncs)return false
+  const u0=Math.min(pA.u,pB.u),u1=Math.max(pA.u,pB.u)
+  for(const jn of rib.juncs){
+    const matchSide=rib.axis==='back'?(jn.backSide===0||jn.backSide===side):(jn.side===0||jn.side===side)
+    if(!matchSide)continue
+    const pad=jn.swHw??jn.hw
+    if(jn.u+pad>u0&&jn.u-pad<u1)return true
+  }
+  return false
+}
 
 // Smooth control elevation along the E-W alluvial shelf trunk (v = +120, grade < 0.6%).
 export function trunkShelfY(root,j,U){

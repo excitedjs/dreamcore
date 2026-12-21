@@ -5,6 +5,7 @@ import {buriedChip,layPaver} from '../footpath.js'
 import {tuft} from '../props.js'
 import {bits} from './seed.js'
 import {Q} from './limits.js'
+import {SIDEWALK_W} from './roads.js'
 
 const clamp=t=>Math.max(0,Math.min(1,t))
 const inside=(x,z,b)=>x>=b.x0&&x<b.x1&&z>=b.z0&&z<b.z1
@@ -21,7 +22,7 @@ export function paveWalk(root,bounds,rib,side,a,b,c,d,facet,station,visibleStree
   // One bond per street, independent little repairs per stretch.
   const styles=rib.kind==='trunk'?['square','stone','square']:['stone','brick','stone','square']
   const style=styles[bits(root,'bond',rib.id.replaceAll('/','.'),side)%styles.length]
-  const W=1.25,kerb=.16,edge=1.18
+  const W=SIDEWALK_W,kerb=.16,edge=W-.07
   const linear=(x,z,i)=>{
     const t=x/L,k=z/W
     return a[i]+(b[i]-a[i])*k+t*((d[i]-a[i])*(1-k)+(c[i]-b[i])*k)
@@ -57,7 +58,11 @@ export function paveWalk(root,bounds,rib,side,a,b,c,d,facet,station,visibleStree
       const x=L*i/cols,row=[]
       for(let j=0;j<=rows;j++){
         const z=kerb+(edge-kerb)*j/rows
-        row.push(point(x,z,sink(x,z)))
+        // The recessed bed has more stations than either kerb. Extend
+        // it under both rails by two ticks so independent XZ rounding
+        // cannot open a slit between a long edge and a short one.
+        const inset=j===0?-2/Q:j===rows?2/Q:0
+        row.push(point(x,z+inset,sink(x,z)))
         if(i&&j){
           const drop=sink(x-L/cols*.5,z-(edge-kerb)/rows*.5)
           const soil=drop>.022?0x755538:drop>.009?0x775f47:0x615548

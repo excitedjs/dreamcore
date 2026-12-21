@@ -3,7 +3,7 @@
 // non-overlapping furniture reservations (>= 2.8 m), exact local grounding (finishedHeightAt),
 // globally deduplicated 30 m utility poles with EXACT rotated crossarm sockets shared across full & proxy LODs,
 // 4 unique overhead conductors (0 duplicates!), and v3-isolated grounded traffic lights!
-import {local,seeded,lod,box,flat,panel,quad,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vsub,vmul,M,FX,TAU} from '../geometry.js'
+import {local,seeded,lod,box,flat,panel,quad,triangle,column,wire,loop,rod,tube,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vsub,vmul,M,FX,TAU} from '../geometry.js'
 import {urbanCanopy} from './canopy.js'
 import {child,unit,bits} from './seed.js'
 import {toQ,fromQ} from './frame.js'
@@ -76,28 +76,41 @@ function v3TrafficLightProxy(){
 
 // A parked, kickstand-supported roadster. Its compact footprint shares the
 // same reserved curbside space as a bench and stays off the carriageway.
-function curbBicycle(visualOnly=false,color=0x303934,detailSeed=null){
+function curbBicycle(visualOnly=false,color=0x303934,detailSeed=null,slope=0,standY=0,stand=[-.23,.16]){
   const dark=color, metal=0x8e9388
+  const point=([x,y,z])=>[x,y+slope*x,z]
+  const bar=(a,b,r,c,m=M.iron,n=4)=>rod(point(a),point(b),r,c,m,n)
   for(const x of [-0.55,0.55]){
-    loop(x,0.35,0,0.34,0.025,0x292c29,true,12)
-    rod([x,0.35,-0.05],[x,0.35,0.05],0.03,metal,M.iron,4)
+    loop(x,0.359+slope*x,0,0.336,0.023,0x292c29,true,20)
+    loop(x,0.359+slope*x,0,0.303,0.012,metal,true,20)
+    bar([x,.359,-.06],[x,.359,.06],.037,metal)
+    // Six diameters form twelve visible spokes, each crossing the real hub.
+    for(let i=0;i<6;i++){
+      const a=i*Math.PI/6,dx=.303*Math.cos(a),dy=.303*Math.sin(a),y=.359+slope*x
+      rod([x-dx,y-dy,0],[x+dx,y+dy,0],.0045,0xa9b1a8,M.plain,3,.0045,0,0,false)
+    }
   }
-  const a=[-0.55,0.35,0], b=[-0.18,0.82,0], c=[0.05,0.35,0], d=[0.39,0.78,0], e=[0.55,0.35,0]
-  for(const [p,q] of [[a,b],[b,c],[c,a],[b,d],[d,c],[d,e]])rod(p,q,0.025,dark,M.iron,4)
-  rod(d,[0.32,1.03,0],0.022,metal,M.iron,4)
-  rod([0.32,1.03,-0.16],[0.32,1.03,0.16],0.018,metal,M.iron,4)
-  box(-0.22,0.88,0,0.26,0.06,0.14,0x473e35,M.wood)
-  rod([-0.12,0.32,0],[0,0.01,0.14],0.015,metal,M.iron,4)
-  if(visualOnly&&detailSeed!==null)lod(1,()=>seeded(detailSeed,()=>bikeDetail((detailSeed&0xffff)/1000,(detailSeed>>>16)/1000,color)))
+  const axle=[-.08,.315,0],seat=[-.24,.849,0],rear=[-.55,.359,0],front=[.55,.359,0],head=[.352,.855,0]
+  for(const [a,b] of [[axle,seat],[seat,head],[head,front],[seat,rear],[rear,axle],[axle,[.389,.749,0]]])bar(a,b,.021,dark)
+  for(const side of [-1,1]){
+    const points=[[.41,.689,0],[.285,1.099,0],[.286,1.099,side*.229],[.14,1.105,side*.229]].map(point)
+    tube(points,.016,metal,M.iron,5)
+  }
+  bar(seat,[-.24,.947,0],.021,metal)
+  box(-.27,.963+slope*-.27,0,.256,.065,.157,0x3d322a,M.iron)
+  rod(point([-.11,.269,0]),[stand[0],standY+.006,stand[1]],.014,metal,M.iron,4)
+  // The authored fittings share these exact frame coordinates. Avoid a
+  // detached horizontal detail assembly when the bicycle is pitched.
+  if(visualOnly&&detailSeed!==null&&Math.abs(slope)<.008)lod(1,()=>local(0,.009,0,0,()=>seeded(detailSeed,()=>bikeDetail((detailSeed&0xffff)/1000,(detailSeed>>>16)/1000,color))))
   if(!visualOnly)solid(0,0.48,0,1.55,0.95,0.34)
 }
 
 // Dongfeng's notice, with the same enamel frame and printed panels. It is
 // scenery on the narrow curb strip and deliberately adds no collision.
-function curbNotice(){
+function curbNotice(feet=[0,0]){
   box(0,1.555,0,3.84,1.63,.106,0x315451,M.iron)
   box(0,2.429,0,4.03,.093,.59,0x486566,M.iron)
-  for(const k of [-1,1])column(k*1.74,.01,0,.053,2.46,0x456461,M.iron)
+  for(const [i,k] of [-1,1].entries())column(k*1.74,feet[i]+.01,0,.053,2.46-feet[i],0x456461,M.iron)
   panel(0,2.177,.06,1.05,.249,'courtTitle')
   panel(-.72,1.438,.061,1.594,1.073,'notice')
   panel(.56,1.438,.061,.694,1.077,'ad3')
@@ -279,6 +292,40 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
     return {lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
   }
   const ownsPt=(u,v)=>tilePoint(u,v,true)
+  // The visible sampler addresses the already emitted tile-local paver tops.
+  // Probe the tire's contact patch, including paver edges, not terrain below.
+  const fitFeet=(o,yaw,offsets,fallback)=>{
+    const sample=options.sampleSurface,c=Math.cos(yaw),s=Math.sin(yaw),heights=[]
+    for(const entry of offsets){
+      const [x,z]=Array.isArray(entry)?entry:[entry,0]
+      if(!sample){heights.push(fallback);continue}
+      const px=o.lx+c*x+s*z,pz=o.lz-s*x+c*z,found=[]
+      for(const dx of [-.012,0,.012])for(const dz of [-.012,0,.012]){
+        const h=sample(px+dx,pz+dz)
+        if(Number.isFinite(h))found.push(h)
+      }
+      if(!found.length)return null
+      const lo=Math.min(...found),hi=Math.max(...found)
+      if(hi-lo>.025)return null
+      heights.push(hi)
+    }
+    if(Math.max(...heights)-Math.min(...heights)>.12)return null
+    return heights
+  }
+  const fitBike=(o,yaw,fallback)=>{
+    const wheels=fitFeet(o,yaw,[-.55,.55],fallback)
+    if(!wheels)return null
+    const c=Math.cos(yaw),s=Math.sin(yaw)
+    // A kickstand cannot rest in a mortar gap. Move only its foot to a
+    // nearby supported point; the bicycle and both tire contacts stay put.
+    for(const stand of [[-.23,.16],[-.23,.12],[-.23,.20],[-.28,.16],[-.18,.16],[-.28,.12],[-.18,.20]]){
+      const [x,z]=stand,px=o.lx+c*x+s*z,pz=o.lz-s*x+c*z
+      if(options.sampleSurface&&!Number.isFinite(options.sampleSurface(px,pz)))continue
+      const foot=fitFeet(o,yaw,[stand],fallback)
+      if(foot&&Math.max(...wheels,foot[0])-Math.min(...wheels,foot[0])<=.12)return {feet:[...wheels,foot[0]],stand}
+    }
+    return null
+  }
   const shopDoors=new WeakMap()
 
   // Check whether a sidewalk coordinate (u, v) falls inside ANY compound entrance / landmark sightline corridor!
@@ -779,10 +826,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
     for(const {dNode,bu,bv,o,efB} of benchSpots){
       const by=finishedHeightAt(root,bu,bv)
       const [nxD,nzD]=frame.vecToDisplay(efB.nx,efB.nv)
-      local(o.lx,by-0.04,o.lz,Math.atan2(nxD,nzD),()=>{
-        if(unit(dNode,'bike',0)<0.32)curbBicycle()
-        else seeded(dNode.a,()=>bench(0,0,0))
-      })
+      const yaw=Math.atan2(nxD,nzD)
+      if(unit(dNode,'bike',0)<0.32){
+        const fit=fitBike(o,yaw,by)
+        if(fit){const {feet,stand}=fit,y=(feet[0]+feet[1])/2;local(o.lx,y,o.lz,yaw,()=>curbBicycle(false,0x303934,null,(feet[1]-feet[0])/1.1,feet[2]-y,stand))}
+      }else local(o.lx,by-0.04,o.lz,yaw,()=>seeded(dNode.a,()=>bench(0,0,0)))
     }
     for(let sIdx=s0;sIdx<=s1;sIdx++){
       const u=sIdx*18+9
@@ -828,19 +876,22 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
             if(rd.kind==='none'||rd.id!==roadId||rd.dist<rd.halfW+.52||blocksSightlineIn(pu,pv,nearCompounds)){clear=false;break}
           }
           if(!clear||reserved.some(([ru,rv,rr])=>Math.hypot(u-ru,v-rv)<rr+(type==='notice'?1.25:.65))){clear=false;break}
-          positions.push({u,v,o,f,along,across})
+          const [tx,tz]=frame.vecToDisplay(f.tx,f.tz)
+          const yaw=Math.atan2(-tz,tx)+(side>0?Math.PI:0)
+          const fallback=finishedHeightAt(root,u,v)
+          const fit=type==='notice'?{feet:fitFeet(o,yaw,[-1.74,1.74],fallback)}:fitBike(o,yaw,fallback)
+          if(!fit?.feet){clear=false;break}
+          positions.push({u,v,o,f,along,across,yaw,...fit})
         }
         if(!clear)continue
         for(let i=0;i<positions.length;i++){
-          const {u,v,o,f}=positions[i],y=finishedHeightAt(root,u,v)
-          const [tx,tz]=frame.vecToDisplay(f.tx,f.tz)
-          const yaw=Math.atan2(-tz,tx)+(side>0?Math.PI:0)
+          const {o,yaw,feet,stand}=positions[i],y=type==='notice'?Math.max(...feet):(feet[0]+feet[1])/2
           local(o.lx,y,o.lz,yaw,()=>{
-            if(type==='notice')curbNotice()
-            else curbBicycle(true,i?0x493c34:0x32504b,i?null:node.a)
+            if(type==='notice')curbNotice(feet.map(h=>h-y))
+            else curbBicycle(true,i?0x493c34:0x32504b,i?null:node.a,(feet[1]-feet[0])/1.1,feet[2]-y,stand)
           })
         }
-        options.onCurbLife?.({type,axis,roadId,side,positions:positions.map(({u,v,along,across})=>({u,v,along,across}))})
+        options.onCurbLife?.({type,axis,roadId,side,positions:positions.map(({u,v,o,along,across,yaw,feet,stand})=>({u,v,lx:o.lx,lz:o.lz,along,across,yaw,feet,stand}))})
         break scene
       }
     }

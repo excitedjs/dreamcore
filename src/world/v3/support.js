@@ -15,7 +15,10 @@ const RASTER_N=288   // 12.5 cm resolution matching existing window.js heights r
 // where xQ, zQ are relative to the tile center in [-18*Q, +18*Q].
 export function packSupport(structuralTris){
   const nTris=structuralTris.length
-  const xyzQ=new Int32Array(nTris*9)
+  // XZ stay on the exact integer lattice (±18,432 ticks). A graded
+  // height can carry fractions of a tick: preserve the GPU vertex value.
+  // Truncating that height can turn a millimetre-wide join into a cliff.
+  const xyzQ=new Float32Array(nTris*9)
   const triIdx=new Uint32Array(nTris*3)
   const kind=new Uint8Array(nTris)
   const buckets=Array.from({length:BINS*BINS},()=>[])
