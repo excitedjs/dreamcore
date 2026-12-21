@@ -1,30 +1,42 @@
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlFramebuffer, WebGlTexture};
 
-/// Offscreen sampleable depth, with a color attachment for camera passes.
+#[derive(Clone, Copy)]
+enum Layout {
+    Scene,
+    Shadow,
+    Occlusion,
+}
+
+/// Offscreen attachments stored in sampleable textures.
 pub(crate) struct RenderTarget {
     gl: Gl,
     framebuffer: WebGlFramebuffer,
+    layout: Layout,
     color: Option<Attachment>,
-    depth: Attachment,
-    width: u32,
-    height: u32,
+    ambient: Option<Attachment>,
+    depth: Option<Attachment>,
+    size: (u32, u32),
 }
 
 impl RenderTarget {
     pub(crate) fn new(gl: &Gl, width: u32, height: u32) -> Result<Self, JsValue> {
-        Self::create(gl, width, height, true)
+        Self::create(gl, (width, height), Layout::Scene)
     }
 
     pub(crate) fn depth_only(gl: &Gl, width: u32, height: u32) -> Result<Self, JsValue> {
-        Self::create(gl, width, height, false)
+        Self::create(gl, (width, height), Layout::Shadow)
     }
 
-    fn create(gl: &Gl, width: u32, height: u32, with_color: bool) -> Result<Self, JsValue> {
-        let label = if with_color {
-            "scene target"
-        } else {
-            "sun shadow target"
+    pub(crate) fn occlusion(gl: &Gl, size: (u32, u32)) -> Result<Self, JsValue> {
+        Self::create(gl, size, Layout::Occlusion)
+    }
+
+    fn create(gl: &Gl, (width, height): (u32, u32), layout: Layout) -> Result<Self, JsValue> {
+        let (label, color_format, write_ambient, write_depth) = match layout {
+            Layout::Scene => ("scene target", Some(Gl::RGBA8), true, true),
+            Layout::Shadow => ("sun shadow target", None, false, true),
+            Layout::Occlusion => ("AO target", Some(Gl::R8), false, false),
         };
         let limit = gl
             .get_parameter(Gl::MAX_TEXTURE_SIZE)?
@@ -37,41 +49,47 @@ impl RenderTarget {
         }
 
         gl.active_texture(Gl::TEXTURE0);
-        let color = with_color
-            .then(|| Attachment::new(gl, label, "color", Gl::RGBA8, width, height))
+        let color = color_format
+            .map(|format| Attachment::new(gl, label, "color", format, width, height))
             .transpose()?;
-        let depth = Attachment::new(gl, label, "depth", Gl::DEPTH_COMPONENT24, width, height)?;
+        let ambient = write_ambient
+            .then(|| Attachment::new(gl, label, "ambient", Gl::RGBA8, width, height))
+            .transpose()?;
+        let depth = write_depth
+            .then(|| Attachment::new(gl, label, "depth", Gl::DEPTH_COMPONENT24, width, height))
+            .transpose()?;
         let target = Self {
             gl: gl.clone(),
             framebuffer: gl.create_framebuffer().ok_or_else(|| {
                 JsValue::from_str(&format!("{label}: could not create framebuffer"))
             })?,
+            layout,
             color,
+            ambient,
             depth,
-            width,
-            height,
+            size: (width, height),
         };
 
         gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(&target.framebuffer));
-        gl.framebuffer_texture_2d(
-            Gl::FRAMEBUFFER,
-            Gl::DEPTH_ATTACHMENT,
-            Gl::TEXTURE_2D,
-            Some(target.depth()),
-            0,
-        );
-        if let Some(color) = target.color() {
-            gl.framebuffer_texture_2d(
-                Gl::FRAMEBUFFER,
-                Gl::COLOR_ATTACHMENT0,
-                Gl::TEXTURE_2D,
-                Some(color),
-                0,
-            );
-        } else {
-            let buffers = js_sys::Array::of1(&JsValue::from(Gl::NONE));
-            gl.draw_buffers(&buffers);
-            gl.read_buffer(Gl::NONE);
+        for (point, texture) in [
+            (Gl::COLOR_ATTACHMENT0, target.color()),
+            (Gl::COLOR_ATTACHMENT1, target.ambient()),
+            (Gl::DEPTH_ATTACHMENT, target.depth()),
+        ] {
+            if let Some(texture) = texture {
+                gl.framebuffer_texture_2d(Gl::FRAMEBUFFER, point, Gl::TEXTURE_2D, Some(texture), 0);
+            }
+        }
+        match layout {
+            Layout::Scene => gl.draw_buffers(&js_sys::Array::of2(
+                &JsValue::from(Gl::COLOR_ATTACHMENT0),
+                &JsValue::from(Gl::COLOR_ATTACHMENT1),
+            )),
+            Layout::Shadow => {
+                gl.draw_buffers(&js_sys::Array::of1(&JsValue::from(Gl::NONE)));
+                gl.read_buffer(Gl::NONE);
+            }
+            Layout::Occlusion => {}
         }
         let status = gl.check_framebuffer_status(Gl::FRAMEBUFFER);
         gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
@@ -84,9 +102,9 @@ impl RenderTarget {
     }
 
     /// Keep the previous complete framebuffer if an allocation fails.
-    pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
-        if (width, height) != (self.width, self.height) {
-            *self = Self::create(&self.gl, width, height, self.color.is_some())?;
+    pub(crate) fn resize(&mut self, size: (u32, u32)) -> Result<(), JsValue> {
+        if size != self.size {
+            *self = Self::create(&self.gl, size, self.layout)?;
         }
         Ok(())
     }
@@ -95,15 +113,23 @@ impl RenderTarget {
         self.gl
             .bind_framebuffer(Gl::DRAW_FRAMEBUFFER, Some(&self.framebuffer));
         self.gl
-            .viewport(0, 0, self.width as i32, self.height as i32);
+            .viewport(0, 0, self.size.0 as i32, self.size.1 as i32);
+    }
+
+    pub(crate) fn size(&self) -> (u32, u32) {
+        self.size
     }
 
     pub(crate) fn color(&self) -> Option<&WebGlTexture> {
         self.color.as_ref().map(|attachment| &attachment.texture)
     }
 
-    pub(crate) fn depth(&self) -> &WebGlTexture {
-        &self.depth.texture
+    pub(crate) fn ambient(&self) -> Option<&WebGlTexture> {
+        self.ambient.as_ref().map(|attachment| &attachment.texture)
+    }
+
+    pub(crate) fn depth(&self) -> Option<&WebGlTexture> {
+        self.depth.as_ref().map(|attachment| &attachment.texture)
     }
 }
 

@@ -3,7 +3,8 @@ precision highp float;
 in vec2 vUV;
 uniform mat3 uRayBasis;
 uniform vec3 uLightDir;
-out vec4 outColor;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAmbient;
 
 void main() {
   vec2 ndc = 2.0 * vUV - 1.0;
@@ -17,4 +18,5 @@ void main() {
   float glow = pow(max(dot(ray, normalize(uLightDir)), 0.0), 12.0);
   sky += vec3(0.28, 0.17, 0.08) * glow;
   outColor = vec4(sky, 1.0);
+  outAmbient = vec4(0.0);
 }

@@ -8,7 +8,8 @@ uniform vec3 uLightDir;
 uniform vec3 uCamPos;
 uniform vec3 uFogColor;
 uniform highp sampler2D uSunShadow;
-out vec4 outColor;
+layout(location = 0) out vec4 outColor;
+layout(location = 1) out vec4 outAmbient;
 
 float sunVisibility() {
   if (any(greaterThanEqual(abs(vSunClip), vec3(1.0)))) {
@@ -35,10 +36,12 @@ void main() {
   float d = max(dot(n, normalize(uLightDir)), 0.0);
   float sky = 0.5 + 0.5 * n.y;
   float sun = d > 0.0 ? d * sunVisibility() : 0.0;
-  vec3 lit = vColor * (0.30 + 0.58 * sun + 0.16 * sky);
+  float ambient = 0.30 + 0.16 * sky;
+  vec3 lit = vColor * (ambient + 0.58 * sun);
   // Camera-distance atmospheric fog so orbiting never fogs nearby geometry.
   float dist = length(vWorld - uCamPos);
   float fog = smoothstep(210.0, 480.0, dist);
   lit = mix(lit, uFogColor, fog);
   outColor = vec4(lit, 1.0);
+  outAmbient = vec4(vColor * ambient * (1.0 - fog), 0.0);
 }

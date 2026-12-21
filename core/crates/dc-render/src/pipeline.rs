@@ -4,6 +4,7 @@ use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArr
 
 use crate::{
     program::Program,
+    sao::{DepthProjection, DepthUniforms, Sao, SCENE_DEPTH_UNIT},
     shaders,
     shadow::{self, SunShadow},
     target::RenderTarget,
@@ -12,6 +13,8 @@ use crate::{
 
 const LIGHT_DIRECTION: [f32; 3] = [0.45, 0.82, 0.36];
 const SUN_SHADOW_UNIT: i32 = 1;
+const AMBIENT_UNIT: i32 = 1;
+const OCCLUSION_UNIT: i32 = 2;
 
 #[derive(Clone, Copy)]
 enum Pass {
@@ -58,6 +61,7 @@ pub(crate) struct Pipeline {
     gl: Gl,
     scene: RenderTarget,
     sun_shadow: SunShadow,
+    sao: Sao,
     surface: Program,
     vp: WebGlUniformLocation,
     surface_light: WebGlUniformLocation,
@@ -70,6 +74,9 @@ pub(crate) struct Pipeline {
     sky_light: WebGlUniformLocation,
     present: Program,
     scene_sampler: WebGlUniformLocation,
+    ambient_sampler: WebGlUniformLocation,
+    occlusion_sampler: WebGlUniformLocation,
+    present_depth: DepthUniforms,
     fullscreen: WebGlVertexArrayObject,
 }
 
@@ -97,9 +104,13 @@ impl Pipeline {
             shaders::PRESENT_FRAGMENT,
         )?;
         let scene_sampler = present.uniform("uScene")?;
+        let ambient_sampler = present.uniform("uAmbient")?;
+        let occlusion_sampler = present.uniform("uOcclusion")?;
+        let present_depth = DepthUniforms::new(&present)?;
 
         let scene = RenderTarget::new(gl, width, height)?;
         let sun_shadow = SunShadow::new(gl)?;
+        let sao = Sao::new(gl, (width, height))?;
         let fullscreen = gl
             .create_vertex_array()
             .ok_or_else(|| JsValue::from_str("fullscreen passes: could not create vertex array"))?;
@@ -108,6 +119,7 @@ impl Pipeline {
             gl: gl.clone(),
             scene,
             sun_shadow,
+            sao,
             surface,
             vp,
             surface_light,
@@ -120,31 +132,40 @@ impl Pipeline {
             sky_light,
             present,
             scene_sampler,
+            ambient_sampler,
+            occlusion_sampler,
+            present_depth,
             fullscreen,
         })
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
-        self.scene.resize(width, height)
+        if self.scene.size() != (width, height) {
+            let scene = RenderTarget::new(&self.gl, width, height)?;
+            self.sao.resize((width, height))?;
+            self.scene = scene;
+        }
+        Ok(())
     }
 
     pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, size: (u32, u32)) {
         let light_vp =
             shadow::light_view_projection(Vec3::from_array(LIGHT_DIRECTION), mesh.bounds());
+        let camera_depth = DepthProjection::new(vp, eye);
         for pass in FRAME_PASSES {
             match pass {
                 Pass::SunShadows => self.sun_shadow.draw(&self.gl, mesh, &light_vp),
                 Pass::ClearScene => self.clear_scene(),
                 Pass::Sky => self.draw_sky(vp),
                 Pass::Surface => self.draw_surface(mesh, vp, eye, &light_vp),
-                Pass::Finish => self.present(size),
+                Pass::Sao => self.draw_sao(&camera_depth),
+                Pass::Finish => self.present(size, &camera_depth),
                 // The remaining passes will run once their inputs and targets are available.
                 Pass::RoofDepth
                 | Pass::NearShadows
                 | Pass::ZPrepass
                 | Pass::Reflections
                 | Pass::LocalGi
-                | Pass::Sao
                 | Pass::AerialPerspective
                 | Pass::BloomExtract
                 | Pass::BloomBlur
@@ -159,8 +180,9 @@ impl Pipeline {
         self.scene.bind_for_draw();
         gl.depth_mask(true);
         gl.clear_depth(1.0);
-        gl.clear_color(0.60, 0.69, 0.80, 1.0);
-        gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
+        gl.clear(Gl::DEPTH_BUFFER_BIT);
+        gl.clear_bufferfv_with_f32_array(Gl::COLOR, 0, &[0.60, 0.69, 0.80, 1.0]);
+        gl.clear_bufferfv_with_f32_array(Gl::COLOR, 1, &[0.0; 4]);
     }
 
     fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, light_vp: &Mat4) {
@@ -180,7 +202,7 @@ impl Pipeline {
             &light_vp.to_cols_array(),
         );
         gl.active_texture(Gl::TEXTURE0 + SUN_SHADOW_UNIT as u32);
-        gl.bind_texture(Gl::TEXTURE_2D, Some(self.sun_shadow.depth()));
+        gl.bind_texture(Gl::TEXTURE_2D, self.sun_shadow.depth());
         gl.uniform1i(Some(&self.surface_shadow), SUN_SHADOW_UNIT);
         mesh.draw(gl);
         gl.bind_texture(Gl::TEXTURE_2D, None);
@@ -202,7 +224,13 @@ impl Pipeline {
         self.draw_fullscreen();
     }
 
-    fn present(&self, (width, height): (u32, u32)) {
+    fn draw_sao(&self, camera_depth: &DepthProjection) {
+        self.sao.bind_for_draw(&self.gl, &self.scene, camera_depth);
+        self.draw_fullscreen();
+        self.gl.bind_texture(Gl::TEXTURE_2D, None);
+    }
+
+    fn present(&self, (width, height): (u32, u32), camera_depth: &DepthProjection) {
         let gl = &self.gl;
         gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, None);
         gl.viewport(0, 0, width as i32, height as i32);
@@ -211,8 +239,19 @@ impl Pipeline {
         gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, self.scene.color());
         gl.uniform1i(Some(&self.scene_sampler), 0);
+        gl.active_texture(Gl::TEXTURE0 + AMBIENT_UNIT as u32);
+        gl.bind_texture(Gl::TEXTURE_2D, self.scene.ambient());
+        gl.uniform1i(Some(&self.ambient_sampler), AMBIENT_UNIT);
+        gl.active_texture(Gl::TEXTURE0 + OCCLUSION_UNIT as u32);
+        gl.bind_texture(Gl::TEXTURE_2D, self.sao.occlusion());
+        gl.uniform1i(Some(&self.occlusion_sampler), OCCLUSION_UNIT);
+        self.present_depth
+            .bind(gl, self.scene.depth(), camera_depth);
         self.draw_fullscreen();
-        gl.bind_texture(Gl::TEXTURE_2D, None);
+        for unit in [SCENE_DEPTH_UNIT, OCCLUSION_UNIT, AMBIENT_UNIT, 0] {
+            gl.active_texture(Gl::TEXTURE0 + unit as u32);
+            gl.bind_texture(Gl::TEXTURE_2D, None);
+        }
     }
 
     fn draw_fullscreen(&self) {

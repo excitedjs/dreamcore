@@ -1,9 +1,48 @@
-#version 300 es
-precision highp float;
 in vec2 vUV;
 uniform sampler2D uScene;
+uniform sampler2D uAmbient;
+uniform sampler2D uOcclusion;
 out vec4 outColor;
 
+float sampleOcclusion(ivec2 pixel, ivec2 size) {
+  float depth = texelFetch(uSceneDepth, pixel, 0).r;
+  if (depth >= 1.0) return 1.0;
+  vec4 point = unprojectDepth(pixel, size, depth);
+  vec3 center = point.xyz / point.w;
+  float edge = max(0.15, 2.5 * pixelFootprint(point, size));
+
+  ivec2 aoSize = textureSize(uOcclusion, 0);
+  vec2 grid = vUV * vec2(aoSize) - 0.5;
+  ivec2 start = ivec2(floor(grid));
+  vec2 f = fract(grid);
+  float weight = 0.0;
+  float blocked = 0.0;
+  for (int y = 0; y <= 1; ++y) {
+    for (int x = 0; x <= 1; ++x) {
+      ivec2 tap = clamp(start + ivec2(x, y), ivec2(0), aoSize - 1);
+      ivec2 anchor = depthAnchor(tap, aoSize, size);
+      float sampleDepth = texelFetch(uSceneDepth, anchor, 0).r;
+      if (sampleDepth >= 1.0) continue;
+
+      vec4 neighbor = unprojectDepth(anchor, size, sampleDepth);
+      float distanceToTap = length(neighbor.xyz / neighbor.w - center);
+      vec2 bilinear = mix(1.0 - f, f, vec2(x, y));
+      float w = bilinear.x * bilinear.y * (1.0 - smoothstep(edge, edge * 1.8, distanceToTap));
+      blocked += w * (1.0 - texelFetch(uOcclusion, tap, 0).r);
+      weight += w;
+    }
+  }
+  // Fade towards unoccluded if almost none of the taps match this surface.
+  return 1.0 - blocked / max(weight, 0.2);
+}
+
 void main() {
-  outColor = texture(uScene, vUV);
+  vec4 scene = texture(uScene, vUV);
+  vec3 ambient = texture(uAmbient, vUV).rgb;
+  if (any(greaterThan(ambient, vec3(0.0)))) {
+    ivec2 size = textureSize(uSceneDepth, 0);
+    ivec2 pixel = clamp(ivec2(vUV * vec2(size)), ivec2(0), size - 1);
+    scene.rgb = max(vec3(0.0), scene.rgb - ambient * (1.0 - sampleOcclusion(pixel, size)));
+  }
+  outColor = scene;
 }

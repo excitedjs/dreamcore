@@ -3,6 +3,7 @@
 mod mesh;
 mod pipeline;
 mod program;
+mod sao;
 pub mod shaders;
 mod shadow;
 mod target;

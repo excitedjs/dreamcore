@@ -6,7 +6,16 @@ pub(crate) const SURFACE_FRAGMENT: &str = include_str!("../shaders/surface.frag"
 pub(crate) const SKY_FRAGMENT: &str = include_str!("../shaders/sky.frag");
 pub(crate) const SHADOW_VERTEX: &str = include_str!("../shaders/shadow.vert");
 pub(crate) const SHADOW_FRAGMENT: &str = include_str!("../shaders/shadow.frag");
-pub(crate) const PRESENT_FRAGMENT: &str = include_str!("../shaders/present.frag");
+pub(crate) const SAO_FRAGMENT: &str = concat!(
+    "#version 300 es\n",
+    include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/sao.frag")
+);
+pub(crate) const PRESENT_FRAGMENT: &str = concat!(
+    "#version 300 es\n",
+    include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/present.frag")
+);
 
 /// Legacy GLSL fragments from `src/render`. They depend on the legacy common
 /// prelude, material inputs and texture bindings.

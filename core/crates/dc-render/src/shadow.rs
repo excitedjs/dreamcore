@@ -48,7 +48,7 @@ impl SunShadow {
         gl.disable(Gl::POLYGON_OFFSET_FILL);
     }
 
-    pub(crate) fn depth(&self) -> &WebGlTexture {
+    pub(crate) fn depth(&self) -> Option<&WebGlTexture> {
         self.target.depth()
     }
 }
