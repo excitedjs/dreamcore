@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%232f5d3a'/%3E%3Crect x='4' y='7' width='3' height='6' fill='%23e8d9b0'/%3E%3Crect x='9' y='4' width='3' height='9' fill='%23c98a5e'/%3E%3C/svg%3E" />
+  <title>Dreamcore · Rust/WASM 引擎</title>
+  <style>
+    :root { color-scheme: dark; }
+    html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; }
+    #gl { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    #hud {
+      position: fixed; left: 16px; top: 14px; z-index: 2;
+      padding: 8px 12px; border-radius: 10px;
+      font: 13px/1.4 ui-sans-serif, system-ui, -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #e9f0f8; background: rgba(10, 16, 24, .55);
+      border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px);
+      pointer-events: none; letter-spacing: .02em;
+    }
+    #err {
+      position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 3;
+      white-space: pre-wrap; font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+      color: #ffd7d7; background: rgba(60, 12, 12, .85); border: 1px solid #a33;
+      border-radius: 10px; padding: 12px; display: none; max-height: 40vh; overflow: auto;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="gl"></canvas>
+  <div id="hud">Dreamcore · Rust/WASM 引擎 · 初始化中…</div>
+  <div id="err"></div>
+  <script type="module" src="./bootstrap.js"></script>
+</body>
+</html>

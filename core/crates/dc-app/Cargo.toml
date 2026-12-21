@@ -1,0 +1,18 @@
+[package]
+name = "dc-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+dc-math.workspace = true
+dc-geo.workspace = true
+dc-world.workspace = true
+dc-render.workspace = true
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys.workspace = true
+console_error_panic_hook.workspace = true

@@ -1,6 +1,8 @@
 /node_modules/
 /dist/
 /work/
+/core/target/
+/core/web/pkg/
 .venv/
 __pycache__/
 *.py[cod]
