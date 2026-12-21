@@ -1,4 +1,4 @@
-use dc_math::{Mat3, Mat4, Vec4};
+use dc_math::{Mat3, Mat4, Vec3, Vec4};
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArrayObject};
 
@@ -53,6 +53,8 @@ pub(crate) struct Pipeline {
     surface: Program,
     vp: WebGlUniformLocation,
     surface_light: WebGlUniformLocation,
+    surface_cam: WebGlUniformLocation,
+    surface_fog: WebGlUniformLocation,
     sky: Program,
     sky_ray_basis: WebGlUniformLocation,
     sky_light: WebGlUniformLocation,
@@ -71,6 +73,8 @@ impl Pipeline {
         )?;
         let vp = surface.uniform("uVP")?;
         let surface_light = surface.uniform("uLightDir")?;
+        let surface_cam = surface.uniform("uCamPos")?;
+        let surface_fog = surface.uniform("uFogColor")?;
         let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
         let sky_ray_basis = sky.uniform("uRayBasis")?;
         let sky_light = sky.uniform("uLightDir")?;
@@ -93,6 +97,8 @@ impl Pipeline {
             surface,
             vp,
             surface_light,
+            surface_cam,
+            surface_fog,
             sky,
             sky_ray_basis,
             sky_light,
@@ -106,12 +112,12 @@ impl Pipeline {
         self.scene.resize(width, height)
     }
 
-    pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, size: (u32, u32)) {
+    pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, size: (u32, u32)) {
         for pass in FRAME_PASSES {
             match pass {
                 Pass::ClearScene => self.clear_scene(),
                 Pass::Sky => self.draw_sky(vp),
-                Pass::Surface => self.draw_surface(mesh, vp),
+                Pass::Surface => self.draw_surface(mesh, vp, eye),
                 Pass::Finish => self.present(size),
                 // The remaining passes will run once their inputs and targets are available.
                 Pass::RoofDepth
@@ -139,7 +145,7 @@ impl Pipeline {
         gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
     }
 
-    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4) {
+    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3) {
         let gl = &self.gl;
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -147,6 +153,8 @@ impl Pipeline {
         self.surface.bind();
         let [x, y, z] = LIGHT_DIRECTION;
         gl.uniform3f(Some(&self.surface_light), x, y, z);
+        gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
+        gl.uniform3f(Some(&self.surface_fog), 0.60, 0.69, 0.80);
         gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
         mesh.draw(gl);
     }

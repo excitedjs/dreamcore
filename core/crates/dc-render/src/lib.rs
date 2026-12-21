@@ -9,7 +9,7 @@ mod target;
 pub use mesh::MeshGpu;
 
 use dc_geo::Mesh;
-use dc_math::Mat4;
+use dc_math::{Mat4, Vec3};
 use pipeline::Pipeline;
 use wasm_bindgen::{JsCast, JsValue};
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext as Gl};
@@ -52,9 +52,9 @@ impl Renderer {
         MeshGpu::upload(&self.gl, mesh)
     }
 
-    pub fn draw(&self, mesh: &MeshGpu, vp: &Mat4) {
+    pub fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3) {
         if self.size.0 != 0 && self.size.1 != 0 {
-            self.pipeline.draw(mesh, vp, self.size);
+            self.pipeline.draw(mesh, vp, eye, self.size);
         }
     }
 }
