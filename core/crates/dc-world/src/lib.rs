@@ -16,6 +16,7 @@ pub mod geology;
 pub mod programs;
 pub mod roads;
 pub mod survey;
+pub mod tile;
 pub mod terrain;
 pub mod watershed;
 pub mod zoning;
