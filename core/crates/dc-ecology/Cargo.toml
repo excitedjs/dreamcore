@@ -1,0 +1,10 @@
+[package]
+name = "dc-ecology"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+dc-math.workspace = true
+dc-geo.workspace = true
+dc-world.workspace = true

@@ -60,6 +60,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "dc-ecology"
+version = "0.1.0"
+dependencies = [
+ "dc-geo",
+ "dc-math",
+ "dc-world",
+]
+
+[[package]]
 name = "dc-geo"
 version = "0.1.0"
 dependencies = [
