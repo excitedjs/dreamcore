@@ -16,6 +16,7 @@ dc-world = { path = "crates/dc-world" }
 dc-render = { path = "crates/dc-render" }
 dc-app = { path = "crates/dc-app" }
 dc-nav = { path = "crates/dc-nav" }
+dc-sim = { path = "crates/dc-sim" }
 wasm-bindgen = "0.2"
 js-sys = "0.3"
 web-sys = { version = "0.3", features = [

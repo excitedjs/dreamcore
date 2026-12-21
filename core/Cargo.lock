@@ -95,6 +95,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "dc-sim"
+version = "0.1.0"
+dependencies = [
+ "dc-math",
+]
+
+[[package]]
 name = "dc-world"
 version = "0.1.0"
 dependencies = [
