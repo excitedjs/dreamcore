@@ -11,7 +11,9 @@ use std::rc::Rc;
 use dc_geo::{Mesh, Vertex};
 use dc_math::{hash2, Mat4, Vec3};
 use dc_render::{MeshGpu, Renderer};
+use dc_world::alignment::{Alignment, GradeLimit};
 use dc_world::limits::{from_q, to_q};
+use dc_world::roads::{RoadRibbon, RibbonOptions};
 use dc_world::seed::Seed;
 use dc_world::survey::Survey;
 use dc_world::terrain::{sample_at, TerrainSample};
@@ -63,9 +65,100 @@ fn terrain_color(s: &TerrainSample, x: f32, z: f32) -> [f32; 3] {
     [c[0] * v, c[1] * v, c[2] * v]
 }
 
+/// Append one terrain-fitted survey ribbon to the display mesh.
+fn append_ribbon(
+    mesh: &mut Mesh,
+    ribbon: &RoadRibbon,
+    frame: &dc_world::frame::Frame,
+    color: [f32; 3],
+    extra_lift: f32,
+) {
+    let base = mesh.vertex_count() as u32;
+    let n = ribbon.vertices.len();
+
+    // Transform survey metres -> display metres through the county frame.
+    let mut display = Vec::with_capacity(n);
+    for v in &ribbon.vertices {
+        let (dxq, dzq) = frame.point_to_display(to_q(v[0]), to_q(v[2]));
+        display.push(Vec3::new(
+            from_q(dxq) as f32,
+            v[1] as f32 + extra_lift,
+            from_q(dzq) as f32,
+        ));
+    }
+
+    // Accumulate smooth face normals in display space.
+    let mut normals = vec![Vec3::ZERO; n];
+    for tri in ribbon.indices.chunks(3) {
+        if tri.len() != 3 {
+            continue;
+        }
+        let a = display[tri[0] as usize];
+        let b = display[tri[1] as usize];
+        let c = display[tri[2] as usize];
+        let mut face = (b - a).cross(c - a);
+        if face.y < 0.0 {
+            face = -face;
+        }
+        for &idx in tri {
+            normals[idx as usize] += face;
+        }
+    }
+    for (i, p) in display.into_iter().enumerate() {
+        let nrm = normals[i];
+        let nrm = if nrm.length_squared() > 1e-12 { nrm.normalize() } else { Vec3::Y };
+        mesh.vertices.push(Vertex::new(p, nrm, color));
+    }
+    for idx in &ribbon.indices {
+        mesh.indices.push(base + idx);
+    }
+}
+
+/// Build the central road grid around the county seat and append it.
+/// Returns the number of ribbons successfully built.
+fn append_road_network(mesh: &mut Mesh, survey: &Survey, frame: &dc_world::frame::Frame, seat: dc_world::survey::SurveyPoint) -> usize {
+    let cx = seat.x;
+    let cz = seat.z;
+    let mut built = 0usize;
+
+    // (plan points in survey metres, half width, grade limit, extra lift)
+    let roads: Vec<(Vec<[f64; 2]>, f64, GradeLimit, f32)> = vec![
+        // Primary east-west and north-south trunk through the seat.
+        (vec![[cx - 96.0, cz], [cx + 96.0, cz]], 4.6, GradeLimit::Trunk, 0.0),
+        (vec![[cx, cz - 96.0], [cx, cz + 96.0]], 4.6, GradeLimit::Trunk, 0.03),
+        // Parallel lanes.
+        (vec![[cx - 88.0, cz - 34.0], [cx + 88.0, cz - 34.0]], 3.1, GradeLimit::Lane, 0.0),
+        (vec![[cx - 88.0, cz + 34.0], [cx + 88.0, cz + 34.0]], 3.1, GradeLimit::Lane, 0.0),
+        (vec![[cx - 34.0, cz - 88.0], [cx - 34.0, cz + 88.0]], 3.1, GradeLimit::Lane, 0.03),
+        (vec![[cx + 34.0, cz - 88.0], [cx + 34.0, cz + 88.0]], 3.1, GradeLimit::Lane, 0.03),
+    ];
+
+    for (points, half_width, limit, lift) in roads {
+        let alignment = match Alignment::from_plan(&points, 18.0) {
+            Ok(a) => a,
+            Err(_) => continue,
+        };
+        let options = RibbonOptions {
+            half_width,
+            spacing: 2.5,
+            crossfall: 0.02,
+            grade_limit: limit,
+        };
+        let ribbon = match RoadRibbon::from_survey(&alignment, options, survey) {
+            Ok(r) => r,
+            Err(_) => continue,
+        };
+        // Slightly different asphalt tone for trunks vs lanes.
+        let color = if half_width > 4.0 { [0.235, 0.235, 0.245] } else { [0.285, 0.285, 0.295] };
+        append_ribbon(mesh, &ribbon, frame, color, lift);
+        built += 1;
+    }
+    built
+}
+
 /// Build the display-space mesh for the home county: a framed terrain patch
 /// plus a temporary seeded town cluster on the dry shelf.
-fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize) {
+fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize) {
     let survey = Survey::new(Seed::world(seed_u32));
     let county = survey.county(0, 0);
     let frame = county.frame;
@@ -166,7 +259,9 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize) {
         buildings += 1;
     }
 
-    (mesh, target_y, terrain_verts, terrain_indices)
+    let roads = append_road_network(&mut mesh, &survey, &frame, county.seat);
+
+    (mesh, target_y, terrain_verts, terrain_indices, roads)
 }
 
 /// Boot the Rust engine onto the given canvas and start the render loop.
@@ -182,7 +277,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     canvas.set_height((h * dpr) as u32);
 
     let seed_u32 = seed.unwrap_or(20261221) as u32;
-    let (world, target_y, terrain_verts, terrain_indices) = build_world(seed_u32);
+    let (world, target_y, terrain_verts, terrain_indices, roads) = build_world(seed_u32);
 
     let mut renderer = Renderer::new(&canvas)?;
     let mesh = renderer.upload_mesh(&world)?;
@@ -190,7 +285,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
+            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
             world.vertex_count(), world.index_count(), canvas.width(), canvas.height()
         )
         .into(),
