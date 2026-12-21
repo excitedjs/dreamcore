@@ -81,24 +81,26 @@ const TREE_SPECIES={
   willow:{kind:4,tint:0x4e6830,size:0.68,breadth:0.20,bark:0x5f5342},
 }
 const UP=[0,1,0]
+// A 1.25 m pavement leaves 3 cm behind this rim and 30 cm to the kerb.
+const TREE_CURB_OFFSET=.76, PIT_WIDTH=.92
 
 // The distant crown groups overlapping sprays at the ends of three forks.
 // Both levels share the same trunk dimensions, species and approximate spread.
-export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plane',height=null,spread=null}={}){
+export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plane',height=null,spread=null,pitYaw=0}={}){
   const sp=TREE_SPECIES[species]??TREE_SPECIES.plane
   const isWillow=species==='willow', isPoplar=species==='poplar'
+  // The pit belongs to the pavement. Only the tree gets a random rotation.
+  if(full&&whitewash)local(lx,y,lz,pitYaw,()=>{
+    box(0,.04,0,PIT_WIDTH,.22,PIT_WIDTH,0x848178,M.stone)
+    ground(0,.15,0,PIT_WIDTH,PIT_WIDTH)
+    flat(0,.155,0,PIT_WIDTH-.18,PIT_WIDTH-.18,0x4c4639,M.soil)
+  })
   seeded(seed,()=>local(lx,y,lz,rand(0,TAU),()=>{
     const h=height??(6.8+rand(0,2.2))
     const r=(spread??(isPoplar?0.65:isWillow?1.18:1.16))*(2.0+h*0.18)
     const bark=vary(sp.bark,rand(0.9,1.1))
     const trunkTop=h*(isPoplar?0.42:0.46)
 
-    // Rooted tapered trunk (+ iconic 1990s whitewashed lower trunk & WALKABLE concrete tree pit curb!)
-    if(full&&whitewash){
-      box(0,0.04,0,1.16,0.22,1.16,0x848178,M.stone)
-      ground(0,0.15,0,1.16,1.16)
-      flat(0,0.155,0,0.94,0.94,0x4c4639,M.soil)
-    }
     column(0,-0.35,0,Math.max(0.14,h*0.023),trunkTop+0.35,bark,full?M.bark:M.wood,full?6:4,Math.max(0.09,h*0.015))
     if(whitewash)column(0,0.05,0,Math.max(0.15,h*0.024),1.15,0xd4d0c4,M.paint,full?6:4,Math.max(0.13,h*0.021))
     if(full)solid(0,1.2,0,0.42,2.4,0.42)
@@ -231,6 +233,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     if(rib.axis==='cross'&&rib.pts.length>=2){
       const first=rib.pts[0], last=rib.pts[rib.pts.length-1]
       const lo=Math.min(first.v,last.v), hi=Math.max(first.v,last.v), u=first.u
+      const pitYaw=Math.atan2(...frame.vecToDisplay(0,1))
       for(let n=Math.ceil((lo+3)/22);n*22<hi-3;n++){
         const v=n*22
         // Require the same cross street on both sides of the station, so a
@@ -238,11 +241,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         if(roadAt(root,u,v-6).id!==rib.id||roadAt(root,u,v+6).id!==rib.id)continue
         const node=child(streetNode,'crossTree',Math.round(u*1024),n)
         const side=bits(node,'side',0)%2?1:-1
-        const tu=u+side*((first.halfW??2.8)+0.9)
+        const tu=u+side*((first.halfW??2.8)+TREE_CURB_OFFSET)
         const o=ownsPt(tu,v)
         if(!o||!tryReserve(tu,v,1.35))continue
         const species=['plane','camphor','pagoda'][bits(node,'species',0)%3]
-        emitOrganicTree(o.lx,finishedHeightAt(root,tu,v)-0.02,o.lz,node.a,full,{whitewash:true,species})
+        emitOrganicTree(o.lx,finishedHeightAt(root,tu,v)-0.02,o.lz,node.a,full,{whitewash:true,species,pitYaw})
       }
       continue
     }
@@ -403,15 +406,16 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       if(u<uMinRib+1||u>uMaxRib-1||!isUrbanAt(u))continue
       const ef=ewFrame(rowJ,u,offsetV)
       const hw=isEW?4.2:2.6
+      const pitYaw=Math.atan2(...frame.vecToDisplay(ef.tx,ef.tz))
       for(const side of [-1,1]){
         if(nearJunc(u,side))continue
-        const tu=ef.u+side*ef.nx*(hw+0.88), tv=ef.v+side*ef.nv*(hw+0.88)
+        const tu=ef.u+side*ef.nx*(hw+TREE_CURB_OFFSET), tv=ef.v+side*ef.nv*(hw+TREE_CURB_OFFSET)
         const o=ownsPt(tu,tv)
         if(!o||!tryReserve(tu,tv,1.35))continue
         const ty=finishedHeightAt(root,tu,tv)
         const tNode=child(streetNode,'stree',rowJ,tIdx,side>0?1:0,isEW?0:Math.round(offsetV*1024))
         const species=['plane','camphor','pagoda'][bits(tNode,'species',0)%3]
-        emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,species})
+        emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,species,pitYaw})
       }
     }
 

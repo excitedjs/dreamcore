@@ -184,4 +184,89 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
   assert.equal(paintRects(built,f).length,0,'rear street unexpectedly gained proxy paint')
   assert.equal(proxySignalTriangles(built),0,'rear street unexpectedly gained proxy signals')
 }
+// Street-tree pits must follow the actual curb, independently of crown yaw.
+{
+  const failures=[],covered=new Set(),turns=new Set()
+  const isAligned=(x,z,tx,tz)=>{
+    const len=Math.hypot(x,z)
+    return len>1e-6&&Math.min(Math.abs(x*tz-z*tx),Math.abs(x*tx+z*tz))/len<.002
+  }
+  let hasShopTree=false
+  for(const seed of [42,2025,1998,5,5435]){
+    const root=world(seed),survey=createSurvey(seed,root),frame=survey.frame
+    turns.add(frame.turn)
+    const bounds={x0:-1024000,x1:1024000,z0:-1024000,z1:1024000,cx:0,cz:0}
+    const ribbons=roadRibbonsInBounds(root,-55,55,-200,375).ribbons
+    // These rows bend substantially between the two ends of the fixture.
+    const slope=u=>(valleyAxisV(root,0,u+6)-valleyAxisV(root,0,u-6))/12
+    const slopes=[-55,0,55].map(slope)
+    assert.ok(Math.max(...slopes)-Math.min(...slopes)>.005,`seed ${seed}: fixture is not curved`)
+    for(const axis of ['ew','back','cross']){
+      const candidates=ribbons.filter(r=>r.axis===axis&&(axis==='ew'?r.id==='trunk/ew/0':r.id.startsWith(`urban/${axis}/0/0/`)))
+      let sampled=0
+      for(const rib of candidates){
+        begin();emitUrbanStreetlife(survey,bounds,[rib],true,[]);const built=finish()
+        const trees=built.collision.filter(c=>Math.abs(c[3]-.21)<1e-5&&Math.abs(c[4]-1.2)<1e-5&&Math.abs(c[5]-.21)<1e-5)
+        if(!trees.length)continue
+        sampled+=trees.length
+        for(const tree of trees){
+          const [u,v]=frame.pointToSurvey(toQ(tree[0]),toQ(tree[2])).map(fromQ)
+          if(seed===5435&&axis==='ew'&&Math.hypot(tree[0]-28.04,tree[2]-4.86)<.05)hasShopTree=true
+          let tangent=[0,1]
+          if(axis!=='cross'){
+            const offset=axis==='ew'?120:rib.offsetV, hw=axis==='ew'?4.2:2.6
+            let station=u
+            for(let n=0;n<3;n++){
+              const s=slope(station),nx=-s/Math.hypot(1,s)
+              const side=Math.sign(v-valleyAxisV(root,0,station)-offset)||1
+              station=u-side*nx*(hw+.76)
+            }
+            const s=slope(station), inv=1/Math.hypot(1,s)
+            const clearance=Math.abs((u-station)*(-s*inv)+(v-valleyAxisV(root,0,station)-offset)*inv)-hw
+            assert.ok(Math.abs(clearance-.76)<.015,`seed ${seed} ${axis}: tree is ${clearance.toFixed(3)} m from curb`)
+            tangent=[1,s]
+          }else{
+            const clearance=Math.abs(u-rib.pts[0].u)-rib.pts[0].halfW
+            assert.ok(Math.abs(clearance-.76)<.015,`seed ${seed} ${axis}: tree is ${clearance.toFixed(3)} m from curb`)
+          }
+          let [tx,tz]=frame.vecToDisplay(...tangent), len=Math.hypot(tx,tz)
+          tx/=len;tz/=len
+          const support=built.levels.filter(l=>Math.abs(l[3]-.46)<.001&&Math.abs(l[4]-.46)<.001&&Math.hypot(l[0]-tree[0],l[2]-tree[2])<.01)
+          assert.equal(support.length,1,`seed ${seed} ${axis}: missing tree-pit ground support`)
+          if(!isAligned(support[0][5],-support[0][6],tx,tz))failures.push(`${seed} ${axis} support`)
+          for(const [name,material,color,y] of [['box',M.stone,[132,129,120],.15],['soil',M.soil,[76,70,57],.155]]){
+            const points=[]
+            for(const m of built.meshes){
+              const d=m.data
+              for(let p=0;p<d.length;p+=16){
+                if(d[p+11]!==material||color.some((c,i)=>Math.abs(d[p+8+i]-c/255)>1e-5)||Math.abs(d[p+1]-(tree[1]-1.2+y))>.002||Math.hypot(d[p]-tree[0],d[p+2]-tree[2])>1.1)continue
+                if(!points.some(q=>Math.hypot(q[0]-d[p],q[1]-d[p+2])<.001))points.push([d[p],d[p+2]])
+              }
+            }
+            assert.equal(points.length,4,`seed ${seed} ${axis}: expected four ${name} corners`)
+            const edges=[]
+            for(let a=0;a<4;a++)for(let b=a+1;b<4;b++)edges.push([points[b][0]-points[a][0],points[b][1]-points[a][1]])
+            const edgeLength=Math.min(...edges.map(([x,z])=>Math.hypot(x,z)))
+            const edge=edges.find(([x,z])=>Math.hypot(x,z)<edgeLength+.001)
+            const expected=name==='box'?.92:.74
+            assert.ok(Math.abs(edgeLength-expected)<.003,`seed ${seed} ${axis}: ${name} edge is ${edgeLength.toFixed(3)} m, expected ${expected}`)
+            if(!isAligned(...edge,tx,tz))failures.push(`${seed} ${axis} ${name}`)
+            if(name==='box'){
+              const reach=Math.max(...points.map(([x,z])=>Math.abs((x-tree[0])*(-tz)+(z-tree[2])*tx)))
+              assert.ok(.76+reach<=1.25+.003,`seed ${seed} ${axis}: tree pit spills beyond the 1.25 m walkway`)
+              assert.ok(.76-reach>=.25-.003,`seed ${seed} ${axis}: tree pit spills onto the road`)
+            }
+          }
+        }
+        break
+      }
+      assert.ok(sampled>=2,`seed ${seed}: no nonvacuous ${axis} tree fixtures`)
+      covered.add(axis)
+    }
+  }
+  assert.equal(covered.size,3)
+  assert.ok(hasShopTree,'missing the tree beside the TV shop on seed 5435')
+  assert.equal(turns.size,4,'fixtures must cover all rotated display frames')
+  assert.deepEqual([...new Set(failures)],[],`tree-pit edges do not follow their curb: ${[...new Set(failures)].join(', ')}`)
+}
 console.log(`v3 streetlife signals, gates and crossings PASS — proxy additions: intersection peak=${peakIntersection}, ordinary peak=${peakOrdinary}`)
