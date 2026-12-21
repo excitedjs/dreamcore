@@ -174,7 +174,7 @@ fn append_road_network(
 
 /// Build the display-space mesh for the home county: a framed terrain patch
 /// plus a temporary seeded town cluster on the dry shelf.
-fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize) {
+fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize, usize) {
     let survey = Survey::new(Seed::world(seed_u32));
     let county = survey.county(0, 0);
     let frame = county.frame;
@@ -248,7 +248,38 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize) {
     append_mesh(&mut mesh, &town);
     let buildings = specs.len();
 
-    (mesh, target_y, terrain_verts, terrain_indices, roads.len(), buildings)
+    // --- Street trees along the same successful road alignments --------------
+    let mut polylines: Vec<Vec<[f64; 2]>> = Vec::with_capacity(roads.len());
+    for (alignment, _) in &roads {
+        let pts = alignment
+            .sample(2.5)
+            .map(|poses| poses.iter().map(|p| [p.position[0], p.position[2]]).collect())
+            .unwrap_or_default();
+        polylines.push(pts);
+    }
+    let centers: Vec<dc_ecology::RoadCenterline<'_>> = roads
+        .iter()
+        .zip(polylines.iter())
+        .map(|((_, half_width), points)| dc_ecology::RoadCenterline { points, half_width: *half_width })
+        .collect();
+    let tree_specs = dc_ecology::plan_street_trees(seed_u32 as u64 ^ 0x7ee5, &survey, &centers);
+    let mut mapped_trees: Vec<dc_ecology::TreeSpec> = Vec::with_capacity(tree_specs.len());
+    for t in &tree_specs {
+        let (dxq, dzq) = frame.point_to_display(to_q(t.x), to_q(t.z));
+        mapped_trees.push(dc_ecology::TreeSpec {
+            x: from_q(dxq),
+            y: t.y,
+            z: from_q(dzq),
+            seed: t.seed,
+            species: t.species,
+            height: t.height,
+        });
+    }
+    let forest = dc_ecology::build_forest(&mapped_trees);
+    append_mesh(&mut mesh, &forest);
+    let trees = mapped_trees.len();
+
+    (mesh, target_y, terrain_verts, terrain_indices, roads.len(), buildings, trees)
 }
 
 /// Boot the Rust engine onto the given canvas and start the render loop.
@@ -264,7 +295,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     canvas.set_height((h * dpr) as u32);
 
     let seed_u32 = seed.unwrap_or(20261221) as u32;
-    let (world, target_y, terrain_verts, terrain_indices, roads, buildings) = build_world(seed_u32);
+    let (world, target_y, terrain_verts, terrain_indices, roads, buildings, trees) = build_world(seed_u32);
 
     let mut renderer = Renderer::new(&canvas)?;
     let mesh = renderer.upload_mesh(&world)?;
@@ -272,7 +303,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} buildings={buildings} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
+            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} buildings={buildings} trees={trees} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
             world.vertex_count(), world.index_count(), canvas.width(), canvas.height()
         )
         .into(),

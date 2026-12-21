@@ -49,6 +49,7 @@ name = "dc-app"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "dc-ecology",
  "dc-geo",
  "dc-math",
  "dc-render",
