@@ -7,6 +7,7 @@ import {bits} from './seed.js'
 import {Q} from './limits.js'
 import {SIDEWALK_W} from './roads.js'
 
+export const KERB_W=.16
 const clamp=t=>Math.max(0,Math.min(1,t))
 const inside=(x,z,b)=>x>=b.x0&&x<b.x1&&z>=b.z0&&z<b.z1
 
@@ -20,7 +21,7 @@ export function walkPattern(root,rib,side,[a,b,c,d]){
   // One bond per street, independent little repairs per stretch.
   const styles=rib.kind==='trunk'?['square','stone','square']:['stone','brick','stone','square']
   const style=styles[bits(root,'bond',rib.id.replaceAll('/','.'),side)%styles.length]
-  const edge=SIDEWALK_W,kerb=.16
+  const edge=SIDEWALK_W,kerb=KERB_W
   const linear=(x,z,i)=>{
     const t=x/L,k=z/edge
     return a[i]+(b[i]-a[i])*k+t*((d[i]-a[i])*(1-k)+(c[i]-b[i])*k)

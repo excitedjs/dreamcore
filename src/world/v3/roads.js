@@ -25,6 +25,8 @@ const MIN_STATION_GAP=0.09 // Keep a one-tick elevation change below 2% between 
 export const SIDEWALK_W=1.25
 const TERMINAL_PAD=5.5 // Leave room for the terminal crossing, sidewalk and curved end rails
 const JUNCTION_DEPTH=1.8
+const MITRE_CLEARANCE=.25 // Minimum length of the back edge on each approach.
+export const MITRE_DEPTH=JUNCTION_DEPTH-MITRE_CLEARANCE
 const ROAD_QUERY_PAD=12
 const MIN_URBAN_V=-208, MAX_URBAN_V=333, MIN_BANK_V=43
 const VALLEY_PAD=AXIS_REACH+22 // River displacement plus local alignment and sidewalk envelope
@@ -355,6 +357,26 @@ function streetLayout(rawStation,juncs){
   const knots=[]
   for(const jn of juncs){
     knots.push(railStationU(rawStation,jn.side,jn.u-jn.hw),railStationU(rawStation,jn.side,jn.u+jn.hw))
+    // On a bend the outside of the walk can lag its station by more
+    // than the usual 90 cm. Trim to the actual back edge so the mitre
+    // always precedes the first full course, even at an acute corner.
+    // Use both offsets so opposite mouths share a station.
+    if(jn.crossId)for(let i=0;i<3;i++){
+      let width=jn.swHw
+      for(const sign of [-1,1]){
+        const p=rawStation(jn.u+sign*jn.swHw)
+        const shift=Math.abs(p.nx)*(p.halfW+SIDEWALK_W)
+        // At the acute end, leave space between the offset parent
+        // line and the diagonal to the side street's last full course.
+        // In local (u,v) the lines are nv*v - |nx|*u = sidewalk width
+        // and v = u * MITRE_DEPTH / sidewalk width.
+        const distance=p.nv*MITRE_DEPTH/SIDEWALK_W-Math.abs(p.nx)
+        const run=SIDEWALK_W/Math.max(.5,Math.min(1,distance))
+        width=Math.max(width,jn.hw+run+shift+MITRE_CLEARANCE)
+      }
+      if(width===jn.swHw)break
+      jn.swHw=width
+    }
     // Split at both sidewalk trims so no whole 6 m station segment is lost at a corner.
     knots.push(jn.u-jn.swHw,jn.u+jn.swHw)
   }
@@ -389,7 +411,7 @@ function junctionRail(station,knots,jn){
 }
 
 function crossMouth(cross,side){
-  // Pad for the cross sidewalk and up to 0.9 m of longitudinal shift on the curved parent sidewalk.
+  // Minimum allowance. streetLayout widens this on an oblique parent.
   return {u:side===1?cross.u:cross.endU,crossId:cross.id,hw:cross.halfW,
     swHw:cross.halfW+SIDEWALK_W+0.9,side,backSide:side}
 }
@@ -410,7 +432,7 @@ export function urbanRoads(root,k,j,plan=townPlan(root,k,j)){
     const layout=streetLayout(u=>streetStation(root,j,u,main?null:street),juncs)
     streets.set(street.v,{
       ...street,main,juncs,...layout,
-      start:street.lo-TERMINAL_PAD,end:street.hi+TERMINAL_PAD,
+      start:Math.min(street.lo-TERMINAL_PAD,...layout.knots),end:Math.max(street.hi+TERMINAL_PAD,...layout.knots),
       id:main?`trunk/ew/${j}`:`urban/back/${k}/${j}/${street.v}`,
     })
   }

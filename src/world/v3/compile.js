@@ -36,6 +36,7 @@ import {emitCommerceCompound,commerceShopLayouts,rearBuildings} from './programs
 import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
 import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
 import {emitStreetScatter} from './scatter.js'
+import {sidewalkTurns,turnPanels} from './sidewalk-turns.js'
 import {paveWalk,walkPattern} from './pavement.js'
 import {publicFootway,FOOTWAY_REACH} from './footway.js'
 import {gradeJoins,lotSurface} from './grade-joins.js'
@@ -559,7 +560,7 @@ export function compileV3Tile(survey,i,j,full=true){
   const visibleStreet=full?streetSurface():null
   const pavementBed=full?streetSurface():null
   const joins=gradeJoins(frame,bounds,compoundsAll,triSlopeFromQ)
-  const footway=shops.length?publicFootway(bounds,visibleStreet):null
+  const footway=full&&(shops.length||junctions.length)?publicFootway(bounds,visibleStreet):null
   const toLocal=(xQ,yQ,zQ)=>[fromQ(xQ-cx),fromQ(yQ),fromQ(zQ-cz)]
 
   // Where the terrain is cut to the road outline, the road carries
@@ -744,6 +745,12 @@ export function compileV3Tile(survey,i,j,full=true){
     const a=rib.pts[segIdx], b=rib.pts[segIdx+1]
     return (a.isUrban||b.isUrban)&&!blocksSidewalk(rib,a,b,side)
   }
+  const turns=[],connected=new Set()
+  sidewalkTurns(ribbons,snapPt,(rib,side,rails,rows)=>{
+    turns.push({rib,side,rails,rows})
+    const [x,,z]=rails[3]
+    connected.add(x+','+z)
+  })
   for(const rib of ribbons){
     const colAsph=rib.kind==='trunk'?0x51514d:0x66645e
     for(let s=0;s<rib.pts.length-1;s++){
@@ -797,10 +804,10 @@ export function compileV3Tile(survey,i,j,full=true){
             const outBotA=groundBot(wYaQ,uA1,vA1), outBotB=groundBot(wYbQ,uB1,vB1)
             emitClippedCurbWall(sAx0,sAz0,wYaQ,inBotA,sBx0,sBz0,wYbQ,inBotB,sAx0-sAx1,sAz0-sAz1,0x78756d)
             emitClippedCurbWall(sAx1,sAz1,wYaQ,outBotA,sBx1,sBz1,wYbQ,outBotB,sAx1-sAx0,sAz1-sAz0,0x6f6c64)
-            if(!hasSidewalk(rib,s-1,side)){
+            if(!hasSidewalk(rib,s-1,side)&&!connected.has(sAx0+','+sAz0)){
               emitClippedCurbWall(sAx0,sAz0,wYaQ,inBotA,sAx1,sAz1,wYaQ,outBotA,sAx0-sBx0,sAz0-sBz0,0x747169)
             }
-            if(!hasSidewalk(rib,s+1,side)){
+            if(!hasSidewalk(rib,s+1,side)&&!connected.has(sBx0+','+sBz0)){
               emitClippedCurbWall(sBx0,sBz0,wYbQ,inBotB,sBx1,sBz1,wYbQ,outBotB,sBx0-sAx0,sBz0-sAz0,0x747169)
             }
           }
@@ -862,6 +869,32 @@ export function compileV3Tile(survey,i,j,full=true){
     }
   }
 
+  // Connect both surveyed walks, independently of shopfront placement.
+  // Use the very same cut for visible stone, walking support and far ground.
+  const drawPanel=(poly,color,material)=>{
+    if(poly.length===3)emitClippedTri(...poly,color,material,FX.wet,true)
+    else emitClippedQuad(...poly,color,material,FX.wet,true)
+  }
+  for(const {rib,side,rails,rows} of turns){
+    const draw=()=>{
+      for(let i=1;i<rows.length;i++){
+        const [a,b,c]=rows[i-1],[d,e,f]=rows[i]
+        for(const poly of turnPanels(a,c,f,d)){
+          joins?.street(poly)
+          if(proxy)drawPanel(poly,0x838077,M.paving)
+        }
+        if(proxy)continue
+        for(const poly of turnPanels(a,b,e,d))drawPanel(poly,0x928e84,M.stone)
+        for(const poly of turnPanels(b,c,f,e))drawPanel(poly,0x838077,M.paving)
+        const wall=(p,q,r)=>emitClippedCurbWall(p[0],p[2],p[1],p[1]-toQ(.5),
+          q[0],q[2],q[1],q[1]-toQ(.5),p[0]-r[0],p[2]-r[2],0x78756d)
+        wall(a,d,c)
+        wall(c,f,a)
+      }
+    }
+    if(footway)footway.turn(walkPattern(root,rib,side,rails),draw)
+    else draw()
+  }
   roadBase=false
   for(const [a,b,c,style] of townFaces){
     const emit=(p,q,r)=>pushGroundTri(p,q,r,style.col,style.mat,style.fx,triSlopeFromQ(p,q,r)<=MAX_WALKABLE_NAT_GRAD)

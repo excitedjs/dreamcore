@@ -41,6 +41,8 @@ const phases={
     'tests/v3/pavement.mjs',
     'tests/v3/footway.mjs',
     'tests/v3/footway-mouth.mjs',
+    'tests/v3/footway-corners.mjs',
+    'tests/v3/crosspaint.mjs',
     'tests/v3/grade-joins.mjs',
     'tests/v3/grade-integrity.mjs',
     'tests/v3/grade-border.mjs',

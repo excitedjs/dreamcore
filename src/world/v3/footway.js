@@ -91,7 +91,9 @@ export function publicFootway({cx,cz},visible){
         fronts.push({...region(sign>0?poly:poly.reverse()),u:sign*v,v:-sign*u,street:s.frontage})
       }
       wrap(x0,s.sz+s.w/2,-c.d/2)
-      wrap(gable,end.sz+thresholdDepth,s.sz+s.w/2)
+      // Continue around the blind end of the shop to meet the cross
+      // sidewalk. Its carved bed, not the parcel limit, cuts the bricks.
+      wrap(gable,c.d/2+SIDEWALK_W,s.sz+s.w/2)
     }
   }
   function span(pattern,blocked,rib){
@@ -106,6 +108,18 @@ export function publicFootway({cx,cz},visible){
     const u=(b[0]-a[0]+c[0]-d[0])*.5/(start-reach)
     const v=(b[2]-a[2]+c[2]-d[2])*.5/(start-reach)
     spans.push({...region(poly),pattern,at,u,v,blocked,street})
+  }
+  // A turn has a surveyed bed of its own, even on a vacant corner.
+  // Trim each bond against its half of the mitre, before any frontage
+  // can claim the same surface.
+  function turn(pattern,draw){
+    const start=faces.length
+    draw()
+    const pieces=faces.splice(start)
+    if(!pieces.length||!pattern)return
+    const {linear}=pattern
+    const at=(s,t)=>[(linear(s,t,0)-cx)/Q,0,(linear(s,t,2)-cz)/Q]
+    lay({pattern,at,blocked:true},pieces)
   }
   function finish(){
     if(!fronts.length)return
@@ -184,5 +198,5 @@ export function publicFootway({cx,cz},visible){
       }
     }
   }
-  return {bed,span,frontage,finish}
+  return {bed,span,turn,frontage,finish}
 }

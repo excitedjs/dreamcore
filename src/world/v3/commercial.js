@@ -24,6 +24,15 @@ export function cornerReturn(comp){
     w:6,cornerWing:true,frontage:120}
 }
 
+// The aligned shops on a return have a clear strip in front of the
+// counters. Grade that public space from the walk to the shop landing.
+// Keep the flat under the deepest display (4.59 m beyond the shop axis).
+// Other rows may carry a cart, a market arch or stalls right at the rim.
+export const shopAxisZ=2.2
+export function forecourtRun(c){
+  return c.kind==='commerce'&&c.corner?Math.max(0,(c.d??16.4)/2-shopAxisZ-4.7):0
+}
+
 // Public shop entrances are finished with the street. Closed back-lane
 // structures and private housing keep their own yards and plinths.
 export function publicFrontage(c){

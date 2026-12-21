@@ -95,6 +95,9 @@ export function gutterPlacements(survey,bounds,ribbons){
           const halfW=a.halfW+(b.halfW-a.halfW)*t
           const offset=side*(isDrain?halfW-.46:1.46)
           const u=a.u+(b.u-a.u)*t+offset*nx, v=a.v+(b.v-a.v)*t+offset*nv
+          // A normal offset on a skewed street can put the drain inside
+          // the turning walk's clearance even when its station is clear.
+          if(ribbon.juncs?.some(j=>Math.abs(u-j.u)<=(j.swHw??j.hw)+1.5))continue
           const halfWidth=isDrain?.165:.43, halfLength=isDrain?.31:.42
           if(!inTile(frame,bounds,u,v,Math.hypot(halfWidth,halfLength)))continue
           const rd=roadAt(root,u,v)

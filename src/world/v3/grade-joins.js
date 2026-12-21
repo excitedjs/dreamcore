@@ -3,7 +3,7 @@
 // heights. Clip in display ticks so a corner shared by streamed tiles can
 // be rebuilt without loading the owner of the adjacent building.
 import {Q,NATURAL_WALK_MAX_GRADE} from './limits.js'
-import {publicFrontage} from './commercial.js'
+import {publicFrontage,forecourtRun} from './commercial.js'
 import {clipConvexPolyToTile} from './clip.js'
 import {toQ} from './frame.js'
 
@@ -259,7 +259,7 @@ export function gradeJoins(frame,bounds,compounds,slope){
     // the court. End the exterior grade just inside their outer face.
     const rim=.065
     const left=-w+(c.court?.left?rim:0),right=w-(c.court?.right?rim:0)
-    const back=-d+(c.court?.rear?rim:0),front=d-(c.court?.front?rim:0)
+    const back=-d+(c.court?.rear?rim:0),front=d-(c.court?.front?rim:forecourtRun(c))
     const pad=footprint([point(left,back),point(left,front),point(right,front),point(right,back)],false)
     if(publicLot){pad.shop=c;pad.cuts=new Map()}
     if(c.court){

@@ -8,7 +8,7 @@ import {urbanCanopy} from './canopy.js'
 import {child,unit,bits} from './seed.js'
 import {toQ,fromQ} from './frame.js'
 import {streetV,streetFrame} from './alignment.js'
-import {roadAt,roadRibbonsInBounds,finishedHeightAt,SHELF_V,BACK_V} from './roads.js'
+import {roadAt,roadRibbonsInBounds,finishedHeightAt,SHELF_V,BACK_V,ROAD_LIFT} from './roads.js'
 import {townPlan} from './plan.js'
 import {compoundsInBounds,padContains} from './zoning.js'
 import {lamp,pole,bench,tuft} from '../props.js'
@@ -292,6 +292,40 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
     return {lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
   }
   const ownsPt=(u,v)=>tilePoint(u,v,true)
+  // Fit the zebra bars to the carriageway, including the grade across the
+  // ends of each bar. A small clearance keeps the two surfaces distinct.
+  const crossingBar=(u,v,tx,tz,depth,roadId)=>{
+    if(!ownsPt(u,v))return
+    const ends=[-depth/2,-depth/6,depth/6,depth/2]
+    const rails=[]
+    for(const along of ends){
+      const rail=[]
+      for(const across of [-.19,.19]){
+        const pu=u+tx*along+tz*across,pv=v+tz*along-tx*across
+        const rd=roadAt(root,pu,pv)
+        if(rd.id!==roadId||rd.dist>rd.halfW-.08)return
+        const {lx,lz}=tilePoint(pu,pv,false)
+        const y=options.sampleSurface?.(lx,lz)??rd.roadY+ROAD_LIFT
+        rail.push([lx,y+.0025,lz])
+      }
+      rails.push(rail)
+    }
+    if(!full){
+      const [start,before,after,end]=rails
+      // Preserve the height of the middle course when the proxy uses one
+      // graded quad. The centre owns the same footprint at both LODs.
+      for(let i=0;i<2;i++){
+        const shift=(before[i][1]+after[i][1]-start[i][1]-end[i][1])/2
+        start[i][1]+=shift
+        end[i][1]+=shift
+      }
+      rails.splice(1,2)
+    }
+    for(let i=1;i<rails.length;i++){
+      const [a,b]=rails[i],[d,c]=rails[i-1]
+      quad(a,b,c,d,0xd4d0bb,M.paint)
+    }
+  }
   // The visible sampler addresses the already emitted tile-local paver tops.
   // Probe the tire's contact patch, including paver edges, not terrain below.
   const fitFeet=(o,yaw,offsets,fallback)=>{
@@ -692,7 +726,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
             const u=jn.u+approach*5.2
             if(u<uMinRib+0.5||u>uMaxRib-0.5||!isUrbanAt(u))continue
             const count=isEW?11:7, step=isEW?0.68:0.64
-            for(let i=0;i<count;i++)paintAt(u,(i-(count-1)/2)*step,0.38,2.35)
+            const ef=ewFrame(rowJ,u,offsetV)
+            for(let i=0;i<count;i++){
+              const across=(i-(count-1)/2)*step
+              crossingBar(ef.u+ef.nx*across,ef.v+ef.nv*across,ef.tx,ef.tz,2.35,rib.id)
+            }
           }
         }
         // At each actual cross-street mouth, paint bars parallel to its
@@ -757,28 +795,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
           if(!approach)continue
           for(let i=-4;i<=4;i++){
             const u=approach.u+approach.nx*i*.55, pv0=approach.v+approach.nv*i*.55
-            const origin=ownsPt(u,pv0)
-            if(!origin)continue
+            if(!ownsPt(u,pv0))continue
             const a=roadAt(root,u-approach.tx*1.05,pv0-approach.tz*1.05)
             const b=roadAt(root,u+approach.tx*1.05,pv0+approach.tz*1.05)
             if(a.id!==approachRib.id||a.id!==b.id||a.dist>a.halfW-0.22||b.dist>b.halfW-0.22)continue
-            const [tx,tz]=frame.vecToDisplay(approach.tx,approach.tz)
-            for(const part of (full?[-1,0,1]:[0])){
-              const pu=u+approach.tx*part*.7,pv=pv0+approach.tz*part*.7
-              const o=part===0?origin:tilePoint(pu,pv,false)
-              const y=finishedHeightAt(root,pu,pv)+0.025
-              local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
-                if(full)flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint)
-                else{
-                  const a=approachRib.pts&&crossFrame(approachRib,approach.v+approach.tz*1.05)
-                  const b=approachRib.pts&&crossFrame(approachRib,approach.v-approach.tz*1.05)
-                  const high=finishedHeightAt(root,a?a.u+a.nx*i*.55:pu+approach.tx*1.05,a?a.v+a.nv*i*.55:pv+approach.tz*1.05)+0.025-y
-                  const low=finishedHeightAt(root,b?b.u+b.nx*i*.55:pu-approach.tx*1.05,b?b.v+b.nv*i*.55:pv-approach.tz*1.05)+0.025-y
-                  const top=(high-low)/2,bottom=-top
-                  quad([-0.19,top,1.05],[0.19,top,1.05],[0.19,bottom,-1.05],[-0.19,bottom,-1.05],0xd4d0bb,M.paint)
-                }
-              })
-            }
+            crossingBar(u,pv0,approach.tx,approach.tz,2.1,approachRib.id)
           }
         }
       }

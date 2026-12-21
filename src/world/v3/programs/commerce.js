@@ -10,7 +10,7 @@ import {brickStores} from '../../districts/outbuildings.js'
 import {iceCart} from '../../details/streetlife.js'
 import {bench,bicycle,notice,pot,laundry} from '../../props.js'
 import {proxyBox,retainingFoundation} from './foundation.js'
-import {cornerReturn,civicShopZ} from '../commercial.js'
+import {cornerReturn,civicShopZ,forecourtRun,shopAxisZ} from '../commercial.js'
 import {openBlockLayouts,emitOpenBlockUpper} from './open-block.js'
 
 // The rear alley has a three-bay brick store and an old pitched-roof
@@ -56,7 +56,7 @@ function emitRearAlleyAnnex({x,width},family,proxy){
 export function commerceShopLayouts(comp,spec){
   const shops=spec.shops, gap=0.22, isMarket=spec.kind==='market'
   const totalW=shops.reduce((s,sh)=>s+sh.width,0)+gap*(shops.length-1)
-  const shopBaseZ=isMarket?-2.6:2.2
+  const shopBaseZ=isMarket?-2.6:shopAxisZ
   const out=[]
   let curX=-totalW*0.5
   for(let i=0;i<shops.length;i++){
@@ -293,7 +293,8 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     const upper=openBlockLayouts(comp,spec,layouts)
     const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
-    retainingFoundation(comp.w??19.8,padD,proxy)
+    const run=forecourtRun(comp)
+    local(0,0,-run/2,0,()=>retainingFoundation(comp.w??19.8,padD-run,proxy))
 
     if(proxy){
       for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket))
