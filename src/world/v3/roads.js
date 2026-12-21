@@ -2,18 +2,18 @@
 // Every road profile is derived strictly from L0 terrain & watershed without ever flattening cliffs!
 // Guarantees:
 //   - Connected valley trunk on the dry alluvial shelf, pinned at the urban centre and pass junctions.
-//   - Connected saddle routes with certified level river bridges
-//     (deck level across d in [-36, +36]) and smooth pass grades (< 3.1%, well below 6% trunk limit).
+//   - Connected saddle routes fitted to the ungraded terrain with grade-bounded profiles
+//     and a certified level deck across d in [-36, +36].
 //   - Planned local streets and cross streets meet at exact asphalt rails.
-//   - Globally anchored 6 m road stations (bit-identical across tile seams!) + junction-trimmed sidewalks!
+//   - Globally anchored road stations shared across tile seams, with junction-trimmed sidewalks.
 import {floorDiv} from './frame.js'
 import {BASIN_PITCH,TRUNK_MAX_GRADE,LANE_MAX_GRADE} from './limits.js'
 import {smooth,mix} from './geology.js'
 import {valleyAxisV,basinProfileAt,departureU,gapSaddleU,watershedAt} from './watershed.js'
-import {baseAt,heightAt,shelfStart,saddleCrestY} from './terrain.js'
+import {baseAt,heightAt} from './terrain.js'
 import {townPlan} from './plan.js'
 import {streetFrame,streetV,crossStation} from './alignment.js'
-import {passStation,passCrestOffset,PASS_REACH} from './pass.js'
+import {MAX_PASS_DU,passStation,PASS_REACH} from './pass.js'
 import {AXIS_REACH,siteU} from './sites.js'
 import {passOpen} from './settlements.js'
 
@@ -42,22 +42,14 @@ export function trunkShelfY(root,j,U){
   return streetYAt(root,j,U,SHELF_V)
 }
 
-// Smooth control elevation along the N-S saddle pass link at U = U_s across valley row j and gap.
-export function saddlePassY(root,j,U,V,ws){
+// Deck and straight abutment controls, shared by both types of bridge.
+export function saddlePassY(root,j,U,V){
   const axisV=valleyAxisV(root,j,U)
   const d=Math.abs(V-axisV)
   const k=floorDiv(Math.floor(U),P)
   const prof=basinProfileAt(root,k,j,U)
   const deckY=bridgeProfileY(prof.stageY,BRIDGE_HALF)
-  if(d<=BRIDGE_HALF)return {y:deckY,deckY,isBridge:true,d,axisV}
-  const valleyB=prof.stageY+1.8+0.006*d
-  const fan=shelfStart(root,U,ws??{j,v:V-axisV})-208
-  // Begin the climb gently on the shelf and spread it across the approach.
-  // This leaves grade headroom for the shorter, inside edge of each bend.
-  const start=140+0.30*fan, end=515+0.10*fan
-  const tRange=smooth((d-start)/(end-start))
-  const y=mix(valleyB,7.5,tRange)
-  return {y,deckY,isBridge:false,d,axisV}
+  return {y:bridgeProfileY(prof.stageY,d),deckY,isBridge:d<=BRIDGE_HALF,d,axisV}
 }
 
 // Build globally anchored station coordinates along [segA, segB] at fixed STEP multiples + mandatory junction knots!
@@ -90,39 +82,114 @@ function bridgeProfileY(stageY,d){
   return stageY+1.8+0.006*Math.max(BRIDGE_HALF,d)
 }
 
-const PASS_GRADE=.0145
-const RAMP_EASE=.125
+const PASS_GRADE=.0145 // Headroom for curved rails and clipped, quantized asphalt
+const PASS_FIT_STEP=8
+const PASS_SMOOTH_RADIUS=12
+const PASS_HALF_W=3.4
+const PASS_SHOULDER=9.6
+const PASS_QUERY_U=PASS_SHOULDER*Math.hypot(1,MAX_PASS_DU)
+// A 3 m terrain cell touching the rail can have a corner >4 m farther out.
+const PASS_SUBGRADE=8
+const passProfiles=new Map()
 
-function rampY(x,length,base,crest,entryGrade){
-  const ease=length*RAMP_EASE
-  const grade=(crest-base-entryGrade*ease/2)/(length-ease)
-  if(x<=0)return base
-  if(x<ease)return base+x*(entryGrade+(grade-entryGrade)*x/(2*ease))
-  const remaining=Math.max(0,length-x)
-  if(remaining<=ease)return crest-grade*remaining*remaining/(2*ease)
-  return base+ease*(entryGrade+grade)/2+grade*(x-ease)
+function buildPassProfile(root,k,j,fromU,us,vLo,vHi){
+  const river=vHi-SHELF_V
+  const {stageY}=basinProfileAt(root,Math.floor(us/P),j+1,us)
+  const a=vLo+PASS_SMOOTH_RADIUS+8, b=river-BRIDGE_REACH-PASS_SMOOTH_RADIUS-2
+  const yA=trunkShelfY(root,j,fromU), yB=bridgeProfileY(stageY,river-b)
+  const n=Math.ceil((b-a)/PASS_FIT_STEP), step=(b-a)/n
+  const lo=new Float64Array(n+1), hi=new Float64Array(n+1)
+  const distance=new Float64Array(n+1), speed=new Float64Array(n+1)
+  speed[0]=1
+  lo[0]=hi[0]=yA
+  lo[n]=hi[n]=yB
+  for(let i=1;i<=n;i++){
+    const v=a+i*step, {u,du}=passStation(root,k,j,v)
+    speed[i]=Math.hypot(1,du)
+    const mid=passStation(root,k,j,v-step/2)
+    distance[i]=distance[i-1]+step*(speed[i-1]+4*Math.hypot(1,mid.du)+speed[i])/6
+    if(i===n)break
+    const inv=PASS_HALF_W/speed[i]
+    const center=heightAt(root,u,v).bedY
+    const left=heightAt(root,u-inv,v+du*inv).bedY
+    const right=heightAt(root,u+inv,v-du*inv).bedY
+    lo[i]=hi[i]=(2*center+left+right)/4-ROAD_LIFT
+  }
+
+  // The grade constrains metres travelled, including the diagonal climbs.
+  // Two envelopes absorb short bumps and hollows while the cones preserve
+  // exact, fixed elevations at both joins.
+  for(let i=1;i<=n;i++){
+    const rise=PASS_GRADE*(distance[i]-distance[i-1])
+    lo[i]=Math.min(lo[i],lo[i-1]+rise)
+    hi[i]=Math.max(hi[i],hi[i-1]-rise)
+  }
+  for(let i=n-1;i>=0;i--){
+    const rise=PASS_GRADE*(distance[i+1]-distance[i])
+    lo[i]=Math.min(lo[i],lo[i+1]+rise)
+    hi[i]=Math.max(hi[i],hi[i+1]-rise)
+  }
+  const ys=new Float64Array(n+1), area=new Float64Array(n+1)
+  ys[0]=yA
+  ys[n]=yB
+  for(let i=1;i<n;i++){
+    const da=PASS_GRADE*distance[i], db=PASS_GRADE*(distance[n]-distance[i])
+    ys[i]=Math.min(yA+da,yB+db,Math.max(yA-da,yB-db,mix(lo[i],hi[i],.42)))
+  }
+  for(let i=1;i<=n;i++)area[i]=area[i-1]+(distance[i]-distance[i-1])*(ys[i-1]+ys[i])/2
+  return {a,b,yA,yB,n,step,distance,speed,ys,area}
 }
 
-// Both approaches meet a shared crest. Fit the vertical curve to the actual
-// valley spacing, leaving room under the grade limit on the inside rail.
-function passProfile(root,gRow,fromU,us,v,vLo,vHi){
-  const river=vHi-SHELF_V, d=river-v
-  const {stageY}=basinProfileAt(root,Math.floor(us/P),gRow+1,us)
-  if(d<=BRIDGE_REACH){
-    const valley=bridgeProfileY(stageY,Math.abs(d))
-    const endDist=Math.abs(v-vHi)
-    const y=endDist<26?mix(trunkShelfY(root,gRow+1,us),valley,smooth((endDist-8)/18)):valley
-    return {y,isBridge:Math.abs(d)<=BRIDGE_HALF}
+function passProfile(root,k,j,fromU,us,vLo,vHi){
+  const key=`${root.id}/${k}/${j}`
+  let profile=passProfiles.get(key)
+  if(!profile){
+    profile=buildPassProfile(root,k,j,fromU,us,vLo,vHi)
+    if(passProfiles.size>=128)passProfiles.delete(passProfiles.keys().next().value)
+    passProfiles.set(key,profile)
   }
-  const halfGap=(vHi-vLo)/2, crestD=halfGap-8
-  const lowerRun=crestD-SHELF_V-8, upperRun=crestD-BRIDGE_REACH
-  const lowerY=trunkShelfY(root,gRow,fromU), upperY=bridgeProfileY(stageY,BRIDGE_REACH)
-  const crest=Math.min(saddleCrestY(halfGap)+passCrestOffset(root,Math.round(us/P),gRow),
-    lowerY+lowerRun*PASS_GRADE*(1-RAMP_EASE),
-    upperY+upperRun*(PASS_GRADE*(1-RAMP_EASE)+.003*RAMP_EASE))
-  const y=d>=halfGap?rampY(v-vLo-8,lowerRun,lowerY,crest,0):
-    rampY(d-BRIDGE_REACH,upperRun,upperY,crest,.006)
-  return {y,isBridge:false}
+  return profile
+}
+
+function passDistanceAt({a,b,n,step,distance,speed},v){
+  if(v<=a)return v-a
+  if(v>=b)return distance[n]+(v-b)
+  const i=Math.min(n-1,Math.floor((v-a)/step)), t=(v-a)/step-i
+  const run=distance[i+1]-distance[i], entry=speed[i]*step, exit=speed[i+1]*step
+  // Hermite interpolation matches the centerline speed on either side of
+  // each station and keeps the smoothed longitudinal grade continuous.
+  return distance[i]+t*(entry+t*(3*run-2*entry-exit+t*(entry+exit-2*run)))
+}
+
+function passIntegral({yA,yB,n,distance,ys,area},s){
+  if(s<=0)return s*yA
+  if(s>=distance[n]){
+    const x=s-distance[n]
+    return area[n]+x*(yB-.003*x)
+  }
+  let lo=0, hi=n
+  while(lo+1<hi){
+    const mid=(lo+hi)>>1
+    if(distance[mid]<=s)lo=mid
+    else hi=mid
+  }
+  const x=s-distance[lo], run=distance[hi]-distance[lo]
+  return area[lo]+x*(ys[lo]+(ys[hi]-ys[lo])*x/(2*run))
+}
+
+function passYAt(root,k,j,fromU,us,vLo,vHi,v){
+  const d=vHi-SHELF_V-v
+  if(d<=BRIDGE_REACH+2){
+    const valley=saddlePassY(root,j+1,us,v).y
+    const endDist=Math.abs(v-vHi)
+    return endDist<26?mix(trunkShelfY(root,j+1,us),valley,smooth((endDist-8)/18)):valley
+  }
+  if(v<=vLo+8)return trunkShelfY(root,j,fromU)
+  const profile=passProfile(root,k,j,fromU,us,vLo,vHi)
+  const s=passDistanceAt(profile,v), r=PASS_SMOOTH_RADIUS
+  // An exact moving average gives a continuous grade without increasing
+  // the grade bound. Straight portal and approach profiles are preserved.
+  return (passIntegral(profile,s+r)-passIntegral(profile,s-r))/(2*r)
 }
 
 function riverBridge(root,riverRow,us,halfW,id){
@@ -353,42 +420,55 @@ export function roadRibbonsInBounds(root,uMin,uMax,vMin,vMax){
       if(!passOpen(root,kk,gRow))continue
       const fromU=departureU(root,kk,gRow), us=gapSaddleU(root,kk,gRow)
       if(Math.max(fromU,us)+PASS_REACH+6<uMin||Math.min(fromU,us)-PASS_REACH-6>uMax)continue
+      const riverV=valleyAxisV(root,gRow+1,us)
+      const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V, vHi=riverV+SHELF_V
+      if(vLo-12>vMax||vHi+12<vMin)continue
       const atMouth=u=>u+6>=uMin&&u-6<=uMax
       const parentRail=(rowJ,u,side)=>{
         const row=ewRow(rowJ)
         // A tile on a bend may be far from the EW ribbon's streamed knots.
         const layout=atMouth(u)?row:streetLayout(s=>streetStation(root,rowJ,s),row.juncs.filter(jn=>Math.abs(jn.u-u)<12))
-        return junctionRail(layout.station,layout.knots,{u,hw:3.4,side})
+        return junctionRail(layout.station,layout.knots,{u,hw:PASS_HALF_W,side})
       }
       const railLo=parentRail(gRow,fromU,1), railHi=parentRail(gRow+1,us,-1)
 
       const vStopLo=Math.max(...railLo.map(p=>p.v))+1.8
       const vStopHi=Math.min(...railHi.map(p=>p.v))-1.8
-      const riverV=valleyAxisV(root,gRow+1,us)
       // End land segments at EXACT bridge approach endpoints br.v0 / br.v1 -> ZERO abutment overlap!
       const br0=riverV-BRIDGE_REACH
       const br1=riverV+BRIDGE_REACH
 
-      const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V, vHi=riverV+SHELF_V
-      const nsYAt=v=>passProfile(root,gRow,fromU,us,v,vLo,vHi).y
+      const nsYAt=v=>passYAt(root,kk,gRow,fromU,us,vLo,vHi,v)
 
       // Emit exact shared-rail junction patches at BOTH ends!
       if(atMouth(fromU)&&vStopLo>=vMin-12&&Math.min(...railLo.map(p=>p.v))<=vMax+12){
-        junctions.push({kind:'trunk',rail:railLo,stopL:{u:fromU-3.4,v:vStopLo,y:nsYAt(vStopLo)},stopR:{u:fromU+3.4,v:vStopLo,y:nsYAt(vStopLo)}})
+        junctions.push({kind:'trunk',rail:railLo,stopL:{u:fromU-PASS_HALF_W,v:vStopLo,y:nsYAt(vStopLo)},stopR:{u:fromU+PASS_HALF_W,v:vStopLo,y:nsYAt(vStopLo)}})
       }
       if(atMouth(us)&&Math.max(...railHi.map(p=>p.v))>=vMin-12&&vStopHi<=vMax+12){
-        junctions.push({kind:'trunk',rail:railHi,stopL:{u:us-3.4,v:vStopHi,y:nsYAt(vStopHi)},stopR:{u:us+3.4,v:vStopHi,y:nsYAt(vStopHi)}})
+        junctions.push({kind:'trunk',rail:railHi,stopL:{u:us-PASS_HALF_W,v:vStopHi,y:nsYAt(vStopHi)},stopR:{u:us+PASS_HALF_W,v:vStopHi,y:nsYAt(vStopHi)}})
       }
 
       for(const [segId,segA,segB] of [['north',vStopLo,br0],['south',br1,vStopHi]]){
         const vs=globalStations(segA,segB,STEP,vMin-12,vMax+12)
         if(vs.length<2)continue
-        const pts=vs.map(v=>{
+        const point=v=>{
           const {u,du}=passStation(root,kk,gRow,v)
           const inv=1/Math.hypot(1,du)
-          return {u,v,y:nsYAt(v),nx:inv,nv:-du*inv,halfW:3.4,isUrban:false}
-        })
+          return {u,v,nx:inv,nv:-du*inv,halfW:PASS_HALF_W,isUrban:false}
+        }
+        let a=point(vs[0])
+        const pts=[a]
+        for(let i=1;i<vs.length;i++){
+          const b=point(vs[i]), m=point((a.v+b.v)/2)
+          // Retain the 6 m lattice on broad chords. Bisect where it would
+          // move a rail far enough from the query centerline to matter.
+          const chordOffset=Math.abs(m.u-(a.u+b.u)/2)*m.nx
+          if(chordOffset>.1)pts.push(m)
+          pts.push(b)
+          a=b
+        }
         if(pts.every(p=>p.u+6<uMin)||pts.every(p=>p.u-6>uMax))continue
+        for(const p of pts)p.y=nsYAt(p.v)
         ribbons.push({id:`trunk/ns/${kk}/${gRow}/${segId}`,kind:'trunk',axis:'ns',pts})
       }
     }
@@ -527,33 +607,38 @@ export function roadAt(root,U,V){
     })
   }
 
-  // The route can cross a basin divide but stays within its rounded county
-  // address. Project the query onto the same centerline as the asphalt rails.
-  const k=Math.round(U/P)
-  for(const gRow of (ws.v>=0?[j,j-1]:[j-1,j])){
+  // A centerline stays within its rounded county, but its shoulder can
+  // cross the address boundary. Project onto the same line as the rails.
+  const firstPass=Math.round((U-PASS_SHOULDER)/P), lastPass=Math.round((U+PASS_SHOULDER)/P)
+  const firstGap=Math.ceil((V-SHELF_V-AXIS_REACH-8)/P)-1
+  const lastGap=Math.floor((V-SHELF_V+AXIS_REACH+8)/P)
+  for(let k=firstPass;k<=lastPass;k++)for(let gRow=firstGap;gRow<=lastGap;gRow++){
     const fromU=departureU(root,k,gRow), us=gapSaddleU(root,k,gRow)
-    if(U<Math.min(fromU,us)-PASS_REACH-15||U>Math.max(fromU,us)+PASS_REACH+15)continue
+    if(U<Math.min(fromU,us)-PASS_REACH-PASS_SHOULDER||U>Math.max(fromU,us)+PASS_REACH+PASS_SHOULDER)continue
     if(!passOpen(root,k,gRow))continue
     const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V
     const vHi=valleyAxisV(root,gRow+1,us)+SHELF_V
     if(V<vLo-8||V>vHi+8)continue
     let v=V, station=passStation(root,k,gRow,v)
-    if(Math.abs(U-station.u)>24)continue
-    for(let i=0;i<3&&station.du!==0;i++){
+    if(Math.abs(U-station.u)>PASS_QUERY_U)continue
+    for(let i=0;i<5;i++){
       const {u,du}=station
-      v+=(du*(U-u)-(v-V))/(1+du*du)
+      const dv=(du*(U-u)-(v-V))/(1+du*du)
+      if(Math.abs(dv)<1e-5)break
+      v=Math.max(V-PASS_SHOULDER,Math.min(v+dv,V+PASS_SHOULDER))
       station=passStation(root,k,gRow,v)
     }
     const dNS=Math.hypot(U-station.u,V-v)
-    const sp=passProfile(root,gRow,fromU,us,v,vLo,vHi)
+    if(dNS>=PASS_SHOULDER)continue
+    const isBridge=Math.abs(v-vHi+SHELF_V)<=BRIDGE_HALF
     const endFade=smooth((V-vLo+7.6)/3.6)*smooth((vHi-V+7.6)/3.6)
-    const latBlend=sp.isBridge?(dNS<=3.4?1:0):smooth(1-(dNS-6)/3.6)
+    const latBlend=isBridge?(dNS<=PASS_HALF_W?1:0):smooth((PASS_SHOULDER-dNS)/(PASS_SHOULDER-PASS_SUBGRADE))
     const inv=1/Math.hypot(1,station.du)
     consider({
-      kind:sp.isBridge?'bridge':'trunk',
-      dist:dNS,halfW:3.4,shoulderW:sp.isBridge?BRIDGE_SHOULDER:9.6,
-      roadY:sp.y,blendT:latBlend*endFade,
-      tangent:[station.du*inv,inv],isBridge:sp.isBridge,isUrban:false,
+      kind:isBridge?'bridge':'trunk',
+      dist:dNS,halfW:PASS_HALF_W,shoulderW:isBridge?BRIDGE_SHOULDER:PASS_SHOULDER,
+      roadY:passYAt(root,k,gRow,fromU,us,vLo,vHi,v),blendT:latBlend*endFade,
+      tangent:[station.du*inv,inv],isBridge,isUrban:false,
       id:`trunk/ns/${k}/${gRow}`,
     })
   }

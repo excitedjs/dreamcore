@@ -4,8 +4,8 @@ import {world} from '../../src/world/v3/seed.js'
 import {Q,BASIN_PITCH,REGION_PITCH} from '../../src/world/v3/limits.js'
 import {valleyAxisV,channelAxisV,alluvialShelf,basinProfileAt,watershedAt,gapSaddleU} from '../../src/world/v3/watershed.js'
 import {streetV} from '../../src/world/v3/alignment.js'
-import {passStation,passCrestOffset} from '../../src/world/v3/pass.js'
-import {baseAt,heightAt,saddleCrestY} from '../../src/world/v3/terrain.js'
+import {passStation} from '../../src/world/v3/pass.js'
+import {baseAt,heightAt} from '../../src/world/v3/terrain.js'
 import {countyPlan} from '../../src/world/v3/county.js'
 import {siteU} from '../../src/world/v3/sites.js'
 import {passOpen} from '../../src/world/v3/settlements.js'
@@ -89,11 +89,12 @@ for(const seed of SEEDS){
     const jump=Math.abs(b.bedY-a.bedY)
     assert.ok(jump<0.01,`Seed ${seed} discontinuity at (${u},${v}) axis=${axis}: jump=${jump} m`)
   }
-  for(const du of [-25,0,25]){
+  // The natural saddle may now have a cross-slope. Check the actual
+  // pass and both rails for dry ground at the top of the divide.
+  for(const du of [-3.4,0,3.4]){
     const u=saddleU+du, floor=baseAt(root,u,saddleV)
-    const halfGap=(valleyAxisV(root,1,u)-valleyAxisV(root,0,u))/2
-    assert.ok(Math.abs(floor.bedY-saddleCrestY(halfGap)-passCrestOffset(root,0,0))<0.24,
-      `Seed ${seed} shifted saddle floor rises into the ridge`)
+    assert.ok(!floor.wet&&floor.bedY>floor.floodY&&floor.bedY<14,
+      `Seed ${seed} natural pass elevation ${floor.bedY}`)
   }
 
   // 3. Long perpendicular mountain transect: real relief, exposed rock patches, zero 1-sample spikes!

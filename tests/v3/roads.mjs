@@ -8,10 +8,10 @@ import {toQ,fromQ} from '../../src/world/v3/frame.js'
 import {valleyAxisV,departureU,gapSaddleU} from '../../src/world/v3/watershed.js'
 import {createSurvey} from '../../src/world/v3/county.js'
 import {townPlan} from '../../src/world/v3/plan.js'
-import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,ROAD_LIFT,SHELF_V,BRIDGE_HALF} from '../../src/world/v3/roads.js'
+import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,ROAD_LIFT,SHELF_V,BRIDGE_HALF,BRIDGE_APPROACH} from '../../src/world/v3/roads.js'
 import {passStation} from '../../src/world/v3/pass.js'
 import {streetV} from '../../src/world/v3/alignment.js'
-import {heightAt,saddleCrestY} from '../../src/world/v3/terrain.js'
+import {heightAt} from '../../src/world/v3/terrain.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
 
@@ -41,12 +41,17 @@ for(const seed of SEEDS){
   assert.ok(maxEWGrade<=TRUNK_MAX_GRADE,`Seed ${seed} E-W trunk grade ${maxEWGrade} > ${TRUNK_MAX_GRADE}`)
   assert.ok(maxEWCross<=0.02,`Seed ${seed} E-W trunk crossfall ${maxEWCross} > 0.02`)
 
-  // 2. Verify N-S saddle pass trunk grade <= 6% from valley row 0 across mountain saddle & river bridge to row 1!
+  // 2. Check the continuous profile and its fit to the natural saddle.
   const us=gapSaddleU(root,0,0)
   const from=departureU(root,0,0)
   const vStart=valleyAxisV(root,0,from)+SHELF_V
-  const vEnd=valleyAxisV(root,1,us)+SHELF_V
-  let maxNSGrade=0, sawBridge=false, sawPass=false
+  const riverV=valleyAxisV(root,1,us), vEnd=riverV+SHELF_V
+  const fitStart=vStart+8, fitEnd=riverV-BRIDGE_HALF-BRIDGE_APPROACH
+  const lowerY=roadAt(root,from,vStart).roadY+ROAD_LIFT
+  const upperY=saddlePassY(root,1,us,fitEnd).y+ROAD_LIFT
+  let maxNSGrade=0, sawBridge=false, span=0
+  const fit=[]
+  let prev={u:passStation(root,0,0,fitStart).u,v:fitStart}
   for(let v=vStart;v<vEnd;v+=4){
     const v1=Math.min(vEnd,v+4)
     const p0=passStation(root,0,0,v), p1=passStation(root,0,0,v1)
@@ -58,7 +63,28 @@ for(const seed of SEEDS){
       if(g>maxNSGrade)maxNSGrade=g
     }
     if(r0.kind==='bridge')sawBridge=true
-    if(r0.roadY>saddleCrestY((vEnd-vStart)/2)-.35)sawPass=true
+    if(v>fitStart&&v<fitEnd){
+      span+=Math.hypot(p0.u-prev.u,v-prev.v)
+      fit.push({span,natural:heightAt(root,p0.u,v).bedY,asphalt:r0.roadY+ROAD_LIFT})
+      prev={u:p0.u,v}
+    }
+  }
+  span+=Math.hypot(passStation(root,0,0,fitEnd).u-prev.u,fitEnd-prev.v)
+  // The centerline needs headroom under the 2% asphalt limit for inside
+  // rails and quantized mesh vertices.
+  const fitGrade=.016
+  let crest=-Infinity, feasibleCrest=-Infinity, straightError=0, attainableError=0, profileError=0
+  for(const {span:s,natural,asphalt} of fit){
+    const remaining=span-s
+    const chord=(remaining*lowerY+s*upperY)/span
+    const floor=Math.max(lowerY-fitGrade*s,upperY-fitGrade*remaining)
+    const ceiling=Math.min(lowerY+fitGrade*s,upperY+fitGrade*remaining)
+    const nearest=Math.min(ceiling,Math.max(floor,natural))
+    straightError+=Math.abs(natural-chord)
+    attainableError+=Math.abs(natural-nearest)
+    profileError+=Math.abs(natural-asphalt)
+    crest=Math.max(crest,asphalt)
+    feasibleCrest=Math.max(feasibleCrest,nearest)
   }
   for(const [u,v] of [[from,vStart+8],[us,vEnd-8]]){
     const road=roadAt(root,u,v)
@@ -66,11 +92,13 @@ for(const seed of SEEDS){
     assert.ok(road.dist<=road.halfW,`Seed ${seed} saddle junction lacks road support`)
   }
   assert.equal(sawBridge,true,`Seed ${seed} N-S pass missing river bridge`)
-  assert.equal(sawPass,true,`Seed ${seed} N-S pass never climbed saddle`)
-  assert.ok(maxNSGrade<=TRUNK_MAX_GRADE,`Seed ${seed} N-S pass grade ${maxNSGrade} > ${TRUNK_MAX_GRADE}`)
+  const portalY=Math.max(lowerY,upperY)
+  assert.ok(crest>=portalY+.75*(feasibleCrest-portalY),`Seed ${seed} N-S pass stayed below its saddle`)
+  assert.ok(straightError-profileError>=.6*(straightError-attainableError),
+    `Seed ${seed} poor fit to the natural pass: ${profileError.toFixed(2)} vs ${straightError.toFixed(2)} on a portal-to-portal chord`)
+  assert.ok(maxNSGrade<=0.02,`Seed ${seed} N-S pass grade ${maxNSGrade} > 0.02`)
 
   // 3. Real clipped tile mesh & Walker traversal across a FULL river bridge (bidirectional + lateral containment!).
-  const riverV=valleyAxisV(root,1,us)
   const [brCenterXQ,brCenterZQ]=frame.pointToDisplay(toQ(us),toQ(riverV))
   const bi=Math.floor(brCenterXQ/TILE_TICKS), bj=Math.floor(brCenterZQ/TILE_TICKS)
   const surfaces=[], collision=[], levels=[]
@@ -230,6 +258,38 @@ for(const seed of SEEDS){
       }
     }
     return hits
+  }
+
+  // Probe the actual 3 m terrain lattice under the pass center and both
+  // rails at the strongest cross-slopes. Rendered cut faces can be steeper
+  // than the sampled center, particularly when the route crosses diagonally.
+  for(const seed of SEEDS){
+    const survey=surveyFor(seed), {root,frame}=survey
+    const lower=departureU(root,0,0), upper=gapSaddleU(root,0,0)
+    const v0=valleyAxisV(root,0,lower)+185, v1=valleyAxisV(root,1,upper)-50
+    const samples=[]
+    for(let v=v0+.37;v<v1;v+=4){
+      const {u,du}=passStation(root,0,0,v), inv=1/Math.hypot(1,du)
+      const nx=inv, nv=-du*inv
+      const left=heightAt(root,u-7.5*nx,v-7.5*nv).bedY
+      const right=heightAt(root,u+7.5*nx,v+7.5*nv).bedY
+      samples.push({u,v,nx,nv,crossfall:Math.abs(left-right)})
+    }
+    const tiles=new Map()
+    for(const {u,v,nx,nv} of samples.sort((a,b)=>b.crossfall-a.crossfall).slice(0,12)){
+      for(const lateral of [-3.21,.13,3.21]){
+        const [xQ,zQ]=frame.pointToDisplay(toQ(u+lateral*nx),toQ(v+lateral*nv))
+        const [i,j]=frame.tileOfDisplay(xQ,zQ), key=`${i},${j}`
+        if(!tiles.has(key))tiles.set(key,compileV3Tile(survey,i,j,true).tile)
+        const [x,z]=frame.toTileLocalM(xQ,zQ,i,j)
+        const hits=rayHits(tiles.get(key),x,z)
+        const asphalt=hits.filter(h=>h.mat===M.asphalt)
+        const ground=hits.filter(h=>h.mat===M.soil||h.mat===M.moss||h.mat===M.paving)
+        assert.ok(asphalt.length&&ground.length,`Seed ${seed} missing road or ground at ${u}, ${v} offset ${lateral}`)
+        const topGround=Math.max(...ground.map(h=>h.y)), topAsphalt=Math.max(...asphalt.map(h=>h.y))
+        assert.ok(topAsphalt>topGround+0.02,`Seed ${seed} pass terrain pokes through asphalt at ${u}, ${v} offset ${lateral}`)
+      }
+    }
   }
 
   const oneAsphalt=(survey,u,v)=>{

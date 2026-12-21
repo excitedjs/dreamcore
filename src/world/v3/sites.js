@@ -4,7 +4,7 @@ import {BASIN_PITCH as P} from './limits.js'
 import {unit} from './seed.js'
 
 export const SITE_U_REACH=300
-const MEANDER=220
+const MEANDER=397
 export const AXIS_REACH=186+MEANDER
 
 // A regional fold sweeps several catchments together. This common component
@@ -12,7 +12,8 @@ export const AXIS_REACH=186+MEANDER
 export function regionalDrift(root,u){
   const w=u/(1080+(root.a>>>23))
   const z=u/(1690+(root.b>>>22))
-  return MEANDER*Math.sin(w)*Math.sin(z+.05)*((root.b&1)?-1:1)
+  const bend=220*Math.sin(w)*Math.sin(z+.05)+177*Math.sin(z)**2*Math.sin(.73*w)
+  return bend*((root.b&1)?-1:1)
 }
 export function valleyRow(root,u,v){
   return Math.round((v-regionalDrift(root,u))/P)

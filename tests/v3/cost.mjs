@@ -8,6 +8,7 @@ import {roadAt} from '../../src/world/v3/roads.js'
 import {sectorAt} from '../../src/world/v3/zoning.js'
 import {TILE_TICKS} from '../../src/world/v3/limits.js'
 import {toQ} from '../../src/world/v3/frame.js'
+import {passStation} from '../../src/world/v3/pass.js'
 import {valleyAxisV,gapSaddleU} from '../../src/world/v3/watershed.js'
 
 const SEEDS=[42,731,1998,2025]
@@ -24,7 +25,9 @@ for(const seed of SEEDS){
   const us=gapSaddleU(root,0,0)
   const rv=valleyAxisV(root,1,us)
   const [brX,brZ]=frame.pointToDisplay(toQ(us),toQ(rv))
-  const [passX,passZ]=frame.pointToDisplay(toQ(us),toQ((valleyAxisV(root,0,us)+rv)*0.5))
+  const mid=(valleyAxisV(root,0,us)+rv)*.5,pass=passStation(root,0,0,mid)
+  assert.equal(roadAt(root,pass.u,mid).id,'trunk/ns/0/0')
+  const [passX,passZ]=frame.pointToDisplay(toQ(pass.u),toQ(mid))
   const [hillX,hillZ]=frame.pointToDisplay(toQ(us+360),toQ((valleyAxisV(root,0,us)+rv)*0.5))
 
   const tiles=[

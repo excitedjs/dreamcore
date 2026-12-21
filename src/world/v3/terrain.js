@@ -1,42 +1,32 @@
 // L0 Continuous Base Terrain & Ecology Field (pure O(1) query, strictly upstream of towns & roads).
 import {smooth,mix,geologyAt,smoothNoise2D} from './geology.js'
-import {alluvialShelf,departureU,gapSaddleU,valleyAxisV,watershedAt} from './watershed.js'
+import {alluvialShelf,channelAxisV,valleyAxisV,watershedAt} from './watershed.js'
 import {BASIN_PITCH} from './limits.js'
-import {passStation,passCrestOffset,PASS_REACH} from './pass.js'
 import {siteU} from './sites.js'
-import {mountainCragDetail,mountainRelief} from './mountains.js'
-import {passOpen,settlementRank} from './settlements.js'
+import {uplift} from './mountains.js'
 
 const clamp=(x,a,b)=>x<a?a:x>b?b:x
-const SADDLE_FLOOR=30, SADDLE_SHOULDER=235
-const MIN_SHELF_START=132
-const SADDLE_MASK_REACH=PASS_REACH+SADDLE_FLOOR+SADDLE_SHOULDER
-const PASS_PORTAL_CENTER=247, PASS_PORTAL_RADIUS=183 // Portal interval [64, 430] within a county address
+const MIN_SHELF_START=56
 
-// Protect the actual developed terraces and let foothills advance or recede
-// across the gaps between towns. Each bank has its own continuous edge.
+// A fan is a landform. A village and a county on the same fan see exactly
+// the same topography. Alluvial deposits extend farther on the inside bank.
 export function shelfStart(root,U,ws){
   const south=ws.v>0, edgeV=ws.j*BASIN_PITCH+(south?230:-230)
-  const wilderness=183+34*smoothNoise2D(root,'shelfWidth',U,edgeV,510)+
-    17*smoothNoise2D(root,'shelfSpurs',U,edgeV,195)
+  const wilderness=(south?202:140)+49*smoothNoise2D(root,'shelfWidth',U,edgeV,510)+
+    33*smoothNoise2D(root,'shelfSpurs',U,edgeV,195)
   const k=Math.floor(U/BASIN_PITCH)
   const fan=kk=>{
     const d=U-siteU(root,kk,ws.j)
-    if(d<=-535||d>=410)return 0
-    const rank=settlementRank(root,kk,ws.j)
-    if(rank==='village')return 0
-    const compact=rank==='market'
-    const width=compact?smooth((d+418)/134)*smooth((284-d)/150):
-      smooth((d+535)/175)*smooth((410-d)/192)
-    const protectedDepth=south?(compact?270:345):208
-    return width*Math.max(0,protectedDepth-wilderness)
+    if(d<=-555||d>=410)return 0
+    const width=smooth((d+555)/209)*smooth((410-d)/207)
+    return width*Math.max(0,(south?343:200)-wilderness)
   }
   const floodplain=alluvialShelf(root,U,ws.j)*Math.max(0,(south?255:178)-wilderness)
-  return wilderness+Math.max(floodplain,fan(k),fan(k+1))
-}
-
-export function saddleCrestY(halfGap){
-  return 7.5-.65*(1-smooth((halfGap-390)/130))
+  const bench=wilderness+Math.max(floodplain,fan(k),fan(k+1))
+  if(south||bench>=198)return bench
+  // A channel can migrate beyond a narrow bank in a meander.
+  const shift=valleyAxisV(root,ws.j,U)-channelAxisV(root,ws.j,U)
+  return Math.max(bench,shift+70)
 }
 
 function evalScalarHeight(root,U,V,geo,ws){
@@ -53,40 +43,25 @@ function evalScalarHeight(root,U,V,geo,ws){
     valleyY=B
   }
 
-  // Complete the blend on both sides before the local watershed midpoint.
   if(ws.d<=MIN_SHELF_START)return {bedY:valleyY,tRange:0}
   const start=shelfStart(root,U,ws)
   if(ws.d<=start)return {bedY:valleyY,tRange:0}
-  const peer=valleyAxisV(root,ws.j+(ws.v>0?1:-1),U)
-  const halfGap=Math.abs(peer-ws.axisV)/2
-  const end=Math.min(430+(start-208)*.62,halfGap-8)
-  const tRange=smooth((ws.d-start)/(end-start))
-  // Use the same relief budget on both banks. Tall ridges have room to
-  // rise in wide gaps, while compressed gaps retain lower foothills.
-  const lowerRow=ws.v>0?ws.j:ws.j-1
-  const opposite=ws.v>0?shelfStart(root,U,{j:lowerRow+1,v:-1}):shelfStart(root,U,{j:lowerRow,v:1})
-  const reliefScale=smooth((halfGap-8-Math.max(start,opposite))/255)
-  const foothillT=smooth((ws.d-start)/(halfGap-8-start))
-  const county=Math.round((U-PASS_PORTAL_CENTER)/BASIN_PITCH)
-  let shoulder=1, crest=saddleCrestY(halfGap)
-  // This address follows the portal band rather than the site or the
-  // nearest watershed saddle. Its 553 m mask reach stops before the seam.
-  if(Math.abs(U-county*BASIN_PITCH-PASS_PORTAL_CENTER)<PASS_PORTAL_RADIUS+SADDLE_MASK_REACH&&
-    passOpen(root,county,ws.gapRow)){
-    const from=departureU(root,county,ws.gapRow), to=gapSaddleU(root,county,ws.gapRow)
-    if(U>=Math.min(from,to)-SADDLE_MASK_REACH&&U<=Math.max(from,to)+SADDLE_MASK_REACH){
-      const saddle=passStation(root,county,ws.gapRow,V)
-      shoulder=smooth((Math.abs(U-saddle.u)-SADDLE_FLOOR)/SADDLE_SHOULDER)
-      if(shoulder<1)crest+=(1-shoulder)*passCrestOffset(root,county,ws.gapRow)
-    }
-  }
-  const relief=shoulder>0?reliefScale*mountainRelief(root,U,V,geo):0
-  // Add crag detail on substantial upper slopes, using the same continuous
-  // ridge-width and pass shoulder masks as the underlying terrain.
-  const cragMask=smooth((foothillT-.45)/.45)*smooth((relief-30)/55)
-  const crags=cragMask>0?reliefScale*cragMask*mountainCragDetail(root,U,V):0
-  const bedY=mix(valleyY,crest+eta,tRange)+foothillT*shoulder*(relief+crags)
-  return {bedY,tRange}
+  const lower=ws.v>0?ws.axisV:valleyAxisV(root,ws.j-1,U)
+  const upper=ws.v<0?ws.axisV:valleyAxisV(root,ws.j+1,U)
+  const lowBank=ws.v>0?start:shelfStart(root,U,{j:ws.gapRow,v:1})
+  const highBank=ws.v<0?start:shelfStart(root,U,{j:ws.gapRow+1,v:-1})
+  const low=lower+lowBank, high=upper-highBank
+  const distance=ws.d-start
+  // Shed the individual rivers' stage before switching watersheds. Both
+  // banks sample the same continuous uplift, including on the divide.
+  const tRange=smooth(distance/Math.min(175,(upper-lower)/2-8-start))
+  const rock=uplift(root,U,V,geo,ws.gapRow,lower,upper)
+  const soil=mix(valleyY,rock.floor+eta,tRange)
+  // Erosion reaches inland from each stream separately. A narrow gap
+  // leaves less room for a bluff. No special plane at the midpoint.
+  const width=109+.59*rock.height
+  const apron=smooth((V-low)/width)*smooth((high-V)/width)
+  return {bedY:soil+rock.height*apron,tRange}
 }
 
 // Fast single-point L0 scalar height & wetness query (bit-identical to baseAt().bedY, 9x fewer evaluations!).

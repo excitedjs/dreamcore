@@ -1,12 +1,14 @@
 // L0 Bounded Watershed & Drainage Graph (1152 m nominal valley rows, analytic sinks, shared divides).
 // Guarantees continuous water stage that strictly descends to named endorheic lakes,
 // and dry alluvial shelves + saddles for connected intercity routes on every seed.
-import {child,unit} from './seed.js'
+import {basinNode,lakeWidth as poolWidth} from './drainage.js'
+export {basinNode} from './drainage.js'
+import {unit} from './seed.js'
 import {floorDiv} from './frame.js'
 import {BASIN_PITCH} from './limits.js'
-import {smooth,mix,geoClimateNode} from './geology.js'
+import {smooth,mix} from './geology.js'
 import {siteU,valleyShift,regionalDrift,valleyRow} from './sites.js'
-import {mountainRelief} from './mountains.js'
+import {uplift} from './mountains.js'
 
 const P=BASIN_PITCH // 1152 m
 const HALF_SPAN=P/2 // 576 m
@@ -20,10 +22,6 @@ function memo(map,ck,fn){
   if(map.size>=512)map.delete(map.keys().next().value)
   map.set(ck,v)
   return v
-}
-
-export function basinNode(root,k,j){
-  return child(geoClimateNode(root,k,j),'basin',k,j)
 }
 
 function rowKnot(root,j,idx){
@@ -61,17 +59,20 @@ function channelDepthAtKnot(root,j,idx){
 function basinMeta(root,k,j){
   return memo(kBasin,`${root.id}/${k}/${j}`,()=>{
     const bn=basinNode(root,k,j)
-    const home=k===0&&j===0, pool=unit(bn,'pool',0)
-    const bridge=gapSaddleU(root,k,j-1)
-    const lo=Math.max(siteU(root,k,j)+216,bridge+26)
+    const home=k===0&&j===0
+    // The rocky reach of the fan precedes the first mobile alluvium.
+    // Crossings are restricted to this reach, independently of which
+    // links (if any) the route planner later chooses to build.
+    const {hi:fanEnd}=rockyReach(root,k,j)
+    const lo=Math.max(siteU(root,k,j)+216,fanEnd+26)
     const hi=Math.min((k+1)*P-40,Math.max((k+1)*P-520,siteU(root,k+1,j)-366))
     const roll=unit(bn,'lakeOffset',0)
     // The receiving pool can be a narrow backwater in a confined reach.
     // Keep its widest cross-section clear of all bridge approaches.
-    const a=Math.max(lo+45,bridge+98,k*P+392)
+    const a=Math.max(lo+45,fanEnd+98,k*P+392)
     const b=Math.min((k+1)*P-290,Math.max(a+20,hi-40))
     const lakeU=home?k*P+HALF_SPAN+(roll*2-1)*48:mix(a,b,roll)
-    const lakeWidth=home?24+pool*11:pool<.48?0:8+26*(pool-.48)/.52
+    const lakeWidth=poolWidth(root,k,j)
     const reach=Math.max(0,hi-lo)
     // The channel can leave the road bench where the floodplain opens,
     // returning to the surveyed channel at quays and mountain crossings.
@@ -98,8 +99,8 @@ export function channelAxisV(root,j,u){
   return valleyAxisV(root,j,u)+channelShift(basinMeta(root,Math.floor(u/P),j),u)
 }
 
-// Alluvial ground spreads out on the approach to a lake. Both the relief
-// mask and pass grades sample this envelope. It vanishes at basin divides.
+// Alluvial ground spreads out on the approach to a lake. The sediment
+// deposit tapers off before the next basin divide.
 export function alluvialShelf(root,u,j){
   const {lakeU,lakeWidth}=basinMeta(root,Math.floor(u/P),j)
   return smooth(lakeWidth/24)*smooth((290-Math.abs(u-lakeU))/140)
@@ -125,20 +126,27 @@ export function basinProfileAt(root,k,j,U){
   }
 }
 
+function rockyReach(root,k,j){
+  const lo=Math.max(k*P+64,Math.min(k*P+430,siteU(root,k,j)+220))
+  return {lo,hi:k*P+430}
+}
+
 // Bridge on the far side of the divide. When both links are open the
 // arriving and departing roads share one through junction on the trunk.
 export function gapSaddleU(root,k,j){
   return memo(kSaddle,`${root.id}/${k}/${j}`,()=>{
     // Survey the ungraded divide, before pass construction can lower it.
     // Leave room between the far town and its downstream lake.
-    const lo=Math.max(k*P+64,Math.min(k*P+430,siteU(root,k,j+1)+220))
-    const hi=Math.min(k*P+430,lo+170)
+    const {lo,hi}=rockyReach(root,k,j+1)
     let best=Infinity,station=lo
-    for(let n=0;n<9;n++){
-      const u=mix(lo,hi,(n+unit(root,'gapSaddle',k,j,n))/9)
-      const a=valleyAxisV(root,j,u),b=valleyAxisV(root,j+1,u)
-      const height=t=>mountainRelief(root,u,mix(a,b,t))
-      const cost=height(.5)+.35*(height(.38)+height(.62))+.022*(u-lo)
+    for(let n=0;n<10;n++){
+      const u=mix(lo,hi,(n+unit(root,'gapSaddle',k,j,n))/10)
+      const mid=valleyAxisV(root,j+1,u)
+      const lower=valleyAxisV(root,j,u), upper=valleyAxisV(root,j+2,u)
+      // Prefer a ford with low approaches on BOTH sides of the stream.
+      const before=uplift(root,u,mid-300,undefined,j,lower,mid)
+      const after=uplift(root,u,mid+355,undefined,j+1,mid,upper)
+      const cost=before.height+after.height+.025*(u-lo)
       if(cost<best){best=cost;station=u}
     }
     return station
@@ -163,17 +171,9 @@ export function watershedAt(root,U,V){
   const channelV=bestV-channelShift(basinMeta(root,k,bestRow),U)
   // Gap index: row between bestRow and neighbor on the side of bestV.
   const gapRow=bestV>=0?bestRow:bestRow-1
-  // Nearest saddle among spans k-1, k, k+1 in this gap.
-  let minSaddleDist=Infinity, nearSaddleU=0
-  for(let kk=k-1;kk<=k+1;kk++){
-    const us=gapSaddleU(root,kk,gapRow)
-    const sd=Math.abs(U-us)
-    if(sd<minSaddleDist){minSaddleDist=sd;nearSaddleU=us}
-  }
   return {
     k,j:bestRow,gapRow,v:bestV,d:bestD,axisV:bestAxis,channelV,channelD:Math.abs(channelV),
     stageY:prof.stageY,halfW:prof.halfW,depth:prof.depth,
     isLake:prof.isLake,reachId:prof.reachId,
-    minSaddleDist,nearSaddleU,
   }
 }

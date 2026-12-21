@@ -119,6 +119,28 @@ function snapToTileGrid(q){
   return Math.abs(q-edge)<=36?edge:q
 }
 
+// A diagonal pass rail can cut across two grid lines within centimetres
+// of their intersection. Independent rounding there creates a one-tick
+// step on a very short edge. Evaluate all such cuts at the common corner
+// using the original station lines, independent of the clipping tile.
+function snapPassCornerHeights(pts,a,b,c,d){
+  if(a[1]===c[1])return
+  const reach=64 // ticks, 6.25 cm
+  for(const p of pts){
+    const x=Math.round(p[0]/TILE_TICKS)*TILE_TICKS
+    const z=Math.round(p[2]/TILE_TICKS)*TILE_TICKS
+    if(Math.abs(p[0]-x)>reach||Math.abs(p[2]-z)>reach)continue
+    const distance=(l,r)=>{
+      const dx=r[0]-l[0], dz=r[2]-l[2]
+      return Math.abs(dx*(z-l[2])-dz*(x-l[0]))/Math.hypot(dx,dz)
+    }
+    const start=distance(a,b), end=distance(c,d)
+    // A cut shared between consecutive quads must keep the station Y.
+    p[1]=start<=reach?a[1]:end<=reach?c[1]:
+      a[1]+Math.round((c[1]-a[1])*start/(start+end))
+  }
+}
+
 // Exact canonical BigInt zero-crossing of signed (yQ - stageYQ) along edge (va, vb).
 // Sorts endpoints by (xQ, zQ) first so adjacent tiles compute the BIT-IDENTICAL shoreline vertex!
 function shorelineCrossing(va,vb){
@@ -472,7 +494,7 @@ export function compileV3Tile(survey,i,j,full=true){
   // Exact BigInt rational clip of a FULL convex 4-vertex road quad to tile bounds,
   // followed by deterministic min-max-slope triangulation preserving ALL shared boundary vertices!
   // Eliminates spurious diagonal sliver intersections & bounds quantized crossfall <= 0.1% (fixes Seed 100!).
-  const emitClippedQuad=(q0,q1,q2,q3,col,mat,fx,passable)=>{
+  const emitClippedQuad=(q0,q1,q2,q3,col,mat,fx,passable,pass=false)=>{
     // Ensure consistent CCW winding in XZ (+Y normal) before convex clipping.
     const e1x=q2[0]-q0[0], e1z=q2[2]-q0[2]
     const e2x=q1[0]-q0[0], e2z=q1[2]-q0[2]
@@ -481,6 +503,7 @@ export function compileV3Tile(survey,i,j,full=true){
     const quadCCW=(e1z*e2x-e1x*e2z)>=0?[q0,q3,q2,q1]:[q0,q1,q2,q3]
     const pts=clipConvexPolyToTile(quadCCW,bounds)
     if(pts.length<3)return false
+    if(pass)snapPassCornerHeights(pts,q0,q1,q2,q3)
     const oriented=(a,b,c)=>{
       const ax=b[0]-a[0], az=b[2]-a[2], bx=c[0]-a[0], bz=c[2]-a[2]
       return (az*bx-ax*bz)>=0?[a,b,c]:[a,c,b]
@@ -631,7 +654,7 @@ export function compileV3Tile(survey,i,j,full=true){
       const [axR,azR]=snapPt(pA.u+pA.nx*pA.halfW,pA.v+pA.nv*pA.halfW)
       const [bxL,bzL]=snapPt(pB.u-pB.nx*pB.halfW,pB.v-pB.nv*pB.halfW)
       const [bxR,bzR]=snapPt(pB.u+pB.nx*pB.halfW,pB.v+pB.nv*pB.halfW)
-      const hit=emitClippedQuad([axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL],colAsph,M.asphalt,FX.wet,true)
+      const hit=emitClippedQuad([axL,yaQ,azL],[axR,yaQ,azR],[bxR,ybQ,bzR],[bxL,ybQ,bzL],colAsph,M.asphalt,FX.wet,true,rib.axis==='ns')
       if(hit){
         const [mxQ,mzQ]=frame.pointToDisplay(toQ((pA.u+pB.u)*0.5),toQ((pA.v+pB.v)*0.5))
         if(mxQ>=x0&&mxQ<x1&&mzQ>=z0&&mzQ<z1){

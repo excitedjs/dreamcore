@@ -16,6 +16,7 @@ const phases={
   2:[
     'tests/v3/terrain.mjs',
     'tests/v3/mountains.mjs',
+    'tests/v3/terrain-first.mjs',
     'tests/v3/settlements.mjs',
     'tests/v3/horizon.mjs',
     'tests/v3/roads.mjs',

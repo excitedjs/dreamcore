@@ -63,7 +63,7 @@ for(const seed of [0,42,731,2025,4294967295]){
     const a=heightAt(root,u,mid-.001).bedY, b=heightAt(root,u,mid+.001).bedY
     assert(Math.abs(a-b)<.02,`watershed seam ${seed}:${u} jumps ${Math.abs(a-b)} m`)
   }
-  // Along the protected pass, check the real terrain at the gap midpoint.
+  // Check that the selected pass crosses a low point on the natural divide.
   const v=(valleyAxisV(root,0,300)+valleyAxisV(root,1,300))/2
   const pass=passStation(root,0,0,v)
   assert(heightAt(root,pass.u,v).bedY<12,`seed ${seed} pass is blocked by relief`)
