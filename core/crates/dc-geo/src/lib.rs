@@ -63,6 +63,7 @@ impl Mesh {
         bytemuck::cast_slice(&self.indices)
     }
 
+    #[allow(dead_code)]
     fn push(&mut self, v: Vertex) -> u32 {
         let id = self.vertices.len() as u32;
         self.vertices.push(v);

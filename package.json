@@ -7,7 +7,10 @@
   "scripts": {
     "build": "node tools/build.mjs",
     "build:world": "node tools/build.mjs --world",
-    "build:web": "node tools/build.mjs --web",
+    "build:web": "node tools/build-rust.mjs --release --out dist/web",
+    "build:web:js": "node tools/build.mjs --web",
+    "build:rust": "node tools/build-rust.mjs",
+    "build:rust:release": "node tools/build-rust.mjs --release",
     "deploy:pages": "gh workflow run pages.yml --ref main",
     "build:preview": "node tools/build.mjs --preview",
     "build:test": "node tools/build.mjs --test",

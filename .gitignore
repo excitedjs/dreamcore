@@ -3,6 +3,7 @@
 /work/
 /core/target/
 /core/web/pkg/
+/.toolchain/
 .venv/
 __pycache__/
 *.py[cod]
