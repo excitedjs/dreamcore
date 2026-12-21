@@ -3,6 +3,7 @@
 use dc_math::Rng;
 
 use crate::alignment::Alignment;
+use crate::programs::planned_housing;
 use crate::roads::SIDEWALK_W;
 use crate::seed::{Atom, Seed};
 use crate::survey::Survey;
@@ -149,33 +150,14 @@ pub fn plan_town_with_widths(
 
 fn building_form(rng: &mut Rng, road_half_width: f64) -> (BuildingStyle, u32, f64, [f32; 3]) {
     let commercial_share = if road_half_width >= 4.0 { 0.45 } else { 0.15 };
-    let (style, min_floors, max_floors, pitch, wall) = if rng.next_f64() < commercial_share {
-        (
-            BuildingStyle::ConcreteCommercial,
-            3,
-            6,
-            3.4,
-            [0.64, 0.64, 0.60],
-        )
+    let (style, pitch) = if rng.next_f64() < commercial_share {
+        (BuildingStyle::ConcreteCommercial, 3.4)
     } else if rng.next_f64() < 0.38 {
-        (
-            BuildingStyle::BrickResidential,
-            2,
-            4,
-            3.0,
-            [0.61, 0.40, 0.31],
-        )
+        (BuildingStyle::BrickResidential, 3.0)
     } else {
-        (
-            BuildingStyle::PlasterResidential,
-            2,
-            5,
-            3.05,
-            [0.76, 0.71, 0.62],
-        )
+        (BuildingStyle::PlasterResidential, 3.05)
     };
-    let floors = rng.range_i32(min_floors, max_floors) as u32;
-    let tone = wall.map(|channel| channel * rng.range_f32(0.94, 1.06));
+    let (floors, tone) = planned_housing(style, rng);
     (style, floors, f64::from(floors) * pitch, tone)
 }
 
