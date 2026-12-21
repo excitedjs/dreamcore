@@ -1,17 +1,27 @@
 import assert from 'node:assert/strict'
 import {createCanvas} from '@napi-rs/canvas'
-import {drawAtlas,v3AtlasFrame,v3FacilityStops} from '../../src/app/atlas.js'
+import {drawAtlas,v3AtlasFrame,v3FacilityStops,v3MapFill} from '../../src/app/atlas.js'
 import {compoundsInBounds,padContains,villagePlotsInBounds} from '../../src/world/v3/zoning.js'
 import {roadAt,finishedGroundAt} from '../../src/world/v3/roads.js'
-import {gapSaddleU,departureU,valleyAxisV} from '../../src/world/v3/watershed.js'
+import {gapSaddleU,departureU,valleyAxisV,floodplainStream} from '../../src/world/v3/watershed.js'
+import {heightAt} from '../../src/world/v3/terrain.js'
 import {townPlan} from '../../src/world/v3/plan.js'
 import {streetV,crossStation} from '../../src/world/v3/alignment.js'
 import {passStation} from '../../src/world/v3/pass.js'
+import {world as v3World} from '../../src/world/v3/seed.js'
 import {AXIS_REACH,siteU} from '../../src/world/v3/sites.js'
 import {settlementRank,nextCounty,passOpen} from '../../src/world/v3/settlements.js'
 import {V3WindowBuilder} from '../../src/world/v3/compile.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
 import {Walker} from '../../src/simulation/navigation.js'
+import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
+
+// Regional and local maps share this palette, including all three infill uses.
+const retail=[{kind:'commerce'},{kind:'market'},{kind:'civicShop'},{kind:'infill',use:'shop'}]
+const residential=[{kind:'estate'},{kind:'infill',use:'home',type:'house'},{kind:'infill',use:'shed'}]
+assert.ok(retail.every(item=>v3MapFill(item)))
+assert.ok(retail.every(shop=>residential.every(home=>v3MapFill(shop)!==v3MapFill(home))))
+assert.notEqual(v3MapFill(residential[1]),v3MapFill(residential[2]))
 
 const kinds=['school','estate','factory','market','hospital','cinema']
 for(let seed=0;seed<32;seed++){
@@ -72,6 +82,11 @@ for(const seed of [0,42,731]){
   for(const stop of stops){
     const site=compounds.find(c=>c.id===stop.compoundId)
     assert.equal(site?.kind,stop.code)
+    const spec=buildCompoundSpec(site)
+    assert.equal(stop.label,spec.displayName,`seed ${seed} ${stop.code}: incorrect facility name`)
+    const expectedType={school:'小学',estate:'住宅区',factory:'纺织厂',market:'菜场',
+      hospital:spec.large?'人民医院':'卫生院',cinema:spec.palace?'文化宫':'电影院'}
+    assert.equal(stop.typeName,expectedType[stop.code])
     if(stop.code==='estate')assert.ok(site.court?.gate,'estate stop should face a shared court gate')
     if(['school','hospital','factory'].includes(stop.code))assert.ok(site.large,'facility stop should face the full campus')
     const [lookX,lookZ]=frame.frame.vecToDisplay(site.su-stop.u,site.sv-stop.v)
@@ -92,6 +107,11 @@ for(const seed of [0,42,731]){
     }
     // Exercise the same streamed supports and collision boxes used on arrival.
     const msg=wb.build(stop.a,stop.b,[],{needRays:false}).message
+    if(seed===0&&stop.code==='school'){
+      const infill=msg.mapItems.filter(item=>item.kind==='infill')
+      assert.ok(infill.length,'local map must include infill plots')
+      assert.ok(infill.every(item=>['shop','home','shed'].includes(item.use)),'local map lost infill use')
+    }
     const surfaces=msg.blocks.filter(b=>b.tile?.support).map(b=>createSupportSampler(b.tile.support,b.x,b.z))
     const walker=new Walker({...msg,surfaces})
     const y=walker.floor(stop.x,stop.z,Infinity)
@@ -148,12 +168,12 @@ try{
   assert.ok(north.topV+north.spanV<riverV-40)
   const street=townPlan(north.root,0,0).streets.find(s=>s.v< -150)
   assert.ok(street)
-  const strokes=[],rendered=new Set()
+  const strokes=[],waterStrokes=[],rendered=new Set()
   const pointKey=(x,y)=>`${x.toFixed(5)},${y.toFixed(5)}`
   let path=[]
   const ctx={
     beginPath(){path=[]},moveTo(x,y){path.push([x,y])},lineTo(x,y){path.push([x,y])},
-    stroke(){strokes.push(path.slice())},measureText(){return {width:80}},
+    stroke(){strokes.push(path.slice());if(this.strokeStyle==='#5c9393')waterStrokes.push(path.slice())},measureText(){return {width:80}},
     getImageData(){return {}},putImageData(){},fillRect(){},fill(){},arc(){},closePath(){},
     save(){},restore(){},translate(x,y){rendered.add(pointKey(x,y))},rotate(){},strokeText(){},fillText(){},
   }
@@ -161,6 +181,29 @@ try{
   drawAtlas(map,element(),{gen:'v3',seed:0,a:far.a,b:far.b},{x:far.x,z:far.z},()=>{})
   const x=north.X(street.lo),y=north.Y(streetV(north.root,0,street.lo,street.v))
   assert.ok(strokes.some(p=>p.length>2&&Math.hypot(p[0][0]-x,p[0][1]-y)<.001),'opposite-bank street missing from viewport')
+  map._atlasCleanup()
+
+  // Drawn tributary segments must have wet endpoints; dry reaches disappear.
+  let streamSeed,streamFrame
+  for(let seed=0;seed<256;seed++){
+    const root=v3World(seed),points=floodplainStream(root,0,0)
+    if(!points)continue
+    const frame=v3AtlasFrame(seed,0,0)
+    if(points.filter(p=>heightAt(root,p.u,p.v).wet&&frame.X(p.u)>=0&&frame.X(p.u)<1080&&frame.Y(p.v)>=0&&frame.Y(p.v)<550).length>=2){
+      streamSeed=seed;streamFrame=frame;break
+    }
+  }
+  assert.ok(streamFrame,'expected a visible wet tributary among sampled seeds')
+  waterStrokes.length=0
+  drawAtlas(map,element(),{gen:'v3',seed:streamSeed,a:0,b:0},{x:0,z:0},()=>{})
+  assert.ok(waterStrokes.length>0,'visible wet tributary was not drawn')
+  for(const path of waterStrokes){
+    const points=[...path,[(path[0][0]+path[1][0])/2,(path[0][1]+path[1][1])/2]]
+    for(const [x,y] of points){
+      const u=streamFrame.leftU+x/streamFrame.scale,v=streamFrame.topV+y/streamFrame.scale
+      assert.ok(heightAt(streamFrame.root,u,v).wet,'tributary was drawn on dry ground')
+    }
+  }
   map._atlasCleanup()
 
   // A shifted county can remain visible after the nominal grid cell's old
@@ -236,9 +279,13 @@ try{
   assert.equal(destination.code,'center')
   await new Promise(resolve=>setTimeout(resolve,100))
   assert.deepEqual(container.children.slice(6).map(b=>b.dataset.stop),kinds)
+  const expectedStops=v3FacilityStops(v3AtlasFrame(42,0,0))
   for(const button of container.children.slice(6)){
     button.onclick()
     assert.equal(destination.code,button.dataset.stop)
+    const stop=expectedStops.find(s=>s.code===button.dataset.stop)
+    assert.equal(button.children[0].textContent,stop.label)
+    assert.ok(button.children[1].textContent.startsWith(stop.typeName+' · '))
   }
   canvas._atlasCleanup()
   assert.equal(container.children.length,0)

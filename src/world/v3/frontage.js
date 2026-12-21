@@ -5,6 +5,7 @@ import {child,unit,bits} from './seed.js'
 import {siteU} from './sites.js'
 import {BASIN_PITCH} from './limits.js'
 import {roadRibbonsInBounds} from './roads.js'
+import {commercialDistance,commercialProbability} from './commercial.js'
 
 function polygon(points){
   const us=points.map(p=>p[0]), vs=points.map(p=>p[1])
@@ -70,7 +71,7 @@ function frame(group){
   return {group,u,v,a,b,w:r-l,d:s-t,shape:rect(u,v,a,b,r-l,s-t)}
 }
 
-export function alignFrontages(root,c,pads,foundation,plan,blocks){
+export function alignFrontages(root,c,pads,foundation,plan,blocks,center){
   if(!pads.length)return
   const groups=new Map()
   for(const p of pads){
@@ -79,17 +80,27 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks){
     groups.get(key).push(p)
   }
   const {roads,crossings}=roadSpace(root,c)
-  const lots=Array.from(groups.values(),frame)
+  // Rotate campuses and shared courts first: individual shops can find room
+  // around their rigid frames, whereas the reverse can pin a gate or campus
+  // at an obsolete bearing.
+  const priority=p=>p.group[0].large?2:p.group[0].court?1:0
+  const lots=Array.from(groups.values(),frame).sort((a,b)=>priority(b)-priority(a))
   for(const lot of lots){
     const {group,u,v,a,b,w,d}=lot
     const street=group[0].frontage
-    const cross=a&&crossings.get(street)
-    if(a&&!cross)continue
+    if(street==null)continue // Interior service-alley lots have no curb to align with.
+    const cross=typeof street==='string'?crossings.get(street):null
+    if(typeof street==='string'&&!cross)continue
     const center=cross?v:u
     const at=cross?x=>crossStation(cross,x).u:x=>streetV(root,c.j,x,street)
     const slope=(at(center+w/2)-at(center-w/2))/w
-    const target=(cross?1:-1)*Math.atan(slope)
-    const distance=(at(center)-(cross?u:v))*(a||b)
+    // Campus placement may already have a surveyed bearing. Rotate by the
+    // difference from that bearing rather than applying the curb angle twice.
+    const bearing=Math.atan2(a,b)
+    const sign=Math.sign(cross?a:b)
+    const desired=cross?Math.atan2(sign,-sign*slope):Math.atan2(-sign*slope,sign)
+    const target=Math.atan2(Math.sin(desired-bearing),Math.cos(desired-bearing))
+    const distance=(at(center)-(cross?u:v))*(cross?a:b)
     const line=distance/Math.hypot(1,slope)-d/2-(street===120?5.92:4.35)
     const advance=Math.min(6,Math.max(0,line))
     const radius=Math.abs(target)*Math.hypot(w,d)/2+advance+4
@@ -105,6 +116,17 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks){
           const su=u+travel*fu+shift*fv,sv=v+travel*fv-shift*fu
           const shape=rect(su,sv,fu,fv,w,d)
           if(obstacles.some(p=>overlaps(p,shape)))continue
+          if(group[0].court){
+            // The street can curve under the length of a shared court. Keep
+            // its full front edge outside the sidewalk in the curb frame.
+            const station=cross?sv:su
+            const grade=(at(station+w/2)-at(station-w/2))/w
+            const norm=Math.hypot(1,grade)
+            const nx=cross?1/norm:-grade/norm,nv=cross?-grade/norm:1/norm
+            const delta=Math.abs(at(station)-(cross?su:sv))/norm
+            const setback=delta-d/2*Math.abs(fu*nx+fv*nv)-w/2*Math.abs(fv*nx-fu*nv)-(street===120?4.2:2.6)
+            if(setback<=1)continue
+          }
           const padY=foundation(root,su,sv,w,d,fu,fv)
           if(padY===null)continue
           lot.shape=shape
@@ -121,13 +143,39 @@ export function alignFrontages(root,c,pads,foundation,plan,blocks){
       }
     }
   }
-  closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings)
+  if(center)subdivideCoreHousing(root,c,pads,center)
+  closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings,center)
+}
+
+// Behind the four shop corners land is shared by narrow, deep dwellings.
+// Subdivide in the fitted pad frame so both households keep the original
+// street or alley access. Retain cottage yards farther out and by the water.
+function subdivideCoreHousing(root,c,pads,center){
+  const count=pads.length
+  for(let i=0;i<count;i++){
+    const p=pads[i]
+    if(p.kind!=='hamlet'||p.w<18||commercialDistance(root,c,center,p.su,p.sv)>140)continue
+    const {faceU:a,faceV:b}=p
+    const gap=1.25
+    const cut=(unit(p.node,'partition')-.5)*3
+    for(const side of [-1,1]){
+      const node=child(p.node,'unit','house',side)
+      const w=(p.w-gap)*.5-side*cut
+      const d=10.5-unit(node,'depth')*.55
+      const x=side*(p.w-w)*.5,z=(p.d-d)*.5-.6
+      const house={...p,kind:'infill',node,id:node.id,use:'home',w,d,
+        su:p.su+b*x+a*z,sv:p.sv-a*x+b*z,floors:2+bits(node,'floor')%2,
+        buildingNode:child(child(node,'zone','home'),'building',0)}
+      if(side===-1)pads[i]=house
+      else pads.push(house)
+    }
+  }
 }
 
 // The broad lots leave narrow street returns, irregular wedges on bends and
 // deep strips behind shops. Subdivide those residuals in the actual curb
 // frame. A road, gated entrance or occupied plot is a hard exclusion.
-function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings){
+function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings,center){
   const cells=new Map()
   function index(r,insert){
     for(let x=Math.floor(r.l/24);x<=Math.floor(r.r/24);x++)
@@ -144,7 +192,8 @@ function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings){
   for(const r of roads)index(r,true)
   for(const p of pads){
     const {su,sv,faceU:a,faceV:b,w,d}=p
-    index(rect(su,sv,a,b,w+1.4,d+1.4),true)
+    const gap=commercialDistance(root,c,center,su,sv)<140?.83:1.4
+    index(rect(su,sv,a,b,w+gap,d+gap),true)
     if(p.court&&!p.court.gate)continue
     const shop=p.kind==='commerce'||p.kind==='market'
     const width=shop?w:Math.min(w,p.large?10:6)
@@ -174,8 +223,9 @@ function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings){
         if(su-(Math.abs(b)*w+Math.abs(a)*d)/2<lo||su+(Math.abs(b)*w+Math.abs(a)*d)/2>hi)continue
         const padY=foundation(root,su,sv,w,d,a,b)
         if(padY===null)continue
+        const chance=commercialProbability(commercialDistance(root,c,center,su,sv))*.45
         const use=interior?(d<5||unit(node,'annex')<.35?'shed':'home'):
-          street===120||unit(node,'store')<.47?'shop':d<5?'shed':'home'
+          unit(node,'store')<chance?'shop':d<5?'shed':'home'
         const floors=use==='shed'?1:1+bits(node,'levels')%(d>=6?3:2)
         const buildingNode=child(child(node,'zone',use),'building',0)
         pads.push({id:node.id,node,buildingNode,kind:'infill',sector:'oldStreet',countyName:c.name,use,
@@ -219,10 +269,11 @@ function closeGaps(root,c,pads,foundation,plan,blocks,roads,crossings){
     const {left,right,top,bottom}=block.rect
     if(right-left<5||bottom-top<5)continue
     const sign=unit(block.node,'serviceLane')<.5?1:-1
-    for(let v=top+4,i=0;v<=bottom-4;v+=4){
+    const core=block.crossSide!==0
+    for(let v=top+4,i=0;v<=bottom-4;v+=core?1.25:4){
       for(let u=left+3;u<right-2.2;i++){
         const w=tryLot(u,v+sign*2,0,sign,2*Math.min(u-left,right-u),block.node,i,sign,null,true)
-        u+=w?w/2+4.9:3.8
+        u+=w?w/2+4.9:core?1.25:3.8
       }
     }
   }

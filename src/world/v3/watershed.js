@@ -7,14 +7,22 @@ import {unit} from './seed.js'
 import {floorDiv} from './frame.js'
 import {BASIN_PITCH} from './limits.js'
 import {smooth,mix} from './geology.js'
-import {siteU,valleyShift,regionalDrift,valleyRow} from './sites.js'
+import {siteU,valleyAxisV,valleyRow} from './sites.js'
 import {uplift} from './mountains.js'
 
 const P=BASIN_PITCH // 1152 m
 const HALF_SPAN=P/2 // 576 m
 
 // Bounded caches for channel, valley and basin knots.
-const kRow=new Map(), kDiv=new Map(), kHalfW=new Map(), kBank=new Map(), kDepth=new Map(), kBasin=new Map(), kSaddle=new Map()
+const kDiv=new Map(), kHalfW=new Map(), kBank=new Map(), kDepth=new Map(), kBasin=new Map(), kSaddle=new Map(), kBranch=new Map()
+const STREAM_BANK_FAR=1e6
+// Exact branch distance is only inspected near the branch; beyond this bbox
+// margin streamBank is far enough that bank grading has fully saturated.
+const STREAM_BBOX=130
+// channelD blends back to the main channel over [BANK_BLEND, BRANCH_FADE_END]
+// metres beyond the branch bank so distant land keeps its real hydrology.
+const BANK_BLEND=24, BRANCH_FADE_END=32
+const clamp=(x,a,b)=>x<a?a:x>b?b:x
 function memo(map,ck,fn){
   const hit=map.get(ck)
   if(hit!==undefined){map.delete(ck);map.set(ck,hit);return hit}
@@ -24,17 +32,7 @@ function memo(map,ck,fn){
   return v
 }
 
-function rowKnot(root,j,idx){
-  return memo(kRow,`${root.id}/${j}/${idx}`,()=>(unit(root,'rowAxis',j,idx)*2-1)*40) // [-40, +40] m every 576 m
-}
-
-// The regional valley placement carries the shorter 576 m channel meanders.
-export function valleyAxisV(root,j,U){
-  const g=U/HALF_SPAN
-  const idx=Math.floor(g)
-  const t=smooth(g-idx)
-  return j*P+regionalDrift(root,U)+valleyShift(root,j,U)+mix(rowKnot(root,j,idx),rowKnot(root,j,idx+1),t)
-}
+export {valleyAxisV}
 
 function divideStage(root,j,k){
   return memo(kDiv,`${root.id}/${j}/${k}`,()=>2.1+0.4*unit(root,'divideStage',j,k)) // [2.1, 2.5] m
@@ -64,7 +62,8 @@ function basinMeta(root,k,j){
     // Crossings are restricted to this reach, independently of which
     // links (if any) the route planner later chooses to build.
     const {hi:fanEnd}=rockyReach(root,k,j)
-    const lo=Math.max(siteU(root,k,j)+216,fanEnd+26)
+    const ford=rockyFord(root,k,j)
+    const lo=Math.max(siteU(root,k,j)+216,ford+36)
     const hi=Math.min((k+1)*P-40,Math.max((k+1)*P-520,siteU(root,k+1,j)-366))
     const roll=unit(bn,'lakeOffset',0)
     // The receiving pool can be a narrow backwater in a confined reach.
@@ -76,10 +75,14 @@ function basinMeta(root,k,j){
     const reach=Math.max(0,hi-lo)
     // The channel can leave the road bench where the floodplain opens,
     // returning to the surveyed channel at quays and mountain crossings.
-    const bend=-Math.min(107-lakeWidth,reach*.18)*(.44+.56*unit(bn,'floodplain',0))
-    const cutoff=Math.min(22,reach*.055)*unit(bn,'cutoff',0)
+    const freedom=unit(bn,'floodplain',0)
+    const bend=-Math.min(207-lakeWidth,reach*.36)*(.26+.74*freedom)
+    const skew=(unit(bn,'skew',0)-.5)*.53
+    const cutoff=Math.min(40,reach*.10)*unit(bn,'cutoff',0)
     return {
-      lo,hi,bend,cutoff,lakeU,lakeWidth,
+      lo,hi,bend,cutoff,skew,lakeU,lakeWidth,ford,
+      drift:Array.from({length:8},(_,i)=>unit(root,'oldChannel',7*k+i,j)*14-7),
+      west:k*P,
       lakeRadius:46+unit(bn,'length',0)*44,
       lakeStage:0.8+0.5*unit(bn,'lakeStage',0),
       wLeft:divideStage(root,j,k),
@@ -88,15 +91,26 @@ function basinMeta(root,k,j){
   })
 }
 
-function channelShift(meta,u){
+function channelShift(root,j,meta,u){
   const {lo,hi,bend,cutoff}=meta
-  if(u<=lo||u>=hi)return 0
-  const t=(u-lo)/(hi-lo), arc=Math.sin(t*Math.PI)
-  return arc*arc*(bend+cutoff*Math.sin(2*Math.PI*t))
+  // Even on confined gravel beds the low-flow channel wanders within
+  // its banks. Keep a stable shallow on the exposed rock of the ford.
+  const t0=(u-meta.west)*(7/P),i=Math.min(6,Math.max(0,Math.floor(t0)))
+  const drift=mix(meta.drift[i],meta.drift[i+1],smooth(t0-i))*smooth((Math.abs(u-meta.ford)-10)/52)
+  if(u<=lo||u>=hi)return drift
+  const x=(u-lo)/(hi-lo)
+  const t=x+meta.skew*4*x*(1-x)*.72, arc=Math.sin(t*Math.PI)
+  const shift=drift+arc*arc*(bend+cutoff*Math.sin(2*Math.PI*t))
+  if(shift>=-96)return shift
+  // In a confined valley the channel meets a rocky spur sooner. Leave
+  // room for the foothills and the upper bank even on the narrowest fan.
+  const gap=valleyAxisV(root,j,u)-valleyAxisV(root,j-1,u)
+  const room=.5*gap-260-96
+  return -96+room*Math.tanh((shift+96)/room)
 }
 
 export function channelAxisV(root,j,u){
-  return valleyAxisV(root,j,u)+channelShift(basinMeta(root,Math.floor(u/P),j),u)
+  return valleyAxisV(root,j,u)+channelShift(root,j,basinMeta(root,Math.floor(u/P),j),u)
 }
 
 // Alluvial ground spreads out on the approach to a lake. The sediment
@@ -134,6 +148,13 @@ function rockyReach(root,k,j){
 // Bridge on the far side of the divide. When both links are open the
 // arriving and departing roads share one through junction on the trunk.
 export function gapSaddleU(root,k,j){
+  return rockyFord(root,k,j+1)
+}
+
+// Low bedrock between two divides confines the river naturally. Its
+// location can be surveyed before any transport links are selected.
+function rockyFord(root,k,row){
+  const j=row-1
   return memo(kSaddle,`${root.id}/${k}/${j}`,()=>{
     // Survey the ungraded divide, before pass construction can lower it.
     // Leave room between the far town and its downstream lake.
@@ -157,22 +178,125 @@ export function departureU(root,k,j){
   return gapSaddleU(root,k,j-1)
 }
 
+// Small seasonal floodplain branches / drowned inlets. They leave the north
+// bank of a wide lake and stay well inside the basin's lower floodplain so
+// they never cross the town bench, trunk road or mountain-pass corridor.
+function buildStreamBranch(root,k,j){
+  const meta=basinMeta(root,k,j), lakeW=meta.lakeWidth
+  if(lakeW<18)return null // only wide alluvial pools host an inlet
+  const bn=basinNode(root,k,j)
+  const chance=0.24+0.56*smooth((lakeW-18)/16)
+  if(unit(bn,'streamBranch',0)>=chance)return null
+  const baseW=1.5+2.3*unit(bn,'streamBranch',1)
+  const mouthHalfW=baseW*1.25
+  // Inset by the half-width and the whole channelD blend radius so the
+  // branch and its bank influence stay inside the lower-floodplain window.
+  const margin=mouthHalfW+BRANCH_FADE_END+2
+  const kP=k*P, lakeU=meta.lakeU
+  const uMin=Math.max(kP+585,lakeU-90)
+  const uMax=Math.min(kP+808,siteU(root,k+1,j)-370,lakeU+90)
+  const uA=uMin+margin,uB=uMax-margin
+  if(uB-uA<6)return null
+  const r=n=>unit(bn,'streamBranch',n)
+  const u0=mix(uA,uB,r(2)), u3=mix(uA,uB,r(3)), span=uB-uA
+  const u1=clamp(u0+(r(4)*2-1)*span*.45,uA,uB)
+  const u2=clamp(u3+(r(5)*2-1)*span*.45,uA,uB)
+  const N=9, us=[]
+  for(let i=0;i<N;i++){
+    const t=i/(N-1), it=1-t
+    us.push(it*it*it*u0+3*it*it*t*u1+3*it*t*t*u2+t*t*t*u3)
+  }
+  // Stay far enough from the northern divide that neither the bank blend
+  // nor the streamBank grading footprint reaches the adjacent valley row.
+  let maxNorth=340
+  for(const u of us){
+    const gap=valleyAxisV(root,j,u)-valleyAxisV(root,j-1,u)
+    const limit=gap/2-STREAM_BBOX-4
+    if(limit<maxNorth)maxNorth=limit
+  }
+  if(maxNorth<120)return null
+  const shift0=channelShift(root,j,meta,u0)
+  let mouthS=clamp(shift0,-280,-3)
+  mouthS=Math.min(mouthS,-mouthHalfW-1)
+  // The mouth must open into water at the shared lake stage.
+  const mouthProf=basinProfileAt(root,k,j,u0)
+  if(Math.abs(mouthS-shift0)>mouthProf.halfW-0.5)return null
+  // Seasonal inlets vary in length but always run north from the mouth.
+  const wanted=160+140*r(6)
+  const mag=Math.max(-mouthS+45,wanted)
+  if(mag>maxNorth)return null
+  const headS=-mag
+  const points=[]
+  for(let i=0;i<N;i++){
+    const t=i/(N-1)
+    const s=mix(mouthS,headS,t)
+    const taper=smooth((1-t)/.35)
+    points.push({u:us[i],v:valleyAxisV(root,j,us[i])+s,halfW:mouthHalfW*(1-.2*t)*taper})
+  }
+  return points
+}
+function branchData(root,k,j){
+  return memo(kBranch,`${root.id}/${k}/${j}`,()=>{
+    const points=buildStreamBranch(root,k,j)
+    if(!points)return null
+    let minU=Infinity,maxU=-Infinity,minV=Infinity,maxV=-Infinity
+    for(const p of points){
+      if(p.u<minU)minU=p.u
+      if(p.u>maxU)maxU=p.u
+      if(p.v<minV)minV=p.v
+      if(p.v>maxV)maxV=p.v
+    }
+    return {points,minU,maxU,minV,maxV}
+  })
+}
+export function floodplainStream(root,k,j){
+  return branchData(root,k,j)?.points??null
+}
+
 // Inspect bounded nearby valley rows (at most 3 rows) to find nearest drainage axis and gap.
 export function watershedAt(root,U,V){
   const k=floorDiv(Math.floor(U),P)
-  const jApprox=valleyRow(root,U,V)
-  let bestRow=jApprox, bestV=0, bestD=Infinity, bestAxis=0
-  for(let j=jApprox-1;j<=jApprox+1;j++){
-    const ax=valleyAxisV(root,j,U)
-    const v=V-ax, d=Math.abs(v)
-    if(d<bestD){bestD=d;bestV=v;bestRow=j;bestAxis=ax}
-  }
+  const bestRow=valleyRow(root,U,V)
+  const bestAxis=valleyAxisV(root,bestRow,U),bestV=V-bestAxis,bestD=Math.abs(bestV)
   const prof=basinProfileAt(root,k,bestRow,U)
-  const channelV=bestV-channelShift(basinMeta(root,k,bestRow),U)
+  const channelV=bestV-channelShift(root,bestRow,basinMeta(root,k,bestRow),U)
+  const mainD=Math.abs(channelV)
+  let channelD=mainD, streamBank=STREAM_BANK_FAR
+  const branch=branchData(root,k,bestRow)
+  if(branch&&
+    U>=branch.minU-STREAM_BBOX&&U<=branch.maxU+STREAM_BBOX&&
+    V>=branch.minV-STREAM_BBOX&&V<=branch.maxV+STREAM_BBOX){
+    let d2=Infinity,hb=0
+    const {points}=branch
+    for(let i=0;i<points.length-1;i++){
+      const a=points[i],b=points[i+1],du=b.u-a.u,dv=b.v-a.v,len2=du*du+dv*dv
+      let t=len2>0?((U-a.u)*du+(V-a.v)*dv)/len2:0
+      t=t<0?0:t>1?1:t
+      const pu=a.u+du*t,pv=a.v+dv*t,dd=(U-pu)*(U-pu)+(V-pv)*(V-pv)
+      if(dd<d2){d2=dd;hb=a.halfW+(b.halfW-a.halfW)*t}
+    }
+    const dB=Math.sqrt(d2)
+    streamBank=dB-hb
+    if(hb>0){
+      const fadeHead=smooth(hb/1.4)
+      if(fadeHead>0){
+        const H=prof.halfW
+        // Inside the narrow branch map its width onto the main valley width;
+        // outside, the branch bank rises linearly, then blends back to the
+        // real main-channel distance before the bbox cutoff.
+        const c=dB<=hb?H*(dB/hb):H+(dB-hb)
+        const w=fadeHead*(1-smooth((streamBank-BANK_BLEND)/(BRANCH_FADE_END-BANK_BLEND)))
+        if(w>0){
+          const target=c<mainD?c:mainD
+          channelD=mainD+(target-mainD)*w
+        }
+      }
+    }
+  }
   // Gap index: row between bestRow and neighbor on the side of bestV.
   const gapRow=bestV>=0?bestRow:bestRow-1
   return {
-    k,j:bestRow,gapRow,v:bestV,d:bestD,axisV:bestAxis,channelV,channelD:Math.abs(channelV),
+    k,j:bestRow,gapRow,v:bestV,d:bestD,axisV:bestAxis,channelV,channelD,streamBank,
     stageY:prof.stageY,halfW:prof.halfW,depth:prof.depth,
     isLake:prof.isLake,reachId:prof.reachId,
   }

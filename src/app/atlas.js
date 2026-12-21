@@ -5,7 +5,7 @@ import {blockSize,compass} from '../world/town.js'
 import {riverProfile} from '../world/districts/river-belt.js'
 import {world as v3World} from '../world/v3/seed.js'
 import {createSurvey as createV3Survey,countyPlan} from '../world/v3/county.js'
-import {channelAxisV,valleyAxisV,gapSaddleU,departureU,basinProfileAt} from '../world/v3/watershed.js'
+import {channelAxisV,valleyAxisV,gapSaddleU,departureU,basinProfileAt,floodplainStream} from '../world/v3/watershed.js'
 import {streetV,crossStation} from '../world/v3/alignment.js'
 import {passStation,PASS_REACH} from '../world/v3/pass.js'
 import {siteU,SITE_U_REACH,AXIS_REACH} from '../world/v3/sites.js'
@@ -14,6 +14,7 @@ import {heightAt} from '../world/v3/terrain.js'
 import {finishedGroundAt,roadAt,SHELF_V} from '../world/v3/roads.js'
 import {compoundsInBounds,padContains,villagePlotsInBounds} from '../world/v3/zoning.js'
 import {townPlan} from '../world/v3/plan.js'
+import {buildCompoundSpec} from '../world/v3/programs/spec.js'
 import {ecologyInBounds} from '../world/v3/ecology.js'
 import {toQ,fromQ,floorDiv} from '../world/v3/frame.js'
 import {TILE_TICKS} from '../world/v3/limits.js'
@@ -21,9 +22,23 @@ import {TILE_TICKS} from '../world/v3/limits.js'
 const colours={flats:'#c2a078',corner:'#ac7056',shops:'#b17e61',cottages:'#c5ac83',
   market:'#ca8562',village:'#b3ac7e',river:'#aebc90'}
 const types={center:'老城',street:'商街',estate:'院门',lane:'楼间',chess:'街坊',market:'早市',bridge:'河桥',lake:'湖湾',village:'乡村',
-  fields:'稻田',pass:'山口',next:'下一城',prev:'上一城',school:'学校',factory:'工厂'}
+  fields:'稻田',pass:'山口',next:'下一城',prev:'上一城',school:'学校',factory:'工厂',hospital:'医院',cinema:'影院'}
 // Include curved street/lot margins in addition to the maximum river drift.
 const TOWN_MIN_V=-AXIS_REACH-214, TOWN_MAX_V=AXIS_REACH+354
+const v3MapColours={estate:'#b9a58e',hamlet:'#b8af94',commerce:'#b7785e',market:'#be795d',
+  civicShop:'#b37d65',factory:'#98887d',park:'#8daa76',school:'#d8c58e',
+  hospital:'#e3d8c1',cinema:'#ad7766'}
+
+// Shared by the regional and local maps, so a shop keeps the same visual
+// meaning across scales. Quiet homes and sheds recede from retail frontages.
+export function v3MapFill(item){
+  if(item.kind==='infill'){
+    if(item.use==='shop')return '#b87d62'
+    if(item.use==='home'||item.type==='house')return '#b9ab97'
+    return '#a9a08e'
+  }
+  return v3MapColours[item.kind]??null
+}
 
 function clearOfPads(compounds,u,v,margin=1.2){
   return compounds.every(c=>!padContains(c,u,v,margin))
@@ -131,7 +146,12 @@ export function v3FacilityStops(atlas,compounds=compoundsInBounds(atlas.root,-35
       if(!approach)continue
       const eco=ecologyInBounds(root,u-4,u+4,v-4,v+4,compounds,{needShrubs:false})
       if(eco.trees.some(t=>Math.hypot(u-t.u,v-t.v)<1.2)||eco.rocks.some(r=>Math.hypot(u-r.u,v-r.v)<r.size+1.2))continue
-      const stop=makeStop(kind,home.name+label,u,v,c.su,c.sv)
+      const spec=c.node?.id?buildCompoundSpec(c):null
+      const typeName=kind==='school'?'小学':kind==='estate'?'住宅区':kind==='factory'?'纺织厂':
+        kind==='market'?'菜场':kind==='hospital'?(spec?.large?'人民医院':'卫生院'):
+        kind==='cinema'?(spec?.palace?'文化宫':'电影院'):label
+      const stop=makeStop(kind,spec?.displayName??home.name+label,u,v,c.su,c.sv)
+      stop.typeName=typeName
       stop.compoundId=c.id
       out.push(stop)
       break
@@ -196,6 +216,28 @@ export function v3AtlasFrame(seed,a,b,wx=0,wz=0,W=1080,H=550){
   return {root,v3,frame,home,next,prev,curU,curV,spanU,spanV,scale,leftU,topV,X,Y,makeStop,stops}
 }
 
+// Draw only the submerged portions, including when a surveyed tributary
+// passes through a dry patch. Nearby samples keep it continuous at map scale.
+function paintFloodplainStream(ctx,root,points,scale,X,Y,W,H){
+  if(!points||points.length<2)return
+  let previous=null
+  ctx.strokeStyle='#5c9393';ctx.lineCap='round'
+  for(let segment=1;segment<points.length;segment++){
+    const a=points[segment-1],b=points[segment]
+    const n=Math.max(1,Math.ceil(Math.hypot(b.u-a.u,b.v-a.v)/2))
+    for(let i=segment===1?0:1;i<=n;i++){
+      const t=i/n,u=a.u+(b.u-a.u)*t,v=a.v+(b.v-a.v)*t
+      const x=X(u),y=Y(v),halfW=Math.max(0,a.halfW+(b.halfW-a.halfW)*t)
+      const wet=x>=-8&&x<=W+8&&y>=-8&&y<=H+8&&heightAt(root,u,v).wet
+      if(wet&&previous&&heightAt(root,(previous.u+u)/2,(previous.v+v)/2).wet){
+        ctx.lineWidth=Math.max(1,(previous.halfW+halfW)*scale)
+        ctx.beginPath();ctx.moveTo(previous.x,previous.y);ctx.lineTo(x,y);ctx.stroke()
+      }
+      previous=wet?{u,v,x,y,halfW}:null
+    }
+  }
+}
+
 // Certified v3 topographic regional atlas & dry-ground travel planner (Phase 2..4).
 function drawV3Atlas(canvas,container,stream,walker,travel){
   canvas._atlasCleanup?.()
@@ -223,12 +265,13 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
 
   const reachU=SITE_U_REACH+550
   const k0=floorDiv(Math.floor(leftU-reachU),1152), k1=floorDiv(Math.floor(leftU+spanU+reachU),1152)
-  const j0=Math.floor((topV-TOWN_MAX_V)/1152), j1=Math.ceil((topV+spanV-TOWN_MIN_V)/1152)
+  const reachV=Math.max(AXIS_REACH+360,TOWN_MAX_V,-TOWN_MIN_V)
+  const j0=Math.floor((topV-reachV)/1152), j1=Math.ceil((topV+spanV+reachV)/1152)
 
   // The terrain raster can skip a narrow river entirely; trace its wet banks
   // at a finer resolution, including the widened lake reaches.
   for(let jj=j0;jj<=j1;jj++){
-    if(jj*1152+AXIS_REACH+160<topV||jj*1152-AXIS_REACH-160>topV+spanV)continue
+    if(jj*1152+AXIS_REACH+270<topV||jj*1152-AXIS_REACH-270>topV+spanV)continue
     const banks=[[],[]], n=Math.ceil(spanU/Math.max(12,4/scale)), bankStep=Math.max(2,.75/scale)
     for(let i=0;i<=n;i++){
       const u=leftU+spanU*i/n, axis=channelAxisV(root,jj,u)
@@ -245,6 +288,16 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
       if(i===0)ctx.moveTo(...p);else ctx.lineTo(...p)
     }
     ctx.closePath();ctx.fillStyle='#5c9393';ctx.fill()
+  }
+
+  // Branches are surveyed per basin; only draw portions actually covered by
+  // water and only inspect the bounded floodplain around the viewport.
+  for(let jj=j0;jj<=j1;jj++){
+    if(jj*1152+AXIS_REACH+360<topV||jj*1152-AXIS_REACH-360>topV+spanV)continue
+    for(let kk=k0;kk<=k1;kk++){
+      if(kk*1152+825<leftU||kk*1152+575>leftU+spanU)continue
+      paintFloodplainStream(ctx,root,floodplainStream(root,kk,jj),scale,X,Y,W,H)
+    }
   }
 
   // Draw real E-W valley trunks & N-S mountain-pass/bridge trunks across all visible rows!
@@ -386,7 +439,6 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
   function paintCounty(){
     if(cancelled||(!counties.length&&ruralIndex>=rural.length))return
     ctx.putImageData(baseImg,0,0)
-    const fills={estate:'#b78d70',commerce:'#ae785d',market:'#c5805c',school:'#d8c58e',hospital:'#e3d8c1',cinema:'#ae6652',civicShop:'#9b8062',factory:'#96867b',park:'#8daa76',hamlet:'#b6a37e'}
     const districtNames={oldStreet:'老街',newTown:'新城区',civicEdu:'文教区',industry:'工业区',village:'城郊村落'}
     const start=performance.now()
     let processed=0
@@ -405,7 +457,7 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
       for(const c of compounds){
         if(seen.has(c.id))continue
         seen.add(c.id)
-        ctx.fillStyle=fills[c.kind]??'#bd9878'
+        ctx.fillStyle=v3MapFill(c)??'#bd9878'
         ctx.save();ctx.translate(X(c.su),Y(c.sv))
         ctx.rotate(-Math.atan2(c.faceU??0,c.faceV??1))
         ctx.fillRect(-c.w*scale/2,-c.d*scale/2,Math.max(1,c.w*scale),Math.max(1,c.d*scale))
@@ -435,7 +487,7 @@ function drawV3Atlas(canvas,container,stream,walker,travel){
     const meters=Math.round(Math.hypot(curU-stop.u,curV-stop.v))
     button.dataset.stop=stop.code
     name.textContent=stop.label
-    detail.textContent=(types[stop.code]??'地标')+' · '+(meters<1000?meters+' 米':(meters/1000).toFixed(1)+' 公里')
+    detail.textContent=(stop.typeName??types[stop.code]??'地标')+' · '+(meters<1000?meters+' 米':(meters/1000).toFixed(1)+' 公里')
     button.append(name,detail)
     button.onclick=()=>travel(stop)
     button.onmouseenter=button.onfocus=()=>paint(stop.code)

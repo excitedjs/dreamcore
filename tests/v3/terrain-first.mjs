@@ -40,7 +40,7 @@ for(let u=-2880;u<=2880;u+=96)for(let j=-2;j<=1;j++){
 }
 assert.ok(ridges>=150&&central<.75*ridges,`regular ridge bands: ${central} of ${ridges}`)
 
-let links=0, obstacles=0, improved=0, checks=0, sides=0, length=0, deviations=0
+let links=0, obstacles=0, improved=0, checks=0, sides=0, nearSides=0, length=0, deviations=0
 const peaks=[]
 for(const seed of [0,1,2,42,731,1998,2025,5435,0xffffffff]){
   const root=world(seed)
@@ -66,16 +66,18 @@ for(const seed of [0,1,2,42,731,1998,2025,5435,0xffffffff]){
       deviations+=speed*delta
       length+=speed
       checks++
-      // Sample beyond the road shoulder on both sides, including the
-      // old 30 m and 100 m earthworks. Skip intersections with other roads.
-      if(checks%5===0)for(const offset of [-100,-30,-14,14,30,100]){
+      // Require unchanged terrain outside the 42 m shoulder cap and at
+      // nearer spots where the adaptive shoulder has already daylighted.
+      if(checks%5===0)for(const offset of [-100,-50,-44,-30,-14,14,30,44,50,100]){
         const x=u+offset/speed, z=v-du*offset/speed
         const ground=heightAt(root,x,z)
         if(ground.wet||ground.ws.d<65)continue
         const other=roadAt(root,x,z)
         if(other.kind!=='none'&&other.id!==id)continue
+        if(Math.abs(offset)<42&&other.blendT>0)continue
         assert.equal(finishedHeightAt(root,x,z),ground.bedY,'changed off-road ground '+id)
-        sides++
+        if(Math.abs(offset)<42)nearSides++
+        else sides++
       }
     }
     links++
@@ -88,7 +90,7 @@ for(const seed of [0,1,2,42,731,1998,2025,5435,0xffffffff]){
 }
 peaks.sort((a,b)=>a-b)
 const p95=peaks[Math.floor(.95*links)]
-assert.ok(links>80&&checks>5000&&sides>5000)
+assert.ok(links>80&&checks>5000&&sides>5000&&nearSides>1000)
 assert.ok(obstacles>=4&&improved>=obstacles*.65,'routes should seek lower ground around obstacles')
 assert.ok(deviations/length<.9&&p95<5&&peaks.at(-1)<10,'excessive grading against unmodified terrain')
-console.log('v3 terrain-first PASS', {ridges,central,links,checks,sides,obstacles,improved,mean:deviations/length,p95,max:peaks.at(-1)})
+console.log('v3 terrain-first PASS', {ridges,central,links,checks,sides,nearSides,obstacles,improved,mean:deviations/length,p95,max:peaks.at(-1)})

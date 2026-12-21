@@ -212,19 +212,25 @@ for(const seed of [0,42,731]){
   assert.ok(busiest&&busiest[1]>=4,`Seed ${seed} lacks a four-compound tile`)
   budgetTiles.push([seed,...busiest[0].split(',').map(Number)])
 }
-// Exercise market and park in dense four-owner tiles, not merely whatever
-// happened to occupy the historical worst-case tile coordinates.
+// Exercise market and park in dense four-owner tiles, searching the actual
+// home and neighbouring county plans rather than historical tile addresses.
 for(const kind of ['market','park']){
   let found=false
   for(let seed=0;seed<128&&!found;seed++){
-    const r=world(seed),sv=createSurvey(seed,r),byTile=new Map()
-    for(const c of compoundsInBounds(r,...townSearchBounds(r,0,0))){
-      const [i,j]=owner(sv,c),key=`${i},${j}`
-      if(!byTile.has(key))byTile.set(key,[])
-      byTile.get(key).push(c.kind)
-    }
-    for(const [key,kinds] of byTile)if(kinds.filter(k=>k!=='infill').length>=4&&kinds.includes(kind)){
-      budgetTiles.push([seed,...key.split(',').map(Number)]);found=true;break
+    const r=world(seed),sv=createSurvey(seed,r)
+    const counties=[0,nextCounty(r,0,0,-1),nextCounty(r,0,0,1)]
+    for(const k of counties){
+      const county=countyPlan(r,k,0),byTile=new Map()
+      for(const c of compoundsInBounds(r,...townSearchBounds(r,k,0))){
+        if(!c.id.startsWith(`${county.id}/`))continue
+        const [i,j]=owner(sv,c),key=`${i},${j}`
+        if(!byTile.has(key))byTile.set(key,[])
+        byTile.get(key).push(c.kind)
+      }
+      for(const [key,kinds] of byTile)if(kinds.filter(k=>k!=='infill').length>=4&&kinds.includes(kind)){
+        budgetTiles.push([seed,...key.split(',').map(Number)]);found=true;break
+      }
+      if(found)break
     }
   }
   assert.ok(found,`Expected a four-compound tile containing ${kind}`)

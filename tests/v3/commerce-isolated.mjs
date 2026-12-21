@@ -44,10 +44,11 @@ function checkFacade(mesh,{sh,sx,sz,syaw},proxy){
     assert.equal(rear,4*bays*(sh.levels-1),label+' rear glazing')
   }
 }
-let maxFull=0,maxProxy=0
-for(const kind of ['commerce','market'])for(const w of [19.8,22,24.4,27])for(let seed=0;seed<12;seed++){
+let maxFull=0,maxProxy=0,maxMarketProxy=0
+for(const kind of ['commerce','market'])for(const w of [19.8,22,24.4,27,30.6])for(let seed=0;seed<12;seed++){
   const node=child(world(seed),'compound',kind,0)
   const comp={node,id:node.id,kind,cohort:seed%6,countyName:'东风',w,d:16.4,padY:0}
+  if(kind==='commerce')comp.frontage=seed%2?'urban/cross/0/0/120/0':120
   const spec=buildCompoundSpec(comp)
   assert.deepEqual(spec,buildCompoundSpec(comp))
   assert.equal(spec.shops.length,w>=22?3:2)
@@ -59,15 +60,41 @@ for(const kind of ['commerce','market'])for(const w of [19.8,22,24.4,27])for(let
     begin({diagnostics:false})
     emitCommerceCompound(0,0,comp,spec,0,proxy)
     const mesh=finish()
+    if(kind==='commerce'){
+      const rear=-comp.d/2-(seed%2?0:.15)
+      const rim=[]
+      for(const {data} of mesh.meshes)for(let i=0;i<data.length;i+=16){
+        if(Math.abs(data[i+1]+1.5)<1e-5&&Math.abs(Math.abs(data[i])-(w+.3)/2)<1e-5)
+          rim.push(data[i+2])
+      }
+      assert.ok(Math.abs(Math.min(...rim)-rear)<1e-5,'rear stone rim')
+      assert.ok(Math.abs(Math.max(...rim)-(comp.d/2+.15))<1e-5,'front stone rim')
+      if(!proxy)assert.ok(mesh.levels.some(b=>Math.abs(b[3]-(w+.3)/2)<1e-5&&
+        Math.abs(b[2]-b[4]-rear)<1e-5&&Math.abs(b[2]+b[4]-(comp.d/2+.15))<1e-5))
+    }
     for(const layout of layouts)checkFacade(mesh,layout,proxy)
     const triangles=mesh.meshes.reduce((n,m)=>n+m.index.length/3,0)
-    if(proxy){maxProxy=Math.max(maxProxy,triangles);assert.equal(mesh.collision.length,0)}
+    if(proxy){
+      maxProxy=Math.max(maxProxy,triangles)
+      if(kind==='market'){
+        maxMarketProxy=Math.max(maxMarketProxy,triangles)
+        const threshold=[]
+        for(const {data} of mesh.meshes)for(let i=0;i<data.length;i+=16)
+          if(data[i+11]===M.floor&&Math.abs(data[i+1]-.092)<.001&&
+            Math.abs(data[i+2]-.464)<=.625)threshold.push(data[i])
+        assert.ok(threshold.some(x=>Math.abs(x+totalW/2)<.001)&&
+          threshold.some(x=>Math.abs(x-totalW/2)<.001),
+          `market proxy lacks continuous shop threshold: width ${w}, seed ${seed}`)
+      }
+      assert.equal(mesh.collision.length,0)
+    }
     else {maxFull=Math.max(maxFull,triangles);assert.ok(mesh.collision.length>0)}
   }
 }
 assert.ok(ridges>0&&sheds>0,'exercise both tiled ridges and rooftop extensions')
 assert.ok(maxFull*4<250000,`four full compounds: ${maxFull*4} triangles`)
 assert.ok(maxProxy*4<3500,`four proxy compounds: ${maxProxy*4} triangles`)
+assert.ok(maxMarketProxy<=300,`market proxy exceeded 300 triangles: ${maxMarketProxy}`)
 console.log(`isolated commerce/market passed; max per compound full=${maxFull}, proxy=${maxProxy} triangles`)
 
 // Both sides of the market arch read correctly from their own approach.
@@ -97,7 +124,7 @@ for(const yaw of [0,Math.PI/2,Math.PI,3*Math.PI/2])for(const proxy of [false,tru
 }
 
 // Laundry hangs clear of the pad, with two grounded supports outside solid geometry.
-for(const w of [19.8,22,24.4,27])for(let seed=0;seed<12;seed++){
+for(const w of [19.8,22,24.4,27,30.6])for(let seed=0;seed<12;seed++){
   const node=child(world(seed),'compound','commerce',0)
   const comp={node,id:node.id,kind:'commerce',cohort:seed%6,countyName:'东风',w,d:16.4,padY:0}
   const spec=buildCompoundSpec(comp), storeX=w/2-5, angle=.08

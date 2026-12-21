@@ -9,6 +9,7 @@ import {townPlan} from './plan.js'
 import {roadAt,SHELF_V} from './roads.js'
 import {streetV,crossStation} from './alignment.js'
 import {alignFrontages} from './frontage.js'
+import {commercialCenter,commercialDistance,commercialProbability,shopShare} from './commercial.js'
 import {settlementRank} from './settlements.js'
 import {siteU,SITE_U_REACH,AXIS_REACH,valleyRow} from './sites.js'
 
@@ -155,7 +156,7 @@ const sizes={
 
 // Divide a street wall after reserving the corner institution. Keep local
 // alleys between the rows and bring small shops forward on curved streets.
-function frontage(root,c,block,rect,side,row,theme,anchor,out){
+function frontage(root,c,block,rect,side,row,theme,anchor,out,center){
   const {left,right,top,bottom}=rect
   const width=right-left
   const street=side===1?block.to:block.from
@@ -166,13 +167,21 @@ function frontage(root,c,block,rect,side,row,theme,anchor,out){
   for(let i=0;i<n;i++){
     const node=child(block.node,'compound','row',row,i)
     let kind=anchor&&i===corner?anchor:pick(node,theme,'trade')
-    if(sizes[kind][1]>bottom-top+.00001)kind=bottom-top>=16.4?'commerce':'hamlet'
+    const slotU=left+(i+.5)*width/n
+    const roadV=streetV(root,c.j,slotU,street)
+    // A long block can straddle the edge of the commercial district. Zone
+    // individual frontage lots by their own location, not its midpoint.
+    if(!(anchor&&i===corner)&&['commerce','market'].includes(kind)&&
+      unit(node,'frontage')>=shopShare(commercialDistance(root,c,center,slotU,roadV)))kind=oldHome(block.sector)
+    // A shallow rear housing strip must not silently become a shop facing
+    // through the buildings in front of it.
+    if(sizes[kind][1]>bottom-top+.00001)kind='hamlet'
     slots.push({node,kind,w:sizes[kind][0],d:sizes[kind][1]})
   }
   let spare=width-slots.reduce((s,p)=>s+p.w,0)-(n-1)*.88
   const extend=slots.filter(p=>['commerce','market','estate','park','hamlet'].includes(p.kind))
   for(let i=0;i<extend.length;i++){
-    const p=extend[i],extra=clamp(spare/(extend.length-i),0,(p.kind==='hamlet'?21:p.kind==='estate'?24:27)-p.w)
+    const p=extend[i],extra=clamp(spare/(extend.length-i),0,(p.kind==='hamlet'?21:p.kind==='estate'?24:p.kind==='commerce'&&block.crossSide?30.6:27)-p.w)
     p.w+=extra
     spare-=extra
   }
@@ -186,40 +195,72 @@ function frontage(root,c,block,rect,side,row,theme,anchor,out){
     const setback=Math.min(Math.max(0,bottom-top-d),unit(node,'setback')*(main?.38:.84))
     const sv=edgeV-side*(d/2+setback)
     const padY=foundation(root,su,sv,w,d)
-    if(padY!==null)out.push(building(c,node,block.sector,kind,su,sv,w,d,0,side,padY,{frontage:street}))
+    // An inner row faces its service alley, not the distant street beyond
+    // another occupied row. Do not advertise that road as its frontage.
+    const edgeDistance=Math.abs(streetV(root,c.j,su,street)-(sv+side*d*.5))
+    const frontage=row>0&&edgeDistance>halfRoad(street)+12?undefined:street
+    if(padY!==null)out.push(building(c,node,block.sector,kind,su,sv,w,d,0,side,padY,{frontage}))
     edge+=w+.88+gap
   }
 }
 
-function neighbourhood(root,c,b,out){
+function oldHome(sector){return sector==='oldStreet'?'hamlet':'estate'}
+
+// Corner blocks dedicate one narrow strip to shops facing the cross street.
+// The remaining block continues the main-street frontage and its rear court.
+function crossFrontage(root,c,b,rect,side,out){
+  const span=rect.bottom-rect.top,gap=.88,depth=16.4
+  const n=Math.floor((span+gap)/(19.8+gap))
+  if(n<1||rect.right-rect.left<depth+20.7)return null
+  const w=clamp((span-gap*(n-1))/n,19.8,30.6)
+  const start=rect.top+(span-(n*w+gap*(n-1)))*.5
+  const su=side<0?rect.left+depth*.5:rect.right-depth*.5
+  for(let i=0;i<n;i++){
+    const sv=start+(i+.5)*w+i*gap
+    const padY=foundation(root,su,sv,depth,w)
+    if(padY===null)continue
+    const node=child(b.node,'compound','crossRow',i)
+    out.push(building(c,node,b.sector,'commerce',su,sv,w,depth,side,0,padY,
+      {frontage:side<0?b.leftId:b.rightId}))
+  }
+  return side<0?{...rect,left:rect.left+depth+gap}:{...rect,right:rect.right-depth-gap}
+}
+
+function neighbourhood(root,c,b,out,center){
   const before=out.length
-  const r=b.rect
+  const r=b.crossSide?crossFrontage(root,c,b,b.rect,b.crossSide,out)??b.rect:b.rect
   const {left,right,top,bottom}=r
   const {node,sector}=b
   const side=b.to===SHELF_V?1:-1
-  const onMain=b.from===SHELF_V||b.to===SHELF_V
   const sign=unit(node,'face')<.5?-1:1
+  const crossLink=sign>0?b.rightLink:b.leftLink
+  const streetSpan=Math.abs(streetV(root,c.j,midpoint(left,right),b.to)-streetV(root,c.j,midpoint(left,right),b.from))
+  // A large rigid court fits a gently turning street far better than a
+  // sharply diagonal cross. Keep the latter as a fallback for narrow sites.
+  const gentleCross=Math.abs(crossLink.endU-crossLink.u)<streetSpan*.045
   const old=sector==='oldStreet'
-  const shops=old&&!b.corner?['commerce','commerce','commerce','market']:['commerce']
-  const homes=old?['hamlet','hamlet','estate']:['estate','estate','commerce']
+  const shops=['commerce','commerce','commerce','commerce','commerce','commerce','commerce','market']
+  const homes=old?['hamlet','hamlet','estate']:['estate','estate','hamlet']
   const roll=unit(node,'block')
-  if(!onMain&&!b.corner&&roll<.74){
-    const cross=unit(node,'turn')<.62
+  const distance=commercialDistance(root,c,center,midpoint(left,right),midpoint(top,bottom))
+  const commercial=!!b.crossSide||unit(node,'commercial')<commercialProbability(distance)
+  if(!commercial&&!b.corner&&roll<.74){
+    const cross=gentleCross&&unit(node,'turn')<.62
     if(court(root,c,b,r,cross,sign,out)||court(root,c,b,r,!cross,sign,out))return
   }
   const anchor=b.corner
-  const first=Math.max(anchor?sizes[anchor][1]:0,onMain?16.4:17.6)
+  const first=Math.max(anchor?sizes[anchor][1]:0,commercial?16.4:17.6)
   const gap=.9
   const deep=bottom-top-first-gap
   const front=side===1?{...r,top:bottom-first}:{...r,bottom:top+first}
   const rear=side===1?{...r,bottom:bottom-first-gap}:{...r,top:top+first+gap}
-  frontage(root,c,b,front,side,0,onMain?shops:homes,anchor,out)
+  frontage(root,c,b,front,side,0,commercial?shops:homes,anchor,out,center)
   // Shops open onto the high street, the shared work-unit gate opens onto
   // a side street or the quieter parallel lane behind them.
-  const cross=unit(node,'sideLane')<(old?.56:.35)
+  const cross=!b.crossSide&&gentleCross&&unit(node,'sideLane')<(old?.56:.35)
   if(cross&&court(root,c,b,rear,true,sign,out))return
   if(court(root,c,b,rear,false,-side,out))return
-  if(!cross&&court(root,c,b,rear,true,sign,out))return
+  if(!cross&&!b.crossSide&&court(root,c,b,rear,true,sign,out))return
   const count=deep>=28.3?2:1
   const step=(deep+1.4)/count
   for(let i=0;i<count;i++){
@@ -227,7 +268,7 @@ function neighbourhood(root,c,b,out){
     const sub={...rear,top:t,bottom:t+step-1.4}
     const dir=count===1?-side:i===0?-1:1
     const theme=old&&i===0?['hamlet']:homes
-    frontage(root,c,b,sub,dir,1+i,theme,null,out)
+    frontage(root,c,b,sub,dir,1+i,theme,null,out,center)
   }
   // A narrow remnant can still hold a traditional single cottage. Keep the
   // small lot and its front apron inside the surveyed block and off roads.
@@ -261,7 +302,7 @@ function sectorName(band,x){
   return band>=2&&x>0?'civicEdu':'newTown'
 }
 
-function quays(root,c,plan,pads){
+function quays(root,c,plan,pads,center){
   const xs=plan.bands[0].xs
   for(const side of [-1,1]){
     const road=side===1?plan.bank:plan.opposite
@@ -274,7 +315,13 @@ function quays(root,c,plan,pads){
       for(let col=0;col<count;col++){
         const su=a+step*(col+.5)
         const lot=child(node,'compound',col)
-        const kind=unit(lot,'shop')<.36?'commerce':'hamlet'
+        const v=streetV(root,c.j,su,road)
+        const distance=commercialDistance(root,c,center,su,v)
+        // Compact markets have only the quay as their secondary retail
+        // street. Keep its short trading clusters across the bridge.
+        const quayShare=plan.rank==='market'?(distance<195?1:.65):shopShare(distance)
+        const chance=commercialProbability(distance)*(distance<115?.65:quayShare)
+        const kind=unit(lot,'shop')<chance?'commerce':'hamlet'
         const w=clamp(step-1.1,19.8,kind==='hamlet'?21:27), d=sizes[kind][1]
         const sv=roadEdge(root,c.j,su-w/2,su+w/2,road,-side)-side*(4.7+d/2)
         const padY=foundation(root,su,sv,w,d)
@@ -288,6 +335,7 @@ function allocate(root,c){
   const cached=layouts.get(c)
   if(cached)return cached
   const plan=townPlan(root,c.k,c.j)
+  const center=commercialCenter(root,c,plan)
   const blocks=[],pads=[]
   for(const {index:band,from,to,xs,links} of plan.bands){
     for(let i=1;i<xs.length;i++){
@@ -297,7 +345,11 @@ function allocate(root,c){
       const rect=plot(root,c,from,to,left,right)
       const sector=sectorName(band,x)
       const node=child(child(c.node,'sector',sector),'district',band,west-c.seatU)
-      blocks.push({west,east,x,band,from,to,rect,sector,node,leftId:links[i-1].id,rightId:links[i].id})
+      const leftId=links[i-1].id,rightId=links[i].id
+      const arm=center?(to===120?center.lower:from===120?center.upper:null):null
+      const crossSide=arm?(leftId===arm.id?-1:rightId===arm.id?1:0):0
+      blocks.push({west,east,x,band,from,to,rect,sector,node,leftId,rightId,
+        leftLink:links[i-1],rightLink:links[i],crossSide})
     }
   }
   // Allocate civic land before infill. Each anchor gets one intact road-facing
@@ -310,14 +362,16 @@ function allocate(root,c){
   }
   for(const kind of plan.rank==='county'?['school','hospital','factory']:[]){
     const score=b=>scores[kind](b)+unit(b.node,kind)*45
-    const sites=blocks.filter(b=>!b.used&&b.rect.right-b.rect.left>=62&&
+    const sites=blocks.filter(b=>!b.used&&!b.crossSide&&b.rect.right-b.rect.left>=62&&
       (b.band>1||b.band<0||Math.abs(b.x)>95)).sort((a,b)=>score(a)-score(b))
     for(const b of sites){
       const midpointU=midpoint(b.rect.left,b.rect.right)
       const preferred=kind==='factory'&&unit(b.node,'gate')<.5?1:-1
       let chosen=null
       const {top,bottom}=plot(root,c,b.from,b.to,midpointU-31,midpointU+31)
-      if(bottom-top>=46){
+      const preferredRoad=preferred>0?b.to:b.from
+      const curbSlope=(streetV(root,c.j,midpointU+31,preferredRoad)-streetV(root,c.j,midpointU-31,preferredRoad))/62
+      if(bottom-top>=46&&Math.abs(curbSlope)<.05){
         const sv=preferred===1?bottom-23:top+23
         const padY=foundation(root,midpointU,sv,62,46)
         if(padY!==null)chosen={su:midpointU,sv,padY,faceU:0,faceV:preferred}
@@ -395,12 +449,13 @@ function allocate(root,c){
   }
   for(const b of blocks){
     if(b.used)continue
-    if(!b.corner&&Math.abs(b.x)>90&&unit(b.node,'shop')<.55)
+    const dist=commercialDistance(root,c,center,midpoint(b.rect.left,b.rect.right),midpoint(b.rect.top,b.rect.bottom))
+    if(!b.corner&&dist<200&&Math.abs(b.x)>90&&unit(b.node,'shop')<.18)
       b.corner=pick(b.node,['park','civicShop','market','cinema'],'cornerKind')
-    neighbourhood(root,c,b,pads)
+    neighbourhood(root,c,b,pads,center)
   }
-  quays(root,c,plan,pads)
-  alignFrontages(root,c,pads,foundation,plan,blocks)
+  quays(root,c,plan,pads,center)
+  alignFrontages(root,c,pads,foundation,plan,blocks,center)
   const result={blocks,pads}
   layouts.set(c,result)
   return result

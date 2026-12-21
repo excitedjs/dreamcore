@@ -157,7 +157,10 @@ export function uplift(root,U,V,geo,j,lower,upper){
   const hardness=fade(Math.min(1,Math.max(0,(weathering+.61)/.96)))
   const foundation=mountainRelief(root,U,V,geo)
   const cut=noise(seed^0xf018a,(x+.31*z)/185,(z-.38*x)/220)
-  const fold=ridge(noise(seed^0x381ab,(x+.72*z)/430,(z-.68*x)/212))
+  // Round only this uplift fold's tightest crests. The settlement-scoring
+  // mountainRelief field keeps its original ridge profile.
+  const foldNoise=noise(seed^0x381ab,(x+.72*z)/430,(z-.68*x)/212)
+  const fold=1-Math.sqrt(foldNoise*foldNoise+.016)/Math.sqrt(1.016)
   const raw=(Math.sqrt(mass)*(.49+.0025*foundation)+broad*broad*(12+.5*foundation))*
     (.67+.34*cut+.50*fold*fold)*(.31+1.03*hardness)
   const foothills=noise(seed^0x4b11,(x+.45*z)/321,(z-.29*x)/244)

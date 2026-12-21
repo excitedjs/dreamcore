@@ -57,7 +57,7 @@ function survey(root,k,j){
     return {v,ceiling,height}
   })
 
-  let best=Infinity, choice
+  let best=Infinity, bestPeak=Infinity, choice
   function consider(x){
     route.x=x
     let cost=0, peak=0, angle=0
@@ -104,19 +104,20 @@ function survey(root,k,j){
       positions.push(distance)
       prev=du
     }
+    bestPeak=peak
     choice=x
     best=cost
   }
 
   // Compare direct, delayed and early traverses with transverse searches
   // for a col. Refine the individual bends on both sides of that col.
-  function trial(at,span){
+  function trial(leave,arrive,at,span){
     const x=new Float64Array(n+3)
     for(let i=0;i<x.length;i++){
       const v=a+(i-1)*step
-      const t=Math.min(1,Math.max(0,(i-2)/(n-2)))
-      x[i]=i<=2?from:i>=n?to:at===undefined?from+(to-from)*t:at
-      if(i>2&&i<n){
+      const t=(i-leave)/(arrive-leave)
+      x[i]=i<=leave?from:i>=arrive?to:at===undefined?from+(to-from)*t:at
+      if(i>leave&&i<arrive){
         if(v<low+370)x[i]=Math.max(x[i],Math.min(from,lowerEdge+12))
         if(v>river-260)x[i]=Math.max(x[i],Math.min(to,upperEdge+12))
         if(span)x[i]+=(1-span)*(from+(to-from)*t-x[i])
@@ -124,8 +125,16 @@ function survey(root,k,j){
     }
     consider(x)
   }
-  trial()
-  for(let u=right;u>=left;u-=48){trial(u,1);trial(u,.55)}
+  trial(2,n)
+  for(let u=right;u>=left;u-=48){trial(2,n,u,1);trial(2,n,u,.55)}
+  // A straight traverse can clip a ward close to a portal even when
+  // the divide itself is low. Before accepting a deep cut, try keeping
+  // either approach straight for one more knot, then both together.
+  if(bestPeak>5){
+    trial(3,n)
+    trial(2,n-1)
+    trial(3,n-1)
+  }
   if(!choice){
     // Compressed valleys can leave too few free knots. Use a single
     // monotone traverse between the limiting ward and the opposite bank.

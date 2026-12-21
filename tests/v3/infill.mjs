@@ -4,7 +4,7 @@ import {world} from '../../src/world/v3/seed.js'
 import {countyPlan,createSurvey} from '../../src/world/v3/county.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {toQ} from '../../src/world/v3/frame.js'
-import {settlementRank} from '../../src/world/v3/settlements.js'
+import {nextCounty,settlementRank} from '../../src/world/v3/settlements.js'
 import {compoundsInBounds} from '../../src/world/v3/zoning.js'
 import {roadAt} from '../../src/world/v3/roads.js'
 import {heightAt} from '../../src/world/v3/terrain.js'
@@ -87,7 +87,9 @@ function checkCampus(root,p){
 }
 
 const seed=1998,root=world(seed)
-for(const [k,j] of [[-1,1],[1,1],[0,0]]){
+// Geography changes may change a fixed site's settlement rank. Keep one
+// genuinely remote county on each side of the home column in row 1.
+for(const [k,j] of [[nextCounty(root,0,1,-1),1],[nextCounty(root,0,1,1),1],[0,0]]){
   assert.equal(settlementRank(root,k,j),'county')
   const {county,pads}=countyPads(root,k,j)
   const core=pads.filter(p=>Math.abs(p.su-county.seatU)<=54&&Math.abs(p.sv-county.seatV)<=54)

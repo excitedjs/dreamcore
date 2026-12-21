@@ -9,6 +9,8 @@ import {streetV,streetFrame} from '../../src/world/v3/alignment.js'
 import {toQ,fromQ} from '../../src/world/v3/frame.js'
 import {emitUrbanStreetlife} from '../../src/world/v3/streetlife.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
+import {commerceShopLayouts} from '../../src/world/v3/programs/commerce.js'
+import {shopLayout,thresholdDepth} from '../../src/world/districts/highstreet.js'
 import {ecologyInBounds} from '../../src/world/v3/ecology.js'
 import {settlementRank} from '../../src/world/v3/settlements.js'
 import {siteU} from '../../src/world/v3/sites.js'
@@ -81,10 +83,10 @@ function paintTriangles(built,f){
 let peakIntersection=0,peakOrdinary=0
 for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
   const f=fixture(seed,seat), built=f.emit(), lights=signals(built)
-  assert.equal(lights.length,4,`seed ${seed}: two two-sided signals`)
-  assert.equal(signals(f.emit([],true)).length,4,`seed ${seed}: duplicate junctions created extra signals`)
+  assert.equal(lights.length,8,`seed ${seed}: two four-sided signals`)
+  assert.equal(signals(f.emit([],true)).length,8,`seed ${seed}: duplicate junctions created extra signals`)
   const nearby=compoundsInBounds(f.root,f.u-70,f.u+70,f.v-70,f.v+70)
-  assert.equal(signals(f.emit(nearby)).length,4,`seed ${seed}: real junction must retain both signals`)
+  assert.equal(signals(f.emit(nearby)).length,8,`seed ${seed}: real junction must retain both signals`)
   const trees=built.collision.filter(c=>Math.abs(c[3]-.21)<1e-5&&Math.abs(c[4]-1.2)<1e-5&&Math.abs(c[5]-.21)<1e-5)
   assert.ok(trees.length>=2,`seed ${seed}: main street has no trees`)
   for(const tree of trees){
@@ -93,23 +95,26 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     assert.ok(rd.dist>=rd.halfW+.74,`seed ${seed}: tree on a carriageway`)
   }
   const tiles=new Map(), postChecks=[]
-  for(const [idx,side] of [[0,-1],[2,1]]){
-    const a=lights[idx],b=lights[idx+1]
-    for(const light of [a,b]){
+  for(const [idx,side] of [[0,-1],[4,1]]){
+    const a=lights[idx],b=lights[idx+1],crossA=lights[idx+2],crossB=lights[idx+3]
+    for(const [light,color] of [[a,[70,224,120]],[b,[70,224,120]],[crossA,[224,68,49]],[crossB,[224,68,49]]]){
       const lens=built.meshes.some(m=>{
         const d=m.data
         for(let p=0;p<d.length;p+=16){
-          if(d[p+12]===FX.lamp&&d[p+13]>3&&Math.hypot(d[p]-light[0],d[p+1]-light[1],d[p+2]-light[2])<.4)return true
+          if(d[p+12]===FX.lamp&&d[p+13]>3&&color.every((c,i)=>Math.abs(d[p+8+i]-c/255)<1e-5)&&Math.hypot(d[p]-light[0],d[p+1]-light[1],d[p+2]-light[2])<.4)return true
         }
         return false
       })
-      assert.ok(lens,`seed ${seed}: light has no visible green lens`)
+      assert.ok(lens,`seed ${seed}: approach has no correctly colored illuminated lens`)
     }
     const [u,v]=f.surveyPos((a[0]+b[0])/2,(a[2]+b[2])/2)
     assert.ok(side*(u-f.u)>3,`seed ${seed}: missing opposite approach`)
     const [du,dv]=f.survey.frame.vecToSurvey(a[0]-b[0],a[2]-b[2])
     const t=streetFrame(f.root,0,u,120)
     assert.ok(Math.abs(du*t.tx+dv*t.tz)>.62&&Math.abs(du*t.tz-dv*t.tx)<.02,`seed ${seed}: signal faces are not oriented along traffic`)
+    const [cu,cv]=f.survey.frame.vecToSurvey(crossA[0]-crossB[0],crossA[2]-crossB[2])
+    assert.ok(Math.abs(cu*t.nx+cv*t.nv)>.62&&Math.abs(cu*t.tx+cv*t.tz)<.02,`seed ${seed}: cross-street approaches cannot see signal faces`)
+    assert.ok(crossA[1]>a[1]+.6,`seed ${seed}: cross-street red phase is not above main-street green`)
     const post=built.collision.find(c=>Math.abs(c[3]-.22)<1e-5&&Math.abs(c[4]-1.5)<1e-5&&Math.hypot(c[0]-(a[0]+b[0])/2,c[2]-(a[2]+b[2])/2)<3)
     assert.ok(post,`seed ${seed}: signal must have a supported post`)
     postChecks.push({post,a,b})
@@ -154,6 +159,17 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
   assert.ok(farRects.length>=30,`seed ${seed}: missing proxy crossings or centerline`)
   assert.ok(farRects.some(([u,v])=>Math.abs(u-f.u)>8&&Math.abs(v-streetV(f.root,0,u,120))<.2),`seed ${seed}: missing proxy centerline`)
   for(const r of farRects)assert.ok(nearRects.some(n=>Math.hypot(n[0]-r[0],n[1]-r[1])<.008&&Math.abs(n[2]-r[2])<.003),`seed ${seed}: proxy paint ${r} is not aligned; nearest ${nearRects.map(n=>[Math.hypot(n[0]-r[0],n[1]-r[1]),Math.abs(n[2]-r[2]),...n]).sort((a,b)=>a[0]-b[0]).slice(0,2)}`)
+  let paintVertices=0
+  for(const m of proxy.meshes){
+    const d=m.data
+    for(let p=0;p<d.length;p+=16){
+      if(d[p+11]!==M.paint||Math.abs(d[p+8]-212/255)>1e-5||Math.abs(d[p+9]-208/255)>1e-5||Math.abs(d[p+10]-187/255)>1e-5)continue
+      const [u,v]=f.surveyPos(d[p],d[p+2])
+      assert.ok(Math.abs(d[p+1]-finishedHeightAt(f.root,u,v)-.025)<.03,`seed ${seed}: proxy paint detached from road station`)
+      paintVertices++
+    }
+  }
+  assert.ok(paintVertices>100,`seed ${seed}: no proxy paint vertices checked`)
   let intersectionTiles=0,ordinaryTiles=0
   const [crossX,crossZ]=f.survey.frame.pointToDisplay(toQ(f.u),toQ(f.v))
   // Deliberately bisect both a pedestrian stripe and a longitudinal stripe.
@@ -183,6 +199,55 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     const actual=signals(f.emit([{...gate,court:{gate:true}}]))
     assert.notDeepEqual(actual,lights,`seed ${seed}: facing ${faceU},${faceV} gate did not reserve its approach`)
     assert.deepEqual(signals(f.emit([{...gate,kind:'infill',court:undefined}])),lights,`seed ${seed}: infill created a fictitious signal gate`)
+  }
+}
+// Find the actual four-way nearest the county seat, including its real
+// commerce pads, so zoning can move the junction without a seed fixture.
+for(const seed of [42,2025,5435,731,1,10]){
+  const root=world(seed),survey=createSurvey(seed,root),plan=townPlan(root,0,0)
+  const lower=plan.crossings.filter(c=>c.to===120),upper=plan.crossings.filter(c=>c.from===120)
+  const junctions=lower.flatMap(a=>upper.filter(b=>Math.abs(a.endU-b.u)<.01).map(b=>({u:(a.endU+b.u)/2,a,b})))
+    .sort((a,b)=>Math.abs(a.u-survey.home.seatU)-Math.abs(b.u-survey.home.seatU))
+  assert.ok(junctions.length,`seed ${seed}: no planned four-way`)
+  const {u}=junctions[0],v=streetV(root,0,u,120)
+  const ribbons=roadRibbonsInBounds(root,u-45,u+45,v-45,v+45).ribbons
+  const main=ribbons.find(r=>r.id==='trunk/ew/0')
+  assert.ok(main,`seed ${seed}: missing principal main road`)
+  const juncs=main.juncs.filter(j=>Math.abs(j.u-u)<.05)
+  assert.ok(juncs.some(j=>j.side<0)&&juncs.some(j=>j.side>0),`seed ${seed}: incomplete four-way mouths`)
+  const nearby=compoundsInBounds(root,u-70,u+70,v-70,v+70)
+  const shops=nearby.filter(c=>(c.kind==='commerce'||c.kind==='market')&&Math.hypot(c.su-u,c.sv-v)<65)
+  assert.ok(shops.length,`seed ${seed}: no corner commerce fixture`)
+  const bounds={x0:-1024000,x1:1024000,z0:-1024000,z1:1024000,cx:0,cz:0}
+  const crossRoads=ribbons.filter(r=>r.axis==='cross'&&[junctions[0].a.id,junctions[0].b.id].some(id=>r.id===id||r.id.startsWith(id+'/')))
+  assert.ok(crossRoads.length>=2,`seed ${seed}: missing intersection approaches`)
+  begin();emitUrbanStreetlife(survey,bounds,[{...main,juncs},...crossRoads],true,nearby);const built=finish()
+  assert.equal(signals(built).length,8,`seed ${seed}: principal four-way lost a signal head`)
+  const fixtures=built.collision.filter(c=>Math.abs(c[3]-.21)<1e-5&&Math.abs(c[4]-1.2)<1e-5||Math.abs(c[3]-.22)<1e-5&&Math.abs(c[4]-1.5)<1e-5)
+  assert.ok(fixtures.length>2,`seed ${seed}: no tree and signal fixtures`)
+  const corners=[]
+  for(const cross of [junctions[0].a,junctions[0].b])for(const side of [-1,1]){
+    const c=shops.filter(c=>c.frontage===cross.id&&side*(c.su-u)>0).sort((a,b)=>Math.hypot(a.su-u,a.sv-v)-Math.hypot(b.su-u,b.sv-v))[0]
+    assert.ok(c,`seed ${seed}: no commerce on a central cross-street corner`)
+    assert.ok(-side*c.faceU>.9,`seed ${seed}: corner storefront faces away from its cross street`)
+    corners.push(c)
+  }
+  for(const fixture of fixtures){
+    const [fu,fv]=survey.frame.pointToSurvey(toQ(fixture[0]),toQ(fixture[2])).map(fromQ)
+    for(const c of shops){
+      const du=fu-c.su,dv=fv-c.sv,along=du*c.faceV-dv*c.faceU,forward=du*c.faceU+dv*c.faceV
+      assert.ok(!(Math.abs(along)<5.2&&Math.abs(forward-(c.d*.5+4.2))<6.8),`seed ${seed}: tree or signal blocks a shop entrance`)
+    }
+    for(const c of corners){
+      const du=fu-c.su,dv=fv-c.sv,X=du*c.faceV-dv*c.faceU,Z=du*c.faceU+dv*c.faceV
+      const layouts=commerceShopLayouts(c,buildCompoundSpec(c)).layouts
+      assert.ok(layouts.length&&layouts.every(({sh,syaw})=>sh.sign&&Math.abs(syaw)<.3),`seed ${seed}: missing or misdirected corner shop signs`)
+      for(const {sh,sx,sz,syaw} of layouts){
+        const {centre,door}=shopLayout({...sh,family:sh.family%5})
+        const dx=X-sx,dz=Z-sz,x=Math.cos(syaw)*dx-Math.sin(syaw)*dz,z=Math.sin(syaw)*dx+Math.cos(syaw)*dz
+        assert.ok(!(Math.abs(x-centre)<door/2+.46&&z>thresholdDepth&&z<thresholdDepth+8),`seed ${seed}: tree or signal obstructs the ${sh.sign} doorway`)
+      }
+    }
   }
 }
 {
@@ -238,7 +303,7 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     if(name==='signal'){
       const far=f.emit([infill],false,undefined,false),vertices=proxySignalVertices(far)
       assert.ok(!vertices.some(p=>Math.hypot(p[0]-prop[0],p[2]-prop[2])<.12&&Math.abs(p[1]-(prop[1]-1.5-.06))<.1),'proxy signal overlaps infill pad')
-      assert.equal(signals(near).length,4,'remaining signal approaches disappeared around infill')
+      assert.equal(signals(near).length,8,'remaining signal approaches disappeared around infill')
     }
   }
 }
@@ -252,7 +317,7 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
   begin();emitUrbanStreetlife(f.survey,bounds,ribbons,true,all);const built=finish()
   const trees=built.collision.filter(c=>Math.abs(c[3]-.21)<1e-5&&Math.abs(c[4]-1.2)<1e-5)
   assert.ok(trees.length>=2,'infill removed street trees')
-  assert.ok(signals(built).length>=4,'infill removed intersection signals')
+  assert.ok(signals(built).length>=8,'infill removed intersection signals')
   let adjacent=0
   for(const tree of trees){
     const [u,v]=f.surveyPos(tree[0],tree[2])
@@ -308,7 +373,7 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     const len=Math.hypot(x,z)
     return len>1e-6&&Math.min(Math.abs(x*tz-z*tx),Math.abs(x*tx+z*tz))/len<.002
   }
-  let hasShopTree=false,hasDiagonalCross=false
+  let hasShopTree=false,hasDiagonalCross=false,hasCurvedStreet=false
   for(const seed of [42,2025,1998,5,5435]){
     const root=world(seed),survey=createSurvey(seed,root),frame=survey.frame
     turns.add(frame.turn)
@@ -317,7 +382,7 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     // These rows bend substantially between the two ends of the fixture.
     const slope=u=>{const f=streetFrame(root,0,u,120);return f.tz/f.tx}
     const slopes=[-55,0,55].map(slope)
-    assert.ok(Math.max(...slopes)-Math.min(...slopes)>.005,`seed ${seed}: fixture is not curved`)
+    if(Math.max(...slopes)-Math.min(...slopes)>.005)hasCurvedStreet=true
     let shop=null
     if(seed===5435){
       const mainV=streetV(root,0,survey.home.seatU,120)
@@ -422,6 +487,7 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
   assert.equal(covered.size,3)
   assert.ok(hasShopTree,'missing the tree beside the TV shop on seed 5435')
   assert.ok(hasDiagonalCross,'missing a diagonal cross-street tree fixture')
+  assert.ok(hasCurvedStreet,'missing a curved main-street tree fixture')
   assert.equal(turns.size,4,'fixtures must cover all rotated display frames')
   assert.deepEqual([...new Set(failures)],[],`tree-pit edges do not follow their curb: ${[...new Set(failures)].join(', ')}`)
 }

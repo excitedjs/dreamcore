@@ -13,7 +13,7 @@ import {settlementRank} from '../../src/world/v3/settlements.js'
 import {siteU} from '../../src/world/v3/sites.js'
 import {createSupportSampler} from '../../src/world/v3/support.js'
 import {heightAt} from '../../src/world/v3/terrain.js'
-import {valleyAxisV,watershedAt} from '../../src/world/v3/watershed.js'
+import {channelAxisV,watershedAt} from '../../src/world/v3/watershed.js'
 import {compoundsInBounds} from '../../src/world/v3/zoning.js'
 
 const seeds=[0,5,42,731,1998,2025,0xffffffff]
@@ -104,44 +104,54 @@ function checkRotatedReedClearance(s,b,compounds,detail){
   return true
 }
 
+function quayTiles({root,frame},row,streets){
+  const tiles=new Map()
+  for(const {lo,hi,v} of streets){
+    for(let u=lo-12;u<=hi+12;u+=9){
+      const axis=channelAxisV(root,row,u), {halfW}=watershedAt(root,u,axis)
+      for(const distance of [halfW-2,halfW+7]){
+        const bank=axis+Math.sign(v)*distance
+        const [i,j]=frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(bank)))
+        tiles.set(`${i}/${j}`,[i,j])
+      }
+    }
+  }
+  return tiles.values()
+}
+
+function plannedQuays(plan){
+  return plan.streets.filter(street=>street.v===plan.bank||street.v===plan.opposite)
+}
+
 function checkRegionalBanks(s){
   const {root,frame}=s
   let docks=0, reeds=0, shiftedU=0, shiftedV=0, walked=false
   const addresses=[[-1,1],[1,-1],[1,1],[-1,-1],[0,1],[0,-1],[-2,0],[2,0],[-2,1],[2,-1],[-1,2],[1,-2],[-3,-1],[3,1]]
   const candidates=addresses.flatMap(([k,row])=>{
     if(settlementRank(root,k,row)==='village')return []
-    const town=siteU(root,k,row), axis=valleyAxisV(root,row,town)
+    const town=siteU(root,k,row), axis=channelAxisV(root,row,town)
     if(Math.abs(town-k*P)<=80&&Math.abs(axis-row*P)<=100)return []
     const plan=townPlan(root,k,row)
-    const quays=plan.streets.filter(street=>street.v===plan.bank||street.v===plan.opposite)
+    const quays=plannedQuays(plan)
     return quays.length?[{k,row,quays}]:[]
   })
   for(const {k,row,quays} of candidates.slice(0,2)){
-    const from=Math.min(...quays.map(street=>street.lo)), to=Math.max(...quays.map(street=>street.hi))
-    const addresses=new Set()
-    for(let u=from+2;u<=to;u+=12){
-      const axis=valleyAxisV(root,row,u), {halfW}=watershedAt(root,u,axis)
-      for(const side of [-1,1])for(const distance of [halfW-2,halfW+7]){
-        const v=axis+side*distance
-        const [i,j]=frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(v))), key=`${i}/${j}`
-        if(addresses.has(key))continue
-        addresses.add(key)
-        const b=frame.tileBoundsDisplay(i,j)
-        const [u0,v0]=frame.pointToSurvey(b.x0,b.z0).map(fromQ), [u1,v1]=frame.pointToSurvey(b.x1,b.z1).map(fromQ)
-        const oldU=Math.min(u0,u1)>k*P+213||Math.max(u0,u1)<k*P-366
-        const oldV=Math.min(v0,v1)>row*P+79||Math.max(v0,v1)<row*P-79
-        if(!oldU&&!oldV)continue
-        const compounds=compoundsFor(s,b), detail=emit(s,b,true,compounds), proxy=emit(s,b,false,compounds)
-        const count=triCount(detail)
-        assert.ok(count<=12000&&triCount(proxy)<=400)
-        if(count&&oldU)shiftedU++
-        if(count&&oldV)shiftedV++
-        reeds+=inspectGeometry(s,b,detail).reedRoots
-        docks+=detail.levels.length
-        if(!walked&&detail.levels.length){
-          testWalking(s,i,j,detail.levels[0])
-          walked=true
-        }
+    for(const [i,j] of quayTiles(s,row,quays)){
+      const b=frame.tileBoundsDisplay(i,j)
+      const [u0,v0]=frame.pointToSurvey(b.x0,b.z0).map(fromQ), [u1,v1]=frame.pointToSurvey(b.x1,b.z1).map(fromQ)
+      const oldU=Math.min(u0,u1)>k*P+213||Math.max(u0,u1)<k*P-366
+      const oldV=Math.min(v0,v1)>row*P+79||Math.max(v0,v1)<row*P-79
+      if(!oldU&&!oldV)continue
+      const compounds=compoundsFor(s,b), detail=emit(s,b,true,compounds), proxy=emit(s,b,false,compounds)
+      const count=triCount(detail)
+      assert.ok(count<=12000&&triCount(proxy)<=400)
+      if(count&&oldU)shiftedU++
+      if(count&&oldV)shiftedV++
+      reeds+=inspectGeometry(s,b,detail).reedRoots
+      docks+=detail.levels.length
+      if(!walked&&detail.levels.length){
+        testWalking(s,i,j,detail.levels[0])
+        walked=true
       }
     }
   }
@@ -159,7 +169,7 @@ function checkVillageBanks(s){
       'Villages have no urban quays or bridges')
     const addresses=new Set()
     for(const u of [town-42,town,town+42])for(const side of [-1,1]){
-      const axis=valleyAxisV(root,row,u)
+      const axis=channelAxisV(root,row,u)
       const v=axis+side*(watershedAt(root,u,axis).halfW+2)
       const [i,j]=frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(v))), key=`${i}/${j}`
       if(addresses.has(key))continue
@@ -180,14 +190,9 @@ let regionalDocks=0,regionalReeds=0,regionalU=0,regionalV=0,regionalWalks=0
 let ruralBanks=0
 for(const seed of seeds){
   const root=world(seed), s=createSurvey(seed,root), {frame}=s, plan=townPlan(root,0,0)
-  const addresses=new Map()
-  for(let u=-360;u<=210;u+=10)for(const dv of [-26,-9,9,26]){
-    const [i,j]=frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(valleyAxisV(root,0,u)+dv)))
-    addresses.set(`${i}/${j}`,[i,j])
-  }
   let docks=0,boats=0,central=false,walked=false,rotated=false
   const banks=new Set()
-  for(const [i,j] of addresses.values()){
+  for(const [i,j] of quayTiles(s,0,plannedQuays(plan))){
     const b=frame.tileBoundsDisplay(i,j), compounds=compoundsFor(s,b)
     const proxy=emit(s,b,false,compounds), detail=emit(s,b,true,compounds)
     const proxyTris=triCount(proxy), fullTris=triCount(detail)
@@ -202,7 +207,7 @@ for(const seed of seeds){
       const [x,,z]=dock
       const [u,v]=frame.pointToSurvey(b.cx+toQ(x),b.cz+toQ(z)).map(fromQ)
       assert.ok(Math.abs(u-plan.bridgeU)>11.9,'A dock crowds the bridge abutment')
-      banks.add(Math.sign(v-valleyAxisV(root,0,u)))
+      banks.add(Math.sign(v-channelAxisV(root,0,u)))
       if(Math.abs(u-plan.bridgeU)<34)central=true
       if(!walked){
         testWalking(s,i,j,dock)

@@ -46,7 +46,9 @@ export function townPlan(root,k,j){
   const bank=pick(node,[48,49],'bank')
   const back=120+pick(node,[81,82,83,84],'rear')
   const school=back+pick(node,[61,64,67],'school')
-  const offsets=small?(unit(node,'expansion')<.5?[bank,120]:[bank,120,back]):[bank,120,back,school]
+  // Even a compact market needs a through street at the trading crossroads.
+  // Its rear lane can stop one block either side of that junction.
+  const offsets=small?[bank,120,back]:[bank,120,back,school]
   if(!small&&(mill||civic||(!wharf&&unit(node,'annex')<.65)))offsets.push(Math.min(324,school+pick(node,[62,66,69],'edge')))
 
   // Adjacent neighbourhoods share some through streets. Shorter streets end in
@@ -55,6 +57,7 @@ export function townPlan(root,k,j){
   for(let i=0;i<offsets.length-1;i++){
     let first=0,last=stations.length-1
     if(i===0&&!wharf){first=mill?1:pick(node,[0,1],'dock')}
+    if(small&&i===1&&unit(node,'expansion')<.5)first=center-1
     if(i===2){if(!mill)first=pick(node,[0,1],'outer');if(mill)last--}
     if(i===3){first=mill?0:pick(node,[1,2],'extension');last-=civic?0:1}
     first=Math.min(center-1,first)

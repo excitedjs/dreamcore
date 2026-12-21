@@ -380,7 +380,8 @@ function checkRegionalAlignment(){
     assert.ok(Math.abs(a.v+(b.v-a.v)*t-c.v)<.1,'streamed EW centerline differs from alignment')
   }
   const c=bestOffset,route=[]
-  for(let u=c.u-12;u<=c.u+12;u+=1)route.push([u,streetV(c.root,c.j,u)])
+  // Walk farther than one tile, independent of the actual bend position.
+  for(let u=c.u-TILE_SIZE;u<=c.u+TILE_SIZE;u+=1)route.push([u,streetV(c.root,c.j,u)])
   walkRoute(c.survey,route,null,{checkSidewalk:false})
 }
 

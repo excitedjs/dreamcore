@@ -12,6 +12,9 @@ import {townPlan} from './plan.js'
 import {compoundsInBounds,padContains} from './zoning.js'
 import {lamp,pole,bench,tuft} from '../props.js'
 import {busStop} from '../districts/street-furniture.js'
+import {shopLayout,thresholdDepth} from '../districts/highstreet.js'
+import {buildCompoundSpec} from './programs/spec.js'
+import {commerceShopLayouts} from './programs/commerce.js'
 import {BASIN_PITCH} from './limits.js'
 
 const P=BASIN_PITCH
@@ -44,6 +47,15 @@ function v3TrafficLight(){
       box(2.55,4.38+dy+0.11,faceS*0.24,0.26,0.03,0.14,housing,M.iron)
     }
     light(2.55,4.06,faceS*0.32,0.42,1)
+  }
+  // Cross-street traffic sees the two end faces of the same housing. Keep
+  // the cross phase red while the main-street faces display green.
+  for(const faceS of [-1,1]){
+    for(const [dy,col,glow] of [[0.32,0xe04431,3.2],[0,0x7a5c14,0],[-0.32,0x1d5a2b,0]]){
+      box(2.55+faceS*0.22,4.38+dy,0,0.04,0.22,0.22,col,M.plain,glow>0?FX.lamp:0,glow)
+      box(2.55+faceS*0.28,4.38+dy+0.11,0,0.14,0.03,0.26,housing,M.iron)
+    }
+    light(2.55+faceS*0.32,4.70,0,0.42,1)
   }
 }
 
@@ -196,6 +208,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     return {lx:fromQ(dxQ-cx),lz:fromQ(dzQ-cz)}
   }
   const ownsPt=(u,v)=>tilePoint(u,v,true)
+  const shopDoors=new WeakMap()
 
   // Check whether a sidewalk coordinate (u, v) falls inside ANY compound entrance / landmark sightline corridor!
   const blocksSightlineIn=(u,v,list)=>{
@@ -205,6 +218,22 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       const du=u-c.su,dv=v-c.sv
       const along=du*fv-dv*fu, forward=du*fu+dv*fv
       if(Math.abs(along)<5.2&&Math.abs(forward-(c.d*0.5+4.2))<6.8)return true
+      // A commercial compound can contain several independently positioned
+      // storefronts; its central gate corridor alone misses the outer doors.
+      if(c.kind==='commerce'&&c.node&&Math.abs(along)<c.w*.5+2&&forward>c.d*.5-4&&forward<c.d*.5+11){
+        let doors=shopDoors.get(c)
+        if(!doors){
+          doors=commerceShopLayouts(c,buildCompoundSpec(c)).layouts.map(({sh,sx,sz,syaw})=>{
+            const {centre,door}=shopLayout({...sh,family:sh.family%5})
+            return {sx,sz,cos:Math.cos(syaw),sin:Math.sin(syaw),centre,door}
+          })
+          shopDoors.set(c,doors)
+        }
+        for(const {sx,sz,cos,sin,centre,door} of doors){
+          const x=cos*(along-sx)-sin*(forward-sz),z=sin*(along-sx)+cos*(forward-sz)
+          if(Math.abs(x-centre)<door*.5+.46&&z>thresholdDepth&&z<thresholdDepth+8)return true
+        }
+      }
     }
     return false
   }
@@ -477,8 +506,12 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
           if(full)flat(0,0,0,w,d/3+0.01,0xd4d0bb,M.paint)
           else{
-            const top=finishedHeightAt(root,pu+ef.tx*d/2,pv+ef.tz*d/2)+0.025-y
-            const bottom=finishedHeightAt(root,pu-ef.tx*d/2,pv-ef.tz*d/2)+0.025-y
+            const a=ewFrame(rowJ,u+d/2,offsetV),b=ewFrame(rowJ,u-d/2,offsetV)
+            const high=finishedHeightAt(root,a.u+a.nx*normalOffset,a.v+a.nv*normalOffset)+0.025-y
+            const low=finishedHeightAt(root,b.u+b.nx*normalOffset,b.v+b.nv*normalOffset)+0.025-y
+            // Match the full mark at its actual centre while retaining the
+            // sampled end-to-end grade, even on a curved vertical profile.
+            const top=(high-low)/2,bottom=-top
             quad([-w/2,top,d/2],[w/2,top,d/2],[w/2,bottom,-d/2],[-w/2,bottom,-d/2],0xd4d0bb,M.paint)
           }
         })
@@ -580,8 +613,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
               local(o.lx,y,o.lz,Math.atan2(tx,tz),()=>{
                 if(full)flat(0,0,0,0.38,0.71,0xd4d0bb,M.paint)
                 else{
-                  const top=finishedHeightAt(root,pu+approach.tx*1.05,pv+approach.tz*1.05)+0.025-y
-                  const bottom=finishedHeightAt(root,pu-approach.tx*1.05,pv-approach.tz*1.05)+0.025-y
+                  const a=approachRib.pts&&crossFrame(approachRib,approach.v+approach.tz*1.05)
+                  const b=approachRib.pts&&crossFrame(approachRib,approach.v-approach.tz*1.05)
+                  const high=finishedHeightAt(root,a?a.u+a.nx*i*.55:pu+approach.tx*1.05,a?a.v+a.nv*i*.55:pv+approach.tz*1.05)+0.025-y
+                  const low=finishedHeightAt(root,b?b.u+b.nx*i*.55:pu-approach.tx*1.05,b?b.v+b.nv*i*.55:pv-approach.tz*1.05)+0.025-y
+                  const top=(high-low)/2,bottom=-top
                   quad([-0.19,top,1.05],[0.19,top,1.05],[0.19,bottom,-1.05],[-0.19,bottom,-1.05],0xd4d0bb,M.paint)
                 }
               })

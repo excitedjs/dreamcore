@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import {begin,finish,FX,stride} from '../../src/world/geometry.js'
 import {streetV} from '../../src/world/v3/alignment.js'
+import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {createSurvey} from '../../src/world/v3/county.js'
 import {createFarmland} from '../../src/world/v3/farmland.js'
 import {fromQ,toQ} from '../../src/world/v3/frame.js'
@@ -9,9 +10,9 @@ import {roadAt,roadRibbonsInBounds} from '../../src/world/v3/roads.js'
 import {passStation} from '../../src/world/v3/pass.js'
 import {world} from '../../src/world/v3/seed.js'
 import {nextCounty,passOpen,settlementRank} from '../../src/world/v3/settlements.js'
-import {siteU} from '../../src/world/v3/sites.js'
+import {AXIS_REACH,siteU} from '../../src/world/v3/sites.js'
 import {heightAt,slopeAt} from '../../src/world/v3/terrain.js'
-import {departureU,gapSaddleU,valleyAxisV} from '../../src/world/v3/watershed.js'
+import {channelAxisV,departureU,floodplainStream,gapSaddleU,valleyAxisV,watershedAt} from '../../src/world/v3/watershed.js'
 import {compoundsInBounds,isUrbanPavedAt} from '../../src/world/v3/zoning.js'
 
 const tileAt=(frame,u,v)=>frame.tileOfDisplay(...frame.pointToDisplay(toQ(u),toQ(v)))
@@ -76,11 +77,15 @@ function checkGeometry(meshes,tris,bounds){
   return {water,roots}
 }
 
-function waterSeam(meshes,bounds,axis,at){
+function waterSeam(meshes,bounds,axis,at,color){
   const seam=new Set()
   for(const {data} of meshes){
     for(let k=0;k<data.length;k+=stride){
       if(data[k+12]!==FX.pool)continue
+      if(color!==undefined){
+        const rgb=(Math.round(data[k+8]*255)<<16)|(Math.round(data[k+9]*255)<<8)|Math.round(data[k+10]*255)
+        if(rgb!==color)continue
+      }
       const x=bounds.cx+data[k]*1024, z=bounds.cz+data[k+2]*1024
       const normal=axis==='x'?x:z, tangent=axis==='x'?z:x
       if(Math.abs(normal-at)<.01)seam.add(`${Math.round(tangent)}/${toQ(data[k+1])}`)
@@ -95,7 +100,7 @@ function onShoulder(road){
 
 function checkRoadCorridors(survey){
   const {root,frame}=survey
-  const {ribbons}=roadRibbonsInBounds(root,-60,830,-270,295)
+  const {ribbons}=roadRibbonsInBounds(root,-60,830,-AXIS_REACH-270,AXIS_REACH+295)
   const checked=new Map()
   let probes=0, curvedEW=0, curvedNS=0
   for(const ribbon of ribbons){
@@ -274,11 +279,93 @@ function checkClosedPasses(root){
   return checks
 }
 
+function checkStreamSetbacks(survey){
+  const {root,frame}=survey
+  const stream=[[0,0],[-1,-1],[0,1],[0,-1],[2,-1],[1,2]]
+    .map(([k,row])=>floodplainStream(root,k,row)).find(Boolean)
+  if(!stream)return {excluded:0,retained:0,probes:0,seams:0,blades:0}
+  const tiles=new Map()
+  let excluded=0, retained=0, probes=0, seams=0, blades=0
+  for(let segment=1;segment<stream.length-2;segment++){
+    const a=stream[segment],b=stream[segment+1],span=Math.hypot(b.u-a.u,b.v-a.v)
+    const nx=-(b.v-a.v)/span, nz=(b.u-a.u)/span
+    const u=(a.u+b.u)*.5, v=(a.v+b.v)*.5, halfW=(a.halfW+b.halfW)*.5
+    for(const d of [0,halfW+2,-halfW-2,29,-29,42,-42]){
+      const x=u+nx*d,z=v+nz*d
+      const [i,j]=tileAt(frame,x,z), key=`${i}/${j}`
+      if(!tiles.has(key)){
+        const bounds=frame.tileBoundsDisplay(i,j), compounds=tileCompounds(survey,bounds)
+        tiles.set(key,{i,j,bounds,compounds,farm:createFarmland(survey,bounds,compounds,false),proxy:[]})
+      }
+      const {farm}=tiles.get(key)
+      if(watershedAt(root,x,z).streamBank<=2.95){
+        assert.equal(farm.styleAt(x,z),null,'Crop paint enters the seasonal stream setback')
+        assert.equal(farm.plantedAt(x,z),false,'A crop root enters the seasonal stream setback')
+        excluded++
+      }else if(farm.styleAt(x,z))retained++
+    }
+  }
+
+  let full=false
+  for(const tile of tiles.values()){
+    const {bounds,compounds,farm}=tile, tris=ground(bounds)
+    const proxy=render(farm,tris)
+    tile.proxy=proxy
+    const mesh=!full&&count(proxy)>30?render(createFarmland(survey,bounds,compounds,true),tris):proxy
+    full||=mesh!==proxy
+    const clear=(x,z)=>{
+      const [u,v]=frame.pointToSurvey(bounds.cx+toQ(x),bounds.cz+toQ(z)).map(fromQ)
+      assert.ok(watershedAt(root,u,v).streamBank>=3-.01,`Farm geometry enters a seasonal stream at (${u},${v})`)
+      probes++
+    }
+    for(const {data,index} of mesh){
+      for(let k=0;k<data.length;k+=stride){
+        clear(data[k],data[k+2])
+        if(data[k+12]===FX.blade)blades++
+      }
+      for(let k=0;k<index.length;k+=3){
+        const a=index[k]*stride,b=index[k+1]*stride,c=index[k+2]*stride
+        clear((data[a]+data[b]+data[c])/3,(data[a+2]+data[b+2]+data[c+2])/3)
+      }
+    }
+  }
+  for(const a of tiles.values())for(const [di,dj,axis] of [[1,0,'x'],[0,1,'z']]){
+    const b=tiles.get(`${a.i+di}/${a.j+dj}`)
+    if(!b)continue
+    const at=a.bounds[axis+'1']
+    const lo=waterSeam(a.proxy,a.bounds,axis,at),hi=waterSeam(b.proxy,b.bounds,axis,at)
+    if(lo.length&&hi.length){assert.deepEqual(lo,hi);seams++}
+  }
+  return {excluded,retained,probes,seams,blades}
+}
+
+function checkTributaryFringe(survey){
+  // The level shoulder west of this stream head exposes a canal crossing the
+  // original cultivated fringe. Both independently compiled tiles must reach it.
+  const {root,frame}=survey
+  const stream=floodplainStream(root,0,-1)
+  assert.ok(stream)
+  const [a,b]=stream.slice(-2)
+  const u=(a.u+b.u)*.5, v=(a.v+b.v)*.5
+  const left=tileAt(frame,u-32,v), right=tileAt(frame,u-12,v)
+  assert.equal(Math.abs(left[0]-right[0])+Math.abs(left[1]-right[1]),1)
+  const axis=left[0]===right[0]?'z':'x'
+  const [lo,hi]=[left,right].sort((a,b)=>a[0]-b[0]||a[1]-b[1])
+  const at=frame.tileBoundsDisplay(...lo)[axis+'1']
+  const edges=[lo,hi].map(([i,j])=>{
+    const {tile:{meshes}}=compileV3Tile(survey,i,j,false)
+    return waterSeam(meshes,frame.tileBoundsDisplay(i,j),axis,at,0x526b60)
+  })
+  assert.ok(edges[0].length>=2,'Canal should reach the shared fringe edge')
+  assert.deepEqual(edges[0],edges[1],'Canal must meet the same fringe on both tiles')
+}
+
 const SEEDS=[0,5,42,731,1998,2025,0xffffffff]
 let peakProxy=0, peakFull=0, checkedSeams=0, totalWater=0, totalRoots=0, sampledCoverage=0
 let roadProbes=0, curvedEW=0, curvedNS=0, geometryRoadProbes=0
 let regionalPlots=0, regionalWater=0,displacedPlots=0
 let ruralSamples=0,ruralPlots=0,ruralAreas=0,ruralWater=0,closedPasses=0
+let streamExcluded=0,streamRetained=0,streamProbes=0,streamSeams=0,streamBlades=0
 for(const seed of SEEDS){
   const root=world(seed), survey=createSurvey(seed,root), {frame}=survey
   const samples=[]
@@ -350,11 +437,11 @@ for(const seed of SEEDS){
   const padSite=[[556,91],[556,166],[596,91],[666,196],[546,204]].map(([u,offset])=>{
     const axis=valleyAxisV(root,0,u), v=axis+offset
     const bounds=frame.tileBoundsDisplay(...tileAt(frame,u,v))
-    return {u,v,axis,bounds,clear:createFarmland(survey,bounds,[],false)}
+    return {u,v,bounds,clear:createFarmland(survey,bounds,[],false)}
   }).find(({u,v,clear})=>clear.styleAt(u,v)&&clear.styleAt(u,v+11)&&clear.styleAt(u+11,v)
     &&clear.styleAt(u+12*faceV,v-12*faceU)&&clear.styleAt(u+8*faceU,v+8*faceV))
   assert.ok(padSite,`Expected a clear field for the compound exclusion test (${seed})`)
-  const {u,v,axis,bounds,clear}=padSite
+  const {u,v,bounds,clear}=padSite
   const pad={su:u,sv:v,w:24,d:21,faceU,faceV}
   const blocked=createFarmland(survey,bounds,[pad],false)
   assert.ok(clear.styleAt(u,v),`Expected a field for the compound exclusion test (${seed})`)
@@ -370,7 +457,10 @@ for(const seed of SEEDS){
   const diagonal=createFarmland(survey,bounds,[{su:u,sv:v,w:28,d:5,faceU,faceV}],false)
   assert.equal(diagonal.styleAt(u+12*faceV,v-12*faceU),null,'Diagonal frontage needs a rotated exclusion')
   assert.deepEqual(diagonal.styleAt(u+8*faceU,v+8*faceV),clear.styleAt(u+8*faceU,v+8*faceV),'Outside the diagonal depth')
-  assert.equal(clear.styleAt(u,axis),null,'River water must remain visible')
+  const channel=channelAxisV(root,0,u)
+  const riverBounds=frame.tileBoundsDisplay(...tileAt(frame,u,channel))
+  assert.ok(heightAt(root,u,channel).wet)
+  assert.equal(createFarmland(survey,riverBounds,[],false).styleAt(u,channel),null,'River water must remain visible')
   assert.equal(clear.styleAt(u,v,{grad12:.3}),null,'Steep slopes cannot receive field material')
   const homeBounds=frame.tileBoundsDisplay(0,0)
   const seat=createFarmland(survey,homeBounds,[],false)
@@ -384,6 +474,10 @@ for(const seed of SEEDS){
   const rural=checkVillagePlots(survey)
   ruralSamples+=rural.samples; ruralPlots+=rural.plots; ruralAreas+=rural.areas; ruralWater+=rural.water
   closedPasses+=checkClosedPasses(root)
+  const stream=checkStreamSetbacks(survey)
+  streamExcluded+=stream.excluded; streamRetained+=stream.retained; streamProbes+=stream.probes
+  streamSeams+=stream.seams; streamBlades+=stream.blades
+  if(seed===2025)checkTributaryFringe(survey)
 }
 
 assert.ok(checkedSeams>=15,`Only ${checkedSeams} shared ditch edges detected`)
@@ -396,7 +490,10 @@ assert.ok(regionalPlots>=12&&regionalWater>=40,`Only ${regionalPlots} regional p
 assert.ok(displacedPlots>=3,`Only ${displacedPlots} field tiles beyond their nominal row`)
 assert.ok(ruralAreas>=10&&ruralPlots>=ruralSamples*.65&&ruralWater>=100,`Village coverage: ${ruralPlots}/${ruralSamples} plots, ${ruralAreas} villages, ${ruralWater} canal vertices`)
 assert.ok(closedPasses>=7,`Only ${closedPasses} closed pass sites checked`)
+assert.ok(streamExcluded>=20&&streamRetained>=10&&streamProbes>=500&&streamSeams>=1&&streamBlades>0,
+  `Seasonal stream coverage: ${streamExcluded} excluded, ${streamRetained} retained, ${streamProbes} mesh probes, ${streamSeams} seams, ${streamBlades} blade vertices`)
 console.log(`v3 farmland PASS — ${sampledCoverage}/${totalSamples} field samples, ${checkedSeams} shared canal edges, ${totalWater} water vertices, ${totalRoots} rooted blades, layer peak ${peakProxy} proxy / ${peakFull} full triangles`)
 console.log(`v3 farmland road clearance PASS — ${roadProbes} roadway/shoulder probes, ${geometryRoadProbes} mesh probes, ${curvedEW} shifted EW and ${curvedNS} shifted NS stations`)
 console.log(`v3 regional farmland PASS — ${regionalPlots} field tiles and ${regionalWater} canal vertices beyond the old valley cutoff, ${displacedPlots} tiles beyond their nominal row`)
 console.log(`v3 village farmland PASS — ${ruralPlots}/${ruralSamples} samples across ${ruralAreas} villages, ${ruralWater} canal vertices, ${closedPasses} closed pass sites`)
+console.log(`v3 seasonal stream setback PASS — ${streamExcluded} protected sites, ${streamRetained} adjacent field samples, ${streamProbes} mesh probes, ${streamSeams} canal seams`)

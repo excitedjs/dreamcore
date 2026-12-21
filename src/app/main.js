@@ -1,5 +1,5 @@
 import {shoreDistance} from '../world/districts/lakeshore.js'
-import {drawAtlas} from './atlas.js'
+import {drawAtlas,v3MapFill} from './atlas.js'
 import {riverProfile} from '../world/districts/river-belt.js'
 import {graphics,View} from '../render/renderer.js'
 import {TownStream} from './town-stream.js'
@@ -340,9 +340,7 @@ function drawMap(){
       ?[item.width,item.depth]:mapFootprint(item)
     if(!size)continue
     const [width,height]=size
-    const kind=stream?.gen==='v3'?item.kind:null
-    const kindFill={estate:'#bd9576',hamlet:'#b6a37e',commerce:'#ac7957',market:'#b9603c',factory:'#9e7e71',park:'#7d9b5e'}
-    const fill=kindFill[kind]??(type==='house'?'#bd9576':type==='marketStall'||type==='marketTent'?'#b9603c':
+    const fill=(stream?.gen==='v3'?v3MapFill(item):null)??(type==='house'?'#bd9576':type==='marketStall'||type==='marketTent'?'#b9603c':
       type==='textileMill'?'#9e7e71':type==='parkPavilion'?'#9f4b3c':
       type==='flowerBed'?'#7d9b5e':type==='pingPongTable'?'#8a9690':
       type==='hospital'?'#d8d8cc':type==='cinema'?'#a84b3e':

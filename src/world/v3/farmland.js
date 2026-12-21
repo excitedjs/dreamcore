@@ -6,13 +6,14 @@ import {roadAt} from './roads.js'
 import {child,unit} from './seed.js'
 import {AXIS_REACH,valleyRow} from './sites.js'
 import {heightAt,slopeAt} from './terrain.js'
-import {valleyAxisV} from './watershed.js'
+import {valleyAxisV,watershedAt} from './watershed.js'
 import {isUrbanPavedAt,padContains} from './zoning.js'
 
 const CONTOURS=[33,57,91,141,168,196,224,254,282,309]
 const CANAL_CONTOURS=new Set([2,4,6])
 const PLOT_PITCH=49
 const MAX_GRADE=.12
+const STREAM_SETBACK=3
 const NORTH_FRINGE=219, SOUTH_FRINGE=267, FRINGE_SWAY=24
 const TAU=2*Math.PI
 const EMPTY={styleAt:()=>null,plantedAt:()=>false,emit:()=>{}}
@@ -110,36 +111,37 @@ export function createFarmland(survey,bounds,compounds,full){
   if(vLo>nominalV+AXIS_REACH+SOUTH_FRINGE+FRINGE_SWAY||vHi<nominalV-AXIS_REACH-NORTH_FRINGE-FRINGE_SWAY)return EMPTY
 
   const phases=new Map(), plots=new Map(), cuts=new Map()
-  const roadSamples=new Map(), roadCells=new Map()
+  const blockedSamples=new Map(), clearCells=new Map()
 
   // The same ground cell controls terrain paint, the draped strips and rice roots.
-  // Probe the shoulders on a 1.5 m lattice with an apron for grid corners and
-  // leaves overhanging the cell. Road enquiries stay keyed in global display ticks.
-  function clearOfRoad(x,z){
+  // Sample road shoulders and seasonal banks on a 1.5 m lattice with an apron
+  // for grid corners and leaves overhanging the cell.
+  function clearOfRoadAndStream(x,z){
     const key=`${x}/${z}`
-    if(roadCells.has(key))return roadCells.get(key)
+    if(clearCells.has(key))return clearCells.get(key)
     const step=CELL_TICKS/2
     for(let j=-1;j<=3;j++)for(let i=-1;i<=3;i++){
       const sampleX=x+i*step, sampleZ=z+j*step, sampleKey=`${sampleX}/${sampleZ}`
-      if(!roadSamples.has(sampleKey)){
+      if(!blockedSamples.has(sampleKey)){
         const [u,v]=frame.pointToSurvey(sampleX,sampleZ).map(fromQ)
         const rd=roadAt(root,u,v)
-        roadSamples.set(sampleKey,rd.kind!=='none'&&rd.dist<=Math.max(rd.shoulderW,rd.halfW+1.6))
+        const road=rd.kind!=='none'&&rd.dist<=Math.max(rd.shoulderW,rd.halfW+1.6)
+        blockedSamples.set(sampleKey,road||watershedAt(root,u,v).streamBank<=STREAM_SETBACK)
       }
-      if(roadSamples.get(sampleKey)){
-        roadCells.set(key,false)
+      if(blockedSamples.get(sampleKey)){
+        clearCells.set(key,false)
         return false
       }
     }
-    roadCells.set(key,true)
+    clearCells.set(key,true)
     return true
   }
 
   // A vertex on a blocked cell belongs to the setback even when its own
   // triangle is clear. Both incident tiles then cut a shared edge identically.
-  function clearRoadVertex(x,z){
-    return clearOfRoad(x-CELL_TICKS,z-CELL_TICKS)&&clearOfRoad(x-CELL_TICKS,z)
-      &&clearOfRoad(x,z-CELL_TICKS)&&clearOfRoad(x,z)
+  function clearVertex(x,z){
+    return clearOfRoadAndStream(x-CELL_TICKS,z-CELL_TICKS)&&clearOfRoadAndStream(x-CELL_TICKS,z)
+      &&clearOfRoadAndStream(x,z-CELL_TICKS)&&clearOfRoadAndStream(x,z)
   }
 
   const phaseFor=(row,side)=>{
@@ -213,11 +215,14 @@ export function createFarmland(survey,bounds,compounds,full){
     return null
   }
 
-  function eligible(p,base){
-    const {u,v,d,side,phase}=p
-    // Taper the outer cultivated edge into the foothill scrub.
+  function fringeClearance({u,d,side,phase}){
     const outer=side<0?NORTH_FRINGE:SOUTH_FRINGE
-    if(d<29||d>outer+13*Math.sin(u/59+phase[1])+11*Math.sin(u/116+phase[0])||base?.grad12>MAX_GRADE)return false
+    return outer+13*Math.sin(u/59+phase[1])+11*Math.sin(u/116+phase[0])-d
+  }
+
+  function eligible(p,base){
+    const {u,v,d}=p
+    if(d<29||base?.grad12>MAX_GRADE)return false
     const h=heightAt(root,u,v)
     if(h.wet||h.bedY<h.stageY+.74||h.ws.channelD<h.ws.halfW+20)return false
     if(isUrbanPavedAt(root,u,v))return false
@@ -227,9 +232,9 @@ export function createFarmland(survey,bounds,compounds,full){
 
   function query(u,v,base){
     const p=coordinates(u,v)
-    if(!eligible(p,base))return null
+    if(fringeClearance(p)<0||!eligible(p,base))return null
     const [x,z]=frame.pointToDisplay(toQ(u),toQ(v))
-    if(!clearOfRoad(Math.floor(x/CELL_TICKS)*CELL_TICKS,Math.floor(z/CELL_TICKS)*CELL_TICKS))return null
+    if(!clearOfRoadAndStream(Math.floor(x/CELL_TICKS)*CELL_TICKS,Math.floor(z/CELL_TICKS)*CELL_TICKS))return null
     const area=parcel(p)
     return area?{...area,p}:null
   }
@@ -249,25 +254,30 @@ export function createFarmland(survey,bounds,compounds,full){
       if(!samples.has(key)){
         const [uQ,vQ]=frame.pointToSurvey(xQ,zQ)
         const p=coordinates(fromQ(uQ),fromQ(vQ))
-        samples.set(key,{p,ok:eligible(p)})
+        samples.set(key,{p,fringe:fringeClearance(p)})
       }
       return samples.get(key)
     }
 
     for(const tri of groundTriangles){
       const verts=tri.map(([x,,z])=>vertex(x,z))
-      if(verts.some(s=>!s.ok))continue
       const samples=verts.map(s=>s.p)
       const {row,side,phase}=samples[0]
       if(samples.some(p=>p.row!==row||p.side!==side))continue
+      const fringe=verts.map(s=>s.fringe)
+      if(fringe.every(d=>d<0))continue
+      if(verts.some(s=>!(s.ok??=eligible(s.p))))continue
       const centre=coordinates(samples.reduce((s,p)=>s+p.u/3,0),samples.reduce((s,p)=>s+p.v/3,0))
       if(!eligible(centre))continue
       const ix=Math.floor((Math.min(...tri.map(p=>p[0]))-x0)/CELL_TICKS)
       const iz=Math.floor((Math.min(...tri.map(p=>p[2]))-z0)/CELL_TICKS)
-      if(!clearOfRoad(x0+ix*CELL_TICKS,z0+iz*CELL_TICKS))continue
+      if(!clearOfRoadAndStream(x0+ix*CELL_TICKS,z0+iz*CELL_TICKS))continue
       const poly=tri.map(([x,y,z],i)=>[fromQ(x-cx),fromQ(y),fromQ(z-cz),+(i===1),+(i===2)])
-      const roadValues=tri.map(([x,,z])=>clearRoadVertex(x,z)?1:-1)
-      const visible=roadValues.every(d=>d>0)?poly:clip(poly,roadValues,0)
+      const setbacks=tri.map(([x,,z])=>clearVertex(x,z)?1:-1)
+      let visible=setbacks.every(d=>d>0)?poly:clip(poly,setbacks,0)
+      // Clip through the wavering cultivated fringe on the shared ground edge,
+      // even where a tributary opens more level ground around its upper reach.
+      if(fringe.some(d=>d<0))visible=clip(visible,fringe,0)
       if(visible.length<3)continue
       const [a,b,c]=poly
       const det=(b[0]-a[0])*(c[2]-a[2])-(c[0]-a[0])*(b[2]-a[2])
@@ -299,7 +309,7 @@ export function createFarmland(survey,bounds,compounds,full){
 
       const key=ix+':'+iz
       if(!byCell.has(key))byCell.set(key,[])
-      byCell.get(key).push({poly,det,gx,gz,roadValues})
+      byCell.get(key).push({poly,det,gx,gz,setbacks})
       for(const point of [...samples,centre]){
         const area=parcel(point)
         if(!area)continue
@@ -325,6 +335,7 @@ export function createFarmland(survey,bounds,compounds,full){
           const u=plot.u+crop.along*(i+(j%2)*.13+jitter*.27)
           const r=crop.across*(j+(wear-.5)*.27)
           const d=r+contour(u,band,phase)+plot.slant*(u-plot.u)
+          if(fringeClearance({u,d,side,phase})<0)continue
           const v=valleyAxisV(root,row,u)+side*d
           const [xQ,zQ]=frame.pointToDisplay(toQ(u),toQ(v))
           if(xQ<x0||xQ>=x1||zQ<z0||zQ>=z1)continue
@@ -335,7 +346,7 @@ export function createFarmland(survey,bounds,compounds,full){
           if(d-area.lo<margin(u,band,phase)+.26||area.hi-d<margin(u,band+1,phase)+.26)continue
           if(u-area.cutLo<1.08||area.cutHi-u<1.08)continue
           const x=fromQ(xQ-cx), z=fromQ(zQ-cz)
-          for(const {poly:[a,b,c],det,gx,gz,roadValues:[r0,r1,r2]} of cell){
+          for(const {poly:[a,b,c],det,gx,gz,setbacks:[r0,r1,r2]} of cell){
             const dx=x-a[0], dz=z-a[2]
             const s=(dx*(c[2]-a[2])-dz*(c[0]-a[0]))/det
             const t=((b[0]-a[0])*dz-(b[2]-a[2])*dx)/det

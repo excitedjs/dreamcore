@@ -123,18 +123,23 @@ function snapToTileGrid(q){
 // of their intersection. Independent rounding there creates a one-tick
 // step on a very short edge. Evaluate all such cuts at the common corner
 // using the original station lines, independent of the clipping tile.
-function snapPassCornerHeights(pts,a,b,c,d){
+function snapPassHeights(pts,a,b,c,d){
   if(a[1]===c[1])return
   const reach=64 // ticks, 6.25 cm
   for(const p of pts){
-    const x=Math.round(p[0]/TILE_TICKS)*TILE_TICKS
-    const z=Math.round(p[2]/TILE_TICKS)*TILE_TICKS
-    if(Math.abs(p[0]-x)>reach||Math.abs(p[2]-z)>reach)continue
+    // A clipping edge can skim a station at any point on a tile
+    // side. Keep the same station height for cuts within one tick of
+    // rise, using a tile-independent distance to its transverse line.
+    const px=Math.round(p[0]/TILE_TICKS)*TILE_TICKS
+    const pz=Math.round(p[2]/TILE_TICKS)*TILE_TICKS
+    const corner=Math.abs(p[0]-px)<=reach&&Math.abs(p[2]-pz)<=reach
+    const x=corner?px:p[0],z=corner?pz:p[2]
     const distance=(l,r)=>{
       const dx=r[0]-l[0], dz=r[2]-l[2]
       return Math.abs(dx*(z-l[2])-dz*(x-l[0]))/Math.hypot(dx,dz)
     }
     const start=distance(a,b), end=distance(c,d)
+    if(!corner&&start>reach&&end>reach)continue
     // A cut shared between consecutive quads must keep the station Y.
     p[1]=start<=reach?a[1]:end<=reach?c[1]:
       a[1]+Math.round((c[1]-a[1])*start/(start+end))
@@ -208,16 +213,46 @@ function terrainCellStyle(role,base,urbanPaved=false){
   return {col,mat,fx:0}
 }
 
-// Organic 3D polyhedral limestone/granite rock crag (never rectangular bunkers!).
-function rockCrag(cx,cy,cz,rx,ry,rz,col,rFn,sides=6){
-  const apex=[cx+rFn(-rx*.26,rx*.26),cy+ry*rFn(.9,1.15),cz+rFn(-rz*.26,rz*.26)]
+// Read the actual checkerboard terrain triangles. A rock can span a tile
+// edge, so reconstruct and cache the adjoining lattice vertices as needed.
+function rockGroundSampler(root,frame,grid,x0,z0){
+  const stride=GRID_N+1,adjacent=new Map()
+  const vertex=(gx,gz)=>{
+    if(gx>=0&&gx<=GRID_N&&gz>=0&&gz<=GRID_N)return grid[gz*stride+gx].yQ
+    const key=gx+','+gz
+    const cached=adjacent.get(key)
+    if(cached!==undefined)return cached
+    const [uQ,vQ]=frame.pointToSurvey(x0+gx*STEP_Q,z0+gz*STEP_Q)
+    const u=fromQ(uQ),v=fromQ(vQ),h=heightAt(root,u,v),road=roadAt(root,u,v)
+    const bed=underBridgeClearY(root,u,v,h.bedY,h.ws)
+    const y=toQ(road.kind!=='none'&&road.kind!=='bridge'&&road.blendT>0
+      ?mix(bed,road.roadY-.015,road.blendT):bed)
+    adjacent.set(key,y)
+    return y
+  }
+  return (localX,localZ)=>{
+    const x=localX/3+GRID_N/2,z=localZ/3+GRID_N/2
+    const gx=Math.floor(x),gz=Math.floor(z),u=x-gx,v=z-gz
+    const a=vertex(gx,gz),b=vertex(gx+1,gz),c=vertex(gx,gz+1),d=vertex(gx+1,gz+1)
+    // Tile width is an even number of cells, so parity continues at seams.
+    if((gx+gz)&1)return fromQ(u>=v?a+(b-a)*u+(d-b)*v:a+(d-c)*u+(c-a)*v)
+    return fromQ(u+v<=1?a+(b-a)*u+(c-a)*v:d+(c-d)*(1-u)+(b-d)*(1-v))
+  }
+}
+
+// An outcrop leans out of the slope. Its entire lower rim is sunk through
+// the terrain triangles, including grid and diagonal crossings between its
+// vertices, so steep or concave ground cannot expose a floating underside.
+function rockCrag(cx,cy,cz,rx,ry,rz,col,rFn,tilt,embed,sides=6){
+  const apex=tilt(cx+rFn(-rx*.26,rx*.26),cy+ry*rFn(.9,1.15),cz+rFn(-rz*.26,rz*.26))
   const mid=[], base=[]
   for(let k=0;k<sides;k++){
     const a=k*TAU/sides+rFn(-.2,.2), rad=rFn(.76,1.2)
     const ca=Math.cos(a), sa=Math.sin(a)
-    mid.push([cx+ca*rx*rad*.76,cy+ry*rFn(.45,.7),cz+sa*rz*rad*.76])
-    base.push([cx+ca*rx*rad*1.12,cy-ry*.3,cz+sa*rz*rad*1.12])
+    mid.push(tilt(cx+ca*rx*rad*.76,cy+ry*rFn(.45,.7),cz+sa*rz*rad*.76))
+    base.push(tilt(cx+ca*rx*rad*1.12,cy-ry*.3,cz+sa*rz*rad*1.12))
   }
+  embed(base)
   for(let k=0;k<sides;k++){
     const n=(k+1)%sides
     const cTop=vary(col,rFn(.92,1.08)), cSide=vary(col,rFn(.76,.95))
@@ -227,18 +262,51 @@ function rockCrag(cx,cy,cz,rx,ry,rz,col,rFn,sides=6){
   }
 }
 
-function emitRockOutcrop(lx,y,lz,rk,proxy){
+function emitRockOutcrop(rk,proxy,ground){
+  const {lx,lz,yaw,size:s}=rk
   const pal=ROCK_COLORS[rk.rock]??ROCK_COLORS.limestone
-  const s=rk.size
-  seeded(rk.seed,()=>local(lx,y,lz,rk.yaw,()=>{
+  const c=Math.cos(yaw),d=Math.sin(yaw)
+  const worldPoint=([x,y,z])=>[lx+c*x+d*z,y,lz+c*z-d*x]
+  const y=ground(lx,lz)-.14
+  const at=(x,z)=>ground(lx+c*x+d*z,lz+c*z-d*x)
+  const sx=(at(1.2,0)-at(-1.2,0))/2.4,sz=(at(0,1.2)-at(0,-1.2))/2.4
+  const scale=1/Math.hypot(sx,1.5,sz),nx=-sx*scale,ny=1.5*scale,nz=-sz*scale
+  const tilt=(x,y,z)=>{
+    const along=nx*x+nz*z, turn=y-along/(1+ny)
+    return [x+nx*turn,ny*y-along,z+nz*turn]
+  }
+  const embed=rim=>{
+    for(const p of rim){
+      const [wx,,wz]=worldPoint(p)
+      p[1]=Math.min(p[1],ground(wx,wz)-y-.12)
+    }
+    for(let i=0;i<rim.length;i++){
+      const a=rim[i],b=rim[(i+1)%rim.length]
+      const [ax,ay,az]=worldPoint(a),[bx,by,bz]=worldPoint(b)
+      let drop=0
+      const scan=(start,end)=>{
+        if(start===end)return
+        const lo=Math.min(start,end),hi=Math.max(start,end)
+        for(let line=(Math.floor(lo/3)+1)*3;line<hi;line+=3){
+          const t=(line-start)/(end-start)
+          const surface=ground(mix(ax,bx,t),mix(az,bz,t))-y-.12
+          drop=Math.max(drop,mix(ay,by,t)-surface)
+        }
+      }
+      // Tile centres and terrain diagonal origins lie on this 3 m lattice.
+      scan(ax,bx);scan(az,bz);scan(ax+az,bx+bz);scan(ax-az,bx-bz)
+      a[1]-=drop;b[1]-=drop
+    }
+  }
+  seeded(rk.seed,()=>local(lx,y,lz,yaw,()=>{
     if(proxy){
-      rockCrag(0,0,0,s*.92,s*.64,s*.76,pal[0],rand,5)
+      rockCrag(0,0,0,s*.92,s*.64,s*.76,pal[0],rand,tilt,embed,5)
       return
     }
-    rockCrag(0,0,0,s*1.02,s*.72,s*.82,pal[0],rand,6)
-    rockCrag(s*.54,-.08,s*.22,s*.62,s*.48,s*.55,pal[1],rand,5)
-    rockCrag(-s*.48,-.06,-s*.2,s*.58,s*.44,s*.52,vary(pal[0],1.06),rand,5)
-    solid(0,s*.3,0,s*1.1,s*.85,s*.95)
+    rockCrag(0,0,0,s*1.02,s*.72,s*.82,pal[0],rand,tilt,embed,6)
+    rockCrag(s*.54,-.08,s*.22,s*.62,s*.48,s*.55,pal[1],rand,tilt,embed,5)
+    rockCrag(-s*.48,-.06,-s*.2,s*.58,s*.44,s*.52,vary(pal[0],1.06),rand,tilt,embed,5)
+    solid(...tilt(0,s*.3,0),s*1.1,s*.85,s*.95)
   }))
 }
 
@@ -503,7 +571,7 @@ export function compileV3Tile(survey,i,j,full=true){
     const quadCCW=(e1z*e2x-e1x*e2z)>=0?[q0,q3,q2,q1]:[q0,q1,q2,q3]
     const pts=clipConvexPolyToTile(quadCCW,bounds)
     if(pts.length<3)return false
-    if(pass)snapPassCornerHeights(pts,q0,q1,q2,q3)
+    if(pass)snapPassHeights(pts,q0,q1,q2,q3)
     const oriented=(a,b,c)=>{
       const ax=b[0]-a[0], az=b[2]-a[2], bx=c[0]-a[0], bz=c[2]-a[2]
       return (az*bx-ax*bz)>=0?[a,b,c]:[a,c,b]
@@ -863,7 +931,10 @@ export function compileV3Tile(survey,i,j,full=true){
       emitWoodlandTree(tr.lx,tr.y,tr.lz,tr)
     }
   }
-  for(const rk of ownedRocks)emitRockOutcrop(rk.lx,rk.y,rk.lz,rk,proxy)
+  if(ownedRocks.length){
+    const rockGround=rockGroundSampler(root,frame,grid,x0,z0)
+    for(const rk of ownedRocks)emitRockOutcrop(rk,proxy,rockGround)
+  }
   if(!proxy){
     for(const sh of ownedShrubs){
       seeded(sh.seed,()=>local(sh.lx,sh.y,sh.lz,sh.yaw,()=>{
@@ -889,7 +960,7 @@ export function compileV3Tile(survey,i,j,full=true){
       comp.kind==='factory'?'textileMill':
       comp.kind==='hospital'||comp.kind==='cinema'||comp.kind==='school'||comp.kind==='civicShop'?comp.kind:'highStreet'
     mapItems.push({
-      type:mType,kind:comp.kind,
+      type:mType,kind:comp.kind,use:comp.use,
       x:comp.lx,z:comp.lz,yaw:Math.atan2(fx,fz),width:comp.w,depth:comp.d,
     })
   }
@@ -1112,6 +1183,10 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
     if(names.has(key))extra.push(s)
     else {names.add(key);unique.push(s)}
   }
+  // Reserve one walk through the nearest yard, even at a busy market
+  // crossing with more distinct shop names than the navigator can list.
+  const yard=unique.findIndex(s=>s.name.endsWith('新村院里'))
+  if(yard>=9)unique.splice(8,0,unique.splice(yard,1)[0])
   return unique.concat(extra).slice(0,Math.max(5,Math.min(9,unique.length))).map(({name,eye,target})=>{
     const n=(seen.get(name)??0)+1
     seen.set(name,n)

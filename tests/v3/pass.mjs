@@ -4,8 +4,9 @@ import {Walker} from '../../src/simulation/navigation.js'
 import {M} from '../../src/world/geometry.js'
 import {world} from '../../src/world/v3/seed.js'
 import {createSurvey} from '../../src/world/v3/county.js'
-import {BASIN_PITCH,TILE_SIZE} from '../../src/world/v3/limits.js'
+import {BASIN_PITCH,TILE_SIZE,TILE_TICKS} from '../../src/world/v3/limits.js'
 import {fromQ,toQ} from '../../src/world/v3/frame.js'
+import {clipConvexPolyToTile} from '../../src/world/v3/clip.js'
 import {departureU,gapSaddleU,valleyAxisV,watershedAt} from '../../src/world/v3/watershed.js'
 import {passStation,PASS_REACH} from '../../src/world/v3/pass.js'
 import {roadAt,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY,urbanRoads,ROAD_LIFT,SHELF_V} from '../../src/world/v3/roads.js'
@@ -220,34 +221,93 @@ function walkPass(survey,{start,end}){
   }
 }
 
-// A rail cuts across the corner shared by four display tiles. A single
-// tick along the 18-tick edge formerly turned a gentle ramp into a 5.56%
-// sliver. Compare independently emitted tiles, in both detail levels.
-{
-  const survey=createSurvey(0,world(0))
-  const heights=new Set(), hits=new Set()
-  for(const i of [47,48])for(const j of [-24,-23])for(const full of [false,true]){
+function clippedCorner(){
+  // Find actual rails where normal clipping would differ by a tick near
+  // a four-tile corner. Recompute the fixture when river geography moves.
+  const snap=q=>{
+    const edge=Math.round(q/TILE_TICKS)*TILE_TICKS
+    return Math.abs(edge-q)<=36?edge:q
+  }
+  for(const seed of [0,42,731,1998,2025,0xffffffff]){
+    const root=world(seed),survey=createSurvey(seed,root), {frame}=survey
+    for(let k=-2;k<=2;k++)for(let j=-2;j<=2;j++){
+      if(!passOpen(root,k,j))continue
+      const from=departureU(root,k,j),to=gapSaddleU(root,k,j)
+      const lo=valleyAxisV(root,j,from)+SHELF_V,hi=valleyAxisV(root,j+1,to)
+      const {ribbons}=roadRibbonsInBounds(root,Math.min(from,to)-PASS_REACH,Math.max(from,to)+PASS_REACH,lo,hi)
+      const lane=ribbons.find(r=>r.id===`trunk/ns/${k}/${j}/north`)
+      if(!lane)continue
+      const rail=(p,side)=>{
+        const [x,z]=frame.pointToDisplay(toQ(p.u+side*p.nx*p.halfW),toQ(p.v+side*p.nv*p.halfW))
+        return [snap(x),toQ(p.y)+toQ(ROAD_LIFT),snap(z)]
+      }
+      for(let n=1;n<lane.pts.length;n++){
+        const a=lane.pts[n-1], b=lane.pts[n]
+        const quad=[rail(a,-1),rail(a,1),rail(b,1),rail(b,-1)]
+        const xs=quad.map(p=>p[0]), zs=quad.map(p=>p[2])
+        const i=Math.ceil(Math.min(...xs)/TILE_TICKS), j=Math.ceil(Math.min(...zs)/TILE_TICKS)
+        const x=i*TILE_TICKS, z=j*TILE_TICKS
+        if(x>=Math.max(...xs)||z>=Math.max(...zs))continue
+        const quadrants=[[i-1,j-1],[i-1,j],[i,j-1],[i,j]]
+        const pieces=quadrants.map(([u,v])=>clipConvexPolyToTile(quad,frame.tileBoundsDisplay(u,v)))
+        const corners=pieces.map(p=>p.find(([u,,v])=>u===x&&v===z))
+        if(corners.some(p=>!p))continue
+        for(const p of pieces.flat()){
+          const dx=p[0]-x,dz=p[2]-z,span=Math.abs(dx)+Math.abs(dz)
+          if((dx&&dz)||span===0||span>48||Math.abs(p[1]-corners[0][1])/span<=.02)continue
+          return {survey,quadrants,x,z,short:[dx,dz],span}
+        }
+      }
+    }
+  }
+}
+
+// Single-edge slivers occur when a transverse station nearly meets the
+// tile boundary. A full tick across 45 mm would exceed the grade budget.
+for(const [seed,i,j] of [[21,38,-36],[0xffffffff,42,86]]){
+  const survey=createSurvey(seed,world(seed))
+  for(const full of [false,true]){
     const {tile}=compileV3Tile(survey,i,j,full)
-    const ox=(i+.5-48)*TILE_SIZE, oz=(j+.5+23)*TILE_SIZE
+    let faces=0
+    for(const mesh of tile.meshes)if(!mesh.detail)faces+=verifyMesh(mesh,seed,i,j)
+    assert.ok(faces>0,'Missing asphalt at clipped pass edge')
+  }
+}
+
+// Compare the independently emitted corner and short edge in both detail levels.
+{
+  const fixture=clippedCorner()
+  assert.ok(fixture,'no north–south rail clips a rough four-tile corner')
+  const {survey,quadrants,x,z,short,span}=fixture
+  const heights=new Set(), hits=new Set()
+  for(const [i,j] of quadrants)for(const full of [false,true]){
+    const {tile}=compileV3Tile(survey,i,j,full)
+    const ox=(i+.5)*TILE_TICKS-x, oz=(j+.5)*TILE_TICKS-z
     for(const mesh of tile.meshes){
       if(mesh.detail)continue
-      verifyMesh(mesh,0,i,j)
+      verifyMesh(mesh,survey.seed,i,j)
       const {data,index}=mesh
       for(const n of index){
         const p=n*16
         if(data[p+11]!==M.asphalt)continue
-        const x=toQ(ox+data[p]), z=toQ(oz+data[p+2])
-        if(Math.hypot(x,z)>24)continue
-        hits.add([i,j,full,x,z].join('/'))
+        const dx=ox+toQ(data[p]), dz=oz+toQ(data[p+2])
+        if(Math.hypot(dx,dz)>span)continue
+        hits.add([i,j,full,dx,dz].join('/'))
         heights.add(toQ(data[p+1]))
       }
     }
   }
   assert.equal(heights.size,1,'different pass heights on the clipped corner')
   for(const full of [false,true]){
-    for(const i of [47,48])for(const j of [-24,-23])
+    for(const [i,j] of quadrants)
       assert.ok(hits.has([i,j,full,0,0].join('/')),'missing shared corner')
-    for(const j of [-24,-23])assert.ok(hits.has([47,j,full,-18,0].join('/')),'missing short edge')
+    const adjacent=quadrants.filter(([i,j])=>{
+      const {x0,x1,z0,z1}=survey.frame.tileBoundsDisplay(i,j)
+      const sx=x+short[0],sz=z+short[1]
+      return sx>=x0&&sx<=x1&&sz>=z0&&sz<=z1
+    })
+    assert.equal(adjacent.length,2)
+    for(const [i,j] of adjacent)assert.ok(hits.has([i,j,full,...short].join('/')),'missing short edge')
   }
 }
 

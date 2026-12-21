@@ -65,14 +65,31 @@ export function commerceShopLayouts(comp,spec){
 
 // The compiler already draws the shop's collision solids, including both
 // display counters. Leave the door open between them in the far mesh too.
-function distantShop(sh){
+// Omit faces buried inside the adjoining market masonry. Visible sides and
+// roof outlines remain identical; collision is supplied by the full emitter.
+function marketProxyBox(x,y,z,w,h,d,col,mat,fx=0,{top=true,bottom=true,back=true}={}){
+  const a=x-w/2,b=x+w/2,c=y-h/2,e=y+h/2,f=z-d/2,g=z+d/2
+  quad([a,c,g],[b,c,g],[b,e,g],[a,e,g],col,mat,fx)
+  if(back)quad([b,c,f],[a,c,f],[a,e,f],[b,e,f],col,mat,fx)
+  quad([b,c,g],[b,c,f],[b,e,f],[b,e,g],col,mat,fx)
+  quad([a,c,f],[a,c,g],[a,e,g],[a,e,f],col,mat,fx)
+  if(top)quad([a,e,g],[b,e,g],[b,e,f],[a,e,f],col,mat,fx)
+  if(bottom)quad([a,c,f],[b,c,f],[b,c,g],[a,c,g],col,mat,fx)
+}
+
+function distantShop(sh,market=false){
   const {width,seed,levels,variant}=sh
   const {wall,mat,paint,opening,centre,door}=shopLayout({...sh,family:sh.family%5})
   const {eave,pitch,bays,span,kitchen,hasBay,ridge,parapet,shed}=shopSilhouette(sh)
   const top=eave+.174
-  box(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall)
-  box(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster)
-  box(0,.046,3.064,opening,.092,1.248,0x9e9b8d,M.floor)
+  if(market){
+    marketProxyBox(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall,{top:false,bottom:false})
+    marketProxyBox(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster,0,{bottom:false})
+  }else{
+    box(0,(2.78+eave)*.5,0,width-.16,eave-2.78,7,wall,mat,FX.wall)
+    box(0,eave+.087,.064,width,.174,7.408,0xa39d8d,M.plaster)
+    box(0,.046,3.064,opening,.092,1.248,0x9e9b8d,M.floor)
+  }
   for(const s of [-1,1]){
     const a=centre+s*door/2,b=s*opening/2
     panel((a+b)/2,1.68,3.35,Math.abs(a-b),1.88,'curtain'+sh.style,0x768783,FX.glass,.25)
@@ -91,7 +108,10 @@ function distantShop(sh){
       const win=componentKey(front,'window'),lit=property(win,'light')()<.38
       const w=Math.min(span-.92,property(win,'width')(1.7,2.21))
       const bay=(hasBay||k===1)&&i===kitchen
-      if(bay)box(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall)
+      if(bay){
+        if(market)marketProxyBox(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall,{back:false})
+        else box(x,y-.36,3.9,span-.7,2.44,.82,wall,mat,FX.wall)
+      }
       panel(x,y,bay?4.34:3.55,w,property(win,'height')(1.4,1.65),curtain(front),
         lit?0xc6b99d:0x879994,FX.glass,lit?property(win,'brightness')(.55,1.18):0)
       local(x,y,-3.53,Math.PI,()=>panel(0,0,0,w*.83,1.36,curtain(rear),0x75827c,FX.glass,
@@ -157,11 +177,15 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     const {totalW,isMarket,layouts}=commerceShopLayouts(comp,spec)
     const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
-    emitTerracePlinth(padW,padD,0x858279,proxy,0)
+    // Corner shops back directly onto the adjoining block's courtyard.
+    // Finish the stone at the rear lot line while keeping the front step.
+    const crossShop=!isMarket&&typeof comp.frontage==='string'
+    emitTerracePlinth(padW,padD,0x858279,proxy,0,crossShop?0:.15)
 
     if(proxy){
-      for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh))
+      for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket))
       if(isMarket){
+        flat(0,.092,.464,totalW,1.248,0x9e9b8d,M.floor)
         marketArch(spec.plateId)
       }else{
         // Rear pitched-roof cottage annex & brick store (z=-5.26 matches rotated brickStores's local z=-0.14 exactly!)

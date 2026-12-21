@@ -87,10 +87,75 @@ const PASS_FIT_STEP=8
 const PASS_SMOOTH_RADIUS=12
 const PASS_HALF_W=3.4
 const PASS_SHOULDER=9.6
-const PASS_QUERY_U=PASS_SHOULDER*Math.hypot(1,MAX_PASS_DU)
+const PASS_CUT_REACH=42, PASS_FILL_REACH=30
+const PASS_QUERY_FACTOR=Math.hypot(1,MAX_PASS_DU)
+const PASS_DAYLIGHT_START=132, PASS_NORTH_DAYLIGHT_START=96, PASS_DAYLIGHT_FADE=24
 // A 3 m terrain cell touching the rail can have a corner >4 m farther out.
 const PASS_SUBGRADE=8
 const passProfiles=new Map()
+
+function passDaylightStart(ws){
+  return ws.v<0?PASS_NORTH_DAYLIGHT_START:PASS_DAYLIGHT_START
+}
+
+function passDaylightArea(root,u,ws){
+  const valley=smooth((ws.d-passDaylightStart(ws))/PASS_DAYLIGHT_FADE)*smooth((ws.channelD-64)/24)
+  if(valley===0)return 0
+  const plan=townPlan(root,Math.round(u/P),ws.j)
+  if(plan.rank==='village')return valley
+  let left=Infinity,right=-Infinity
+  for(const street of plan.streets){
+    left=Math.min(left,street.lo)
+    right=Math.max(right,street.hi)
+  }
+  const outside=Math.max(left-u,u-right,plan.streets[0].v-ws.v,ws.v-plan.streets.at(-1).v)
+  // Include terminal lots, curved street offsets and their grading aprons.
+  return valley*smooth((outside-24)/18)
+}
+
+// Ease onto a near-constant taper to spread deep earthworks across the available slope.
+function passDeepTaper(t){
+  const ease=.075, edge=Math.min(t,1-t)
+  const rise=(edge<ease?edge*edge/(2*ease):edge-ease/2)/(1-ease)
+  return t<.5?1-rise:rise
+}
+
+function passDaylightBlend(root,u,v,station,s,dist,y,standard,area){
+  if(area<=0||dist<=PASS_SUBGRADE)return standard
+  const natural=heightAt(root,u,v)
+  if(natural.wet)return standard
+  const bed=y-.015, earth=natural.bedY-bed, depth=Math.abs(earth)
+  if(depth<.1)return standard
+  const isCut=earth>0, reach=isCut?PASS_CUT_REACH:PASS_FILL_REACH
+  if(dist>=reach)return standard
+  const nx=(u-station.u)/dist, nv=(v-s)/dist
+  const inner=heightAt(root,station.u+nx*PASS_SUBGRADE,s+nv*PASS_SUBGRADE).bedY-bed
+  const innerDepth=isCut?inner:-inner
+  if(innerDepth<=.1)return standard
+  const run=dist-PASS_SUBGRADE, slope=isCut?.78:.52
+  const outer=heightAt(root,station.u+nx*(PASS_SUBGRADE+2),s+nv*(PASS_SUBGRADE+2)).bedY-bed
+  const groundGrade=(outer-inner)*(isCut?.5:-.5)
+  const width=Math.min(reach-PASS_SUBGRADE,4+4*innerDepth+12*Math.max(0,groundGrade-.25))
+  const t=Math.min(1,run/width)
+  // Tie the amount of earth moved to the inner shoulder. A distant crag
+  // cannot produce a second cut or force a high new bank at the outer edge.
+  // Carry less of the toe correction up a steep natural rock face.
+  // Keep its tangent at the roadbed and ease the extra cut away.
+  const rock=isCut?smooth((groundGrade-slope)/slope):0
+  const toe=Math.max(0,Math.min(groundGrade,.5))*run*(1-rock*run*run/(run*run+9))
+  const shallowCap=(1-t)**2*(innerDepth*(1+2*t)+toe)
+  const deep=smooth((innerDepth-3.8)/2.2)
+  const deepCap=innerDepth*passDeepTaper(t)+(1-t)**2*toe*2.25/(run*run+9)
+  const cap=isCut?mix(shallowCap,deepCap,deep):shallowCap
+  // Ease off the protected roadbed, then follow an earthwork grade until
+  // it meets the existing ground. Round the intersection through 60 cm
+  // of height, without changing ground beyond the bounded shoulder.
+  const remaining=depth-slope*run*run/(run+2)
+  const band=.30
+  const earthwork=remaining>band?remaining:Math.max(0,remaining+band)**2/(4*band)
+  const blend=Math.min(1,earthwork/depth,cap/depth)
+  return mix(standard,blend,area*smooth((innerDepth-.1)/.7))
+}
 
 function buildPassProfile(root,k,j,fromU,us,vLo,vHi){
   const river=vHi-SHELF_V
@@ -609,35 +674,48 @@ export function roadAt(root,U,V){
 
   // A centerline stays within its rounded county, but its shoulder can
   // cross the address boundary. Project onto the same line as the rails.
-  const firstPass=Math.round((U-PASS_SHOULDER)/P), lastPass=Math.round((U+PASS_SHOULDER)/P)
+  // Valley floors and bridge banks retain their local grading.
+  const passReach=ws.d>passDaylightStart(ws)?PASS_CUT_REACH:PASS_SHOULDER
+  const firstPass=Math.round((U-passReach)/P), lastPass=Math.round((U+passReach)/P)
   const firstGap=Math.ceil((V-SHELF_V-AXIS_REACH-8)/P)-1
   const lastGap=Math.floor((V-SHELF_V+AXIS_REACH+8)/P)
   for(let k=firstPass;k<=lastPass;k++)for(let gRow=firstGap;gRow<=lastGap;gRow++){
     const fromU=departureU(root,k,gRow), us=gapSaddleU(root,k,gRow)
-    if(U<Math.min(fromU,us)-PASS_REACH-PASS_SHOULDER||U>Math.max(fromU,us)+PASS_REACH+PASS_SHOULDER)continue
+    if(U<Math.min(fromU,us)-PASS_REACH-passReach||U>Math.max(fromU,us)+PASS_REACH+passReach)continue
     if(!passOpen(root,k,gRow))continue
     const vLo=valleyAxisV(root,gRow,fromU)+SHELF_V
     const vHi=valleyAxisV(root,gRow+1,us)+SHELF_V
     if(V<vLo-8||V>vHi+8)continue
     let v=V, station=passStation(root,k,gRow,v)
-    if(Math.abs(U-station.u)>PASS_QUERY_U)continue
-    for(let i=0;i<5;i++){
+    if(Math.abs(U-station.u)>passReach*PASS_QUERY_FACTOR)continue
+    for(let i=0;i<8;i++){
       const {u,du}=station
-      const dv=(du*(U-u)-(v-V))/(1+du*du)
+      const error=du*(U-u)-(v-V)
+      if(Math.abs(error)<1e-5)break
+      let rate=1+du*du
+      if(passReach>PASS_SHOULDER&&Math.abs(U-u)>PASS_SHOULDER){
+        const curvature=passStation(root,k,gRow,v+.5).du-passStation(root,k,gRow,v-.5).du
+        rate=Math.max(.25*rate,rate-(U-u)*curvature)
+      }
+      const dv=error/rate
       if(Math.abs(dv)<1e-5)break
-      v=Math.max(V-PASS_SHOULDER,Math.min(v+dv,V+PASS_SHOULDER))
+      v=Math.max(V-passReach,Math.min(v+dv,V+passReach))
       station=passStation(root,k,gRow,v)
     }
     const dNS=Math.hypot(U-station.u,V-v)
-    if(dNS>=PASS_SHOULDER)continue
+    if(dNS>=passReach)continue
     const isBridge=Math.abs(v-vHi+SHELF_V)<=BRIDGE_HALF
     const endFade=smooth((V-vLo+7.6)/3.6)*smooth((vHi-V+7.6)/3.6)
-    const latBlend=isBridge?(dNS<=PASS_HALF_W?1:0):smooth((PASS_SHOULDER-dNS)/(PASS_SHOULDER-PASS_SUBGRADE))
+    const y=passYAt(root,k,gRow,fromU,us,vLo,vHi,v)
+    const standard=smooth((PASS_SHOULDER-dNS)/(PASS_SHOULDER-PASS_SUBGRADE))
+    const daylight=dNS>PASS_SUBGRADE&&passReach>PASS_SHOULDER&&best.kind==='none'?passDaylightArea(root,U,ws):0
+    const latBlend=isBridge?(dNS<=PASS_HALF_W?1:0):passDaylightBlend(root,U,V,station,v,dNS,y,standard,daylight)
+    const shoulder=isBridge?BRIDGE_SHOULDER:dNS<PASS_SHOULDER?PASS_SHOULDER:passReach
     const inv=1/Math.hypot(1,station.du)
     consider({
       kind:isBridge?'bridge':'trunk',
-      dist:dNS,halfW:PASS_HALF_W,shoulderW:isBridge?BRIDGE_SHOULDER:PASS_SHOULDER,
-      roadY:passYAt(root,k,gRow,fromU,us,vLo,vHi,v),blendT:latBlend*endFade,
+      dist:dNS,halfW:PASS_HALF_W,shoulderW:shoulder,
+      roadY:y,blendT:latBlend*endFade,
       tangent:[station.du*inv,inv],isBridge,isUrban:false,
       id:`trunk/ns/${k}/${gRow}`,
     })
@@ -709,7 +787,15 @@ export function terrainSurfaceAt(root,U,V){
   const clearedBedY=underBridgeClearY(root,U,V,base.bedY,ws)
   if(rd.kind!=='none'&&rd.kind!=='bridge'&&rd.blendT>0){
     const y=mix(clearedBedY,rd.roadY,rd.blendT)
-    return {y,role:'natural',passable:true,base,rd}
+    // Off-road arrival also sees the graded slope. The streamed Walker
+    // uses the actual terrain triangles and already rejects steep faces.
+    let passable=true
+    if(rd.dist>PASS_SUBGRADE&&rd.id.startsWith('trunk/ns/')){
+      const du=finishedHeightAt(root,U+1.5,V)-finishedHeightAt(root,U-1.5,V)
+      const dv=finishedHeightAt(root,U,V+1.5)-finishedHeightAt(root,U,V-1.5)
+      passable=Math.hypot(du,dv)<=.35*3
+    }
+    return {y,role:'natural',passable,base,rd}
   }
   if(base.wet){
     return {y:clearedBedY,waterY:base.stageY,role:'riverbed',passable:false,base,rd}

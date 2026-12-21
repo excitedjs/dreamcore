@@ -13,15 +13,16 @@ import {COURT_LANE} from './spec.js'
 import {toQ,fromQ} from '../frame.js'
 
 // Grounded terrace plinth with walkable ground() support + 2-step front entrance apron (0 mm foot sinking!).
-export function emitTerracePlinth(w,d,col=0x87837a,proxy=false,entryX=0){
-  box(0,-0.75,0,w+0.3,1.5,d+0.3,0x736f65,M.stone)
+export function emitTerracePlinth(w,d,col=0x87837a,proxy=false,entryX=0,rearRim=.15){
+  const centreZ=(.15-rearRim)/2, depth=d+(.15+rearRim)
+  box(0,-0.75,centreZ,w+0.3,1.5,depth,0x736f65,M.stone)
   flat(0,0.004,0,w,d,col,M.stone,FX.wet)
   // Two-step concrete entry apron on front (+Z) edge bridging cleanly down to sloped sidewalk/ground.
   const aw=Math.min(5.2,w*0.35), zF=d*0.5
   box(entryX,-0.22,zF+0.42,aw,0.28,0.84,0x8d897e,M.stone)
   box(entryX,-0.38,zF+0.88,aw+0.4,0.28,0.52,0x837f75,M.stone)
   if(!proxy){
-    ground(0,0,0,w+0.3,d+0.3)
+    ground(0,0,centreZ,w+0.3,depth)
     ground(0,0.004,0,w,d)
     ground(entryX,-0.08,zF+0.42,aw,0.84)
     ground(entryX,-0.24,zF+0.88,aw+0.4,0.52)

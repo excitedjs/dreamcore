@@ -17,16 +17,16 @@ import {begin,finish,local,at} from '../../src/world/geometry.js'
 
 // Search the planned town itself, rather than assuming a fixed region grid or
 // a fixed distance from the river to the county seat.
-function townCompounds(sv){
-  const {root,home}=sv, plan=townPlan(root,home.k,home.j)
+function townCompounds(sv,k=sv.home.k,j=sv.home.j){
+  const {root}=sv, plan=townPlan(root,k,j)
   let uMin=Infinity,uMax=-Infinity,vMin=Infinity,vMax=-Infinity
   for(const street of plan.streets){
     uMin=Math.min(uMin,street.lo);uMax=Math.max(uMax,street.hi)
     for(let u=street.lo;u<street.hi;u+=6){
-      const v=streetV(root,home.j,u,street.v)
+      const v=streetV(root,j,u,street.v)
       vMin=Math.min(vMin,v);vMax=Math.max(vMax,v)
     }
-    const v=streetV(root,home.j,street.hi,street.v)
+    const v=streetV(root,j,street.hi,street.v)
     vMin=Math.min(vMin,v);vMax=Math.max(vMax,v)
   }
   return compoundsInBounds(root,uMin-64,uMax+64,vMin-64,vMax+64)
@@ -273,11 +273,11 @@ for(let step=1;step<=400;step++){
   }
 
   // Locate an actual compound and derive its display-space frame from the plan.
-  const findCompound=(kind,accept=()=>true)=>{
+  const findCompound=(kind,accept=()=>true,sites=[[0,0]])=>{
     let fallback=null
-    for(let sd=0;sd<48;sd++){
+    for(const [dk,dj] of sites)for(let sd=0;sd<48;sd++){
       const r=world(sd), sv=createSurvey(sd,r)
-      const cs=townCompounds(sv)
+      const cs=townCompounds(sv,sv.home.k+dk,sv.home.j+dj)
       for(const c of cs){
         if(c.kind!==kind)continue
         const match=compoundFrame(sv,c,sd)
@@ -346,12 +346,13 @@ for(let step=1;step<=400;step++){
     }
   }
 
-  // (2) Paired full/proxy cinema landing support and zero collision push.
+  // (2) A neighboring town can supply a cinema whose landing overhangs its
+  // owner tile far enough for the paired full/proxy Walker probes.
   {
     const cm=findCompound('cinema',(c,m)=>{
       const [x,z]=m.toWorld(0,8.4)
       return !!proxyShiftAt(m.ti,m.tj,x,z)
-    })
+    },[[0,0],[0,-1],[0,1],[-1,0],[1,0]])
     const [lx,lz]=cm.toWorld(0,8.4),[pa,pb]=proxyShiftAt(cm.ti,cm.tj,lx,lz)
     const wb=new V3WindowBuilder(cm.sd)
     const wkF=mkWalker(wb.build(cm.ti,cm.tj,[],{needRays:false}).message)

@@ -23,7 +23,7 @@ export function shelfStart(root,U,ws){
   }
   const floodplain=alluvialShelf(root,U,ws.j)*Math.max(0,(south?255:178)-wilderness)
   const bench=wilderness+Math.max(floodplain,fan(k),fan(k+1))
-  if(south||bench>=198)return bench
+  if(south)return bench
   // A channel can migrate beyond a narrow bank in a meander.
   const shift=valleyAxisV(root,ws.j,U)-channelAxisV(root,ws.j,U)
   return Math.max(bench,shift+70)
@@ -54,14 +54,18 @@ function evalScalarHeight(root,U,V,geo,ws){
   const distance=ws.d-start
   // Shed the individual rivers' stage before switching watersheds. Both
   // banks sample the same continuous uplift, including on the divide.
-  const tRange=smooth(distance/Math.min(175,(upper-lower)/2-8-start))
+  // Side inlets cut into the floodplain. Fade their dry slopes back to
+  // bedrock on the same side of the drainage divide, even on narrow fans.
+  const divide=(upper-lower)*.5-ws.d
+  const shoulder=1-(1-smooth((ws.streamBank-24)/96))*smooth((divide-8)/36)
+  const tRange=shoulder*smooth(distance/Math.min(175,(upper-lower)/2-8-start))
   const rock=uplift(root,U,V,geo,ws.gapRow,lower,upper)
   const soil=mix(valleyY,rock.floor+eta,tRange)
   // Erosion reaches inland from each stream separately. A narrow gap
   // leaves less room for a bluff. No special plane at the midpoint.
   const width=109+.59*rock.height
   const apron=smooth((V-low)/width)*smooth((high-V)/width)
-  return {bedY:soil+rock.height*apron,tRange}
+  return {bedY:soil+rock.height*apron*shoulder,tRange}
 }
 
 // Fast single-point L0 scalar height & wetness query (bit-identical to baseAt().bedY, 9x fewer evaluations!).

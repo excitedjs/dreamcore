@@ -75,15 +75,15 @@ export function ecologyInBounds(root,uMin,uMax,vMin,vMax,compounds,{needShrubs=t
     const h0=heightAt(root,u,v)
     if(h0.wet||h0.tRange<0.05)continue
     if(!clearOfCompounds(u,v,3.2))continue
+    const size=1.5+unit(n,'s',0)*2.2
     const rd=roadAt(root,u,v)
-    if(rd.kind!=='none'&&rd.dist<rd.halfW+3.6)continue
+    if(rd.kind!=='none'&&rd.dist<rd.halfW+Math.max(3.6,size*1.4))continue
     const b=slopeAt(root,u,v)
     if(b.wet||(b.grad12<0.26&&b.exposure<0.42))continue
     const prob=Math.min(0.72,0.18+b.exposure*0.55)
     if(present>prob)continue
     rocks.push({
-      id:n.id,seed:n.a,u,v,y:b.bedY-0.45,
-      size:1.5+unit(n,'s',0)*2.2,
+      id:n.id,seed:n.a,u,v,size,
       yaw:unit(n,'yaw',0)*Math.PI*2,
       rock:b.rock,
     })
