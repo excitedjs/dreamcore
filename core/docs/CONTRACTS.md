@@ -97,6 +97,22 @@ Integration frame transform (important):
 - Supply `FrontageRoad { alignment, half_width }` in the same order as the
   successful ribbons; put trunk roads first so lot-conflict resolution is stable.
 
+## Tile streaming (next architectural core — not yet implemented)
+
+Faithful target from `src/world/v3/compile.js` + `town-stream.js`:
+
+- `TileKey { i: i64, j: i64 }`, tile = 36 m (`limits::TILE_SIZE`), 12×12 cells.
+- A tile compiler is a PURE function of `(world Seed, i, j)` (and a cached
+  immutable `Survey`/macro fields). It must be runnable on native and wasm.
+- Output `TilePacket` carries packed `Mesh`-compatible vertex/index buffers plus
+  support/height/ray metadata later; bulk data crosses via typed views /
+  Transferable, never per-vertex serde.
+- Streaming policy: keep a 4×4 full-tile window around the walker plus a ring of
+  proxy/LOD tiles; moving one tile shifts the local-origin Frame and re-bases
+  positions so large coordinates stay f32-stable.
+- dc-app currently builds one centered county patch; it will evolve to request
+  tiles around a camera/walker and merge visible `TilePacket`s into GPU meshes.
+
 ## Renderer (owner: tm-render-port-1und8)
 
 - Must preserve `dc_render::Renderer::{new,resize,size,upload_mesh,draw}` and
