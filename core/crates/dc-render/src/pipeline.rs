@@ -2,9 +2,16 @@ use dc_math::{Mat3, Mat4, Vec3, Vec4};
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArrayObject};
 
-use crate::{program::Program, shaders, target::RenderTarget, MeshGpu};
+use crate::{
+    program::Program,
+    shaders,
+    shadow::{self, SunShadow},
+    target::RenderTarget,
+    MeshGpu,
+};
 
 const LIGHT_DIRECTION: [f32; 3] = [0.45, 0.82, 0.36];
+const SUN_SHADOW_UNIT: i32 = 1;
 
 #[derive(Clone, Copy)]
 enum Pass {
@@ -50,11 +57,14 @@ const FRAME_PASSES: &[Pass] = &[
 pub(crate) struct Pipeline {
     gl: Gl,
     scene: RenderTarget,
+    sun_shadow: SunShadow,
     surface: Program,
     vp: WebGlUniformLocation,
     surface_light: WebGlUniformLocation,
     surface_cam: WebGlUniformLocation,
     surface_fog: WebGlUniformLocation,
+    surface_light_vp: WebGlUniformLocation,
+    surface_shadow: WebGlUniformLocation,
     sky: Program,
     sky_ray_basis: WebGlUniformLocation,
     sky_light: WebGlUniformLocation,
@@ -75,6 +85,8 @@ impl Pipeline {
         let surface_light = surface.uniform("uLightDir")?;
         let surface_cam = surface.uniform("uCamPos")?;
         let surface_fog = surface.uniform("uFogColor")?;
+        let surface_light_vp = surface.uniform("uLightVP")?;
+        let surface_shadow = surface.uniform("uSunShadow")?;
         let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
         let sky_ray_basis = sky.uniform("uRayBasis")?;
         let sky_light = sky.uniform("uLightDir")?;
@@ -87,6 +99,7 @@ impl Pipeline {
         let scene_sampler = present.uniform("uScene")?;
 
         let scene = RenderTarget::new(gl, width, height)?;
+        let sun_shadow = SunShadow::new(gl)?;
         let fullscreen = gl
             .create_vertex_array()
             .ok_or_else(|| JsValue::from_str("fullscreen passes: could not create vertex array"))?;
@@ -94,11 +107,14 @@ impl Pipeline {
         Ok(Self {
             gl: gl.clone(),
             scene,
+            sun_shadow,
             surface,
             vp,
             surface_light,
             surface_cam,
             surface_fog,
+            surface_light_vp,
+            surface_shadow,
             sky,
             sky_ray_basis,
             sky_light,
@@ -113,15 +129,17 @@ impl Pipeline {
     }
 
     pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, size: (u32, u32)) {
+        let light_vp =
+            shadow::light_view_projection(Vec3::from_array(LIGHT_DIRECTION), mesh.bounds());
         for pass in FRAME_PASSES {
             match pass {
+                Pass::SunShadows => self.sun_shadow.draw(&self.gl, mesh, &light_vp),
                 Pass::ClearScene => self.clear_scene(),
                 Pass::Sky => self.draw_sky(vp),
-                Pass::Surface => self.draw_surface(mesh, vp, eye),
+                Pass::Surface => self.draw_surface(mesh, vp, eye, &light_vp),
                 Pass::Finish => self.present(size),
                 // The remaining passes will run once their inputs and targets are available.
                 Pass::RoofDepth
-                | Pass::SunShadows
                 | Pass::NearShadows
                 | Pass::ZPrepass
                 | Pass::Reflections
@@ -145,7 +163,7 @@ impl Pipeline {
         gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
     }
 
-    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3) {
+    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, light_vp: &Mat4) {
         let gl = &self.gl;
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -156,7 +174,16 @@ impl Pipeline {
         gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
         gl.uniform3f(Some(&self.surface_fog), 0.60, 0.69, 0.80);
         gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
+        gl.uniform_matrix4fv_with_f32_array(
+            Some(&self.surface_light_vp),
+            false,
+            &light_vp.to_cols_array(),
+        );
+        gl.active_texture(Gl::TEXTURE0 + SUN_SHADOW_UNIT as u32);
+        gl.bind_texture(Gl::TEXTURE_2D, Some(self.sun_shadow.depth()));
+        gl.uniform1i(Some(&self.surface_shadow), SUN_SHADOW_UNIT);
         mesh.draw(gl);
+        gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
     fn draw_sky(&self, vp: &Mat4) {
@@ -182,7 +209,7 @@ impl Pipeline {
         gl.disable(Gl::DEPTH_TEST);
         self.present.bind();
         gl.active_texture(Gl::TEXTURE0);
-        gl.bind_texture(Gl::TEXTURE_2D, Some(self.scene.color()));
+        gl.bind_texture(Gl::TEXTURE_2D, self.scene.color());
         gl.uniform1i(Some(&self.scene_sampler), 0);
         self.draw_fullscreen();
         gl.bind_texture(Gl::TEXTURE_2D, None);

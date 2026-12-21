@@ -1,4 +1,5 @@
 use dc_geo::{Mesh, Vertex};
+use dc_math::Vec3;
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlBuffer, WebGlVertexArrayObject};
 
@@ -9,12 +10,24 @@ pub struct MeshGpu {
     vbo: WebGlBuffer,
     ibo: WebGlBuffer,
     index_count: i32,
+    bounds: (Vec3, Vec3),
 }
 
 impl MeshGpu {
     pub(crate) fn upload(gl: &Gl, mesh: &Mesh) -> Result<Self, JsValue> {
         let index_count = i32::try_from(mesh.index_count())
             .map_err(|_| JsValue::from_str("mesh upload: index count exceeds WebGL draw range"))?;
+        let first = mesh
+            .vertices
+            .first()
+            .map_or(Vec3::ZERO, |vertex| Vec3::from_array(vertex.pos));
+        let bounds = mesh
+            .vertices
+            .iter()
+            .fold((first, first), |(min, max), vertex| {
+                let point = Vec3::from_array(vertex.pos);
+                (min.min(point), max.max(point))
+            });
         let vao = gl
             .create_vertex_array()
             .ok_or_else(|| JsValue::from_str("mesh upload: could not create vertex array"))?;
@@ -62,7 +75,12 @@ impl MeshGpu {
             vbo,
             ibo,
             index_count,
+            bounds,
         })
+    }
+
+    pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
+        self.bounds
     }
 
     pub(crate) fn draw(&self, gl: &Gl) {

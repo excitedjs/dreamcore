@@ -4,6 +4,8 @@ pub(crate) const FULLSCREEN_VERTEX: &str = include_str!("../shaders/fullscreen.v
 pub(crate) const SURFACE_VERTEX: &str = include_str!("../shaders/surface.vert");
 pub(crate) const SURFACE_FRAGMENT: &str = include_str!("../shaders/surface.frag");
 pub(crate) const SKY_FRAGMENT: &str = include_str!("../shaders/sky.frag");
+pub(crate) const SHADOW_VERTEX: &str = include_str!("../shaders/shadow.vert");
+pub(crate) const SHADOW_FRAGMENT: &str = include_str!("../shaders/shadow.frag");
 pub(crate) const PRESENT_FRAGMENT: &str = include_str!("../shaders/present.frag");
 
 /// Legacy GLSL fragments from `src/render`. They depend on the legacy common

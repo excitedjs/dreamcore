@@ -4,6 +4,7 @@ mod mesh;
 mod pipeline;
 mod program;
 pub mod shaders;
+mod shadow;
 mod target;
 
 pub use mesh::MeshGpu;
