@@ -75,6 +75,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "dc-nav"
+version = "0.1.0"
+dependencies = [
+ "dc-math",
+ "dc-world",
+]
+
+[[package]]
 name = "dc-render"
 version = "0.1.0"
 dependencies = [
