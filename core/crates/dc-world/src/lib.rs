@@ -9,6 +9,17 @@ pub mod frame;
 pub mod limits;
 pub mod seed;
 
+// Domain modules (ported incrementally; owned by focused workers).
+pub mod alignment;
+pub mod ecology;
+pub mod geology;
+pub mod programs;
+pub mod roads;
+pub mod survey;
+pub mod terrain;
+pub mod watershed;
+pub mod zoning;
+
 use dc_geo::Mesh;
 use dc_math::{fbm2, Rng, Vec3};
 use serde::{Deserialize, Serialize};
