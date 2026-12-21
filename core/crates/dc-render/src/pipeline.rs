@@ -1,0 +1,251 @@
+use dc_math::{Mat3, Mat4, Vec4};
+use wasm_bindgen::JsValue;
+use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArrayObject};
+
+use crate::{program::Program, shaders, target::RenderTarget, MeshGpu};
+
+const LIGHT_DIRECTION: [f32; 3] = [0.45, 0.82, 0.36];
+
+#[derive(Clone, Copy)]
+enum Pass {
+    RoofDepth,
+    SunShadows,
+    NearShadows,
+    ClearScene,
+    ZPrepass,
+    Sky,
+    Surface,
+    Reflections,
+    LocalGi,
+    Sao,
+    AerialPerspective,
+    BloomExtract,
+    BloomBlur,
+    Grade,
+    TemporalResolve,
+    Finish,
+}
+
+// Legacy frame order with the sky drawn before opaque shading. In the legacy
+// renderer, static history blending is part of grading and reprojection follows it.
+const FRAME_PASSES: &[Pass] = &[
+    Pass::RoofDepth,
+    Pass::SunShadows,
+    Pass::NearShadows,
+    Pass::ClearScene,
+    Pass::ZPrepass,
+    Pass::Sky,
+    Pass::Surface,
+    Pass::Reflections,
+    Pass::LocalGi,
+    Pass::Sao,
+    Pass::AerialPerspective,
+    Pass::BloomExtract,
+    Pass::BloomBlur,
+    Pass::Grade,
+    Pass::TemporalResolve,
+    Pass::Finish,
+];
+
+pub(crate) struct Pipeline {
+    gl: Gl,
+    scene: RenderTarget,
+    surface: Program,
+    vp: WebGlUniformLocation,
+    surface_light: WebGlUniformLocation,
+    sky: Program,
+    sky_ray_basis: WebGlUniformLocation,
+    sky_light: WebGlUniformLocation,
+    present: Program,
+    scene_sampler: WebGlUniformLocation,
+    fullscreen: WebGlVertexArrayObject,
+}
+
+impl Pipeline {
+    pub(crate) fn new(gl: &Gl, width: u32, height: u32) -> Result<Self, JsValue> {
+        let surface = Program::new(
+            gl,
+            "surface",
+            shaders::SURFACE_VERTEX,
+            shaders::SURFACE_FRAGMENT,
+        )?;
+        let vp = surface.uniform("uVP")?;
+        let surface_light = surface.uniform("uLightDir")?;
+        let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
+        let sky_ray_basis = sky.uniform("uRayBasis")?;
+        let sky_light = sky.uniform("uLightDir")?;
+        let present = Program::new(
+            gl,
+            "present",
+            shaders::FULLSCREEN_VERTEX,
+            shaders::PRESENT_FRAGMENT,
+        )?;
+        let scene_sampler = present.uniform("uScene")?;
+
+        let scene = RenderTarget::new(gl, width, height)?;
+        let fullscreen = gl
+            .create_vertex_array()
+            .ok_or_else(|| JsValue::from_str("fullscreen passes: could not create vertex array"))?;
+
+        Ok(Self {
+            gl: gl.clone(),
+            scene,
+            surface,
+            vp,
+            surface_light,
+            sky,
+            sky_ray_basis,
+            sky_light,
+            present,
+            scene_sampler,
+            fullscreen,
+        })
+    }
+
+    pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
+        self.scene.resize(width, height)
+    }
+
+    pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, size: (u32, u32)) {
+        for pass in FRAME_PASSES {
+            match pass {
+                Pass::ClearScene => self.clear_scene(),
+                Pass::Sky => self.draw_sky(vp),
+                Pass::Surface => self.draw_surface(mesh, vp),
+                Pass::Finish => self.present(size),
+                // The remaining passes will run once their inputs and targets are available.
+                Pass::RoofDepth
+                | Pass::SunShadows
+                | Pass::NearShadows
+                | Pass::ZPrepass
+                | Pass::Reflections
+                | Pass::LocalGi
+                | Pass::Sao
+                | Pass::AerialPerspective
+                | Pass::BloomExtract
+                | Pass::BloomBlur
+                | Pass::Grade
+                | Pass::TemporalResolve => {}
+            }
+        }
+    }
+
+    fn clear_scene(&self) {
+        let gl = &self.gl;
+        self.scene.bind_for_draw();
+        gl.depth_mask(true);
+        gl.clear_depth(1.0);
+        gl.clear_color(0.60, 0.69, 0.80, 1.0);
+        gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
+    }
+
+    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4) {
+        let gl = &self.gl;
+        gl.enable(Gl::DEPTH_TEST);
+        gl.depth_func(Gl::LEQUAL);
+        gl.depth_mask(true);
+        self.surface.bind();
+        let [x, y, z] = LIGHT_DIRECTION;
+        gl.uniform3f(Some(&self.surface_light), x, y, z);
+        gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
+        mesh.draw(gl);
+    }
+
+    fn draw_sky(&self, vp: &Mat4) {
+        let gl = &self.gl;
+        // Draw the background with color writes only, before opaque geometry.
+        gl.disable(Gl::DEPTH_TEST);
+        gl.depth_mask(false);
+        self.sky.bind();
+        let [x, y, z] = LIGHT_DIRECTION;
+        gl.uniform3f(Some(&self.sky_light), x, y, z);
+        gl.uniform_matrix3fv_with_f32_array(
+            Some(&self.sky_ray_basis),
+            false,
+            &sky_ray_basis(vp).to_cols_array(),
+        );
+        self.draw_fullscreen();
+    }
+
+    fn present(&self, (width, height): (u32, u32)) {
+        let gl = &self.gl;
+        gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, None);
+        gl.viewport(0, 0, width as i32, height as i32);
+        gl.disable(Gl::DEPTH_TEST);
+        self.present.bind();
+        gl.active_texture(Gl::TEXTURE0);
+        gl.bind_texture(Gl::TEXTURE_2D, Some(self.scene.color()));
+        gl.uniform1i(Some(&self.scene_sampler), 0);
+        self.draw_fullscreen();
+        gl.bind_texture(Gl::TEXTURE_2D, None);
+    }
+
+    fn draw_fullscreen(&self) {
+        self.gl.bind_vertex_array(Some(&self.fullscreen));
+        self.gl.draw_arrays(Gl::TRIANGLES, 0, 3);
+        self.gl.bind_vertex_array(None);
+    }
+}
+
+impl Drop for Pipeline {
+    fn drop(&mut self) {
+        self.gl.use_program(None);
+        self.gl.delete_vertex_array(Some(&self.fullscreen));
+    }
+}
+
+fn sky_ray_basis(vp: &Mat4) -> Mat3 {
+    let inverse = vp.inverse();
+    let z = inverse.z_axis;
+    // Differentiate the unprojected point along clip-space Z. The numerator
+    // gives the ray direction and remains finite for an infinite far plane.
+    let direction = |p: Vec4| p.w * z.truncate() - z.w * p.truncate();
+    Mat3::from_cols(
+        direction(inverse.x_axis),
+        direction(inverse.y_axis),
+        direction(inverse.w_axis),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dc_math::Vec3;
+
+    #[test]
+    fn perspective_sky_rays_follow_rotation_and_ignore_translation() {
+        let direction = Vec3::new(1.0, 0.5, -1.0).normalize();
+        let eye = Vec3::new(95.0, 55.0, -37.0);
+        let fov = std::f32::consts::FRAC_PI_2;
+        let projection = Mat4::perspective_infinite_rh(fov, 1.0, 0.5);
+        let at_origin = projection * Mat4::look_to_rh(Vec3::ZERO, direction, Vec3::Y);
+        let translated = projection * Mat4::look_to_rh(eye, direction, Vec3::Y);
+        let center = Vec3::Z;
+        let corner = Vec3::ONE;
+        let origin_basis = sky_ray_basis(&at_origin);
+        let translated_basis = sky_ray_basis(&translated);
+
+        assert!((origin_basis * center)
+            .normalize()
+            .abs_diff_eq(direction, 1e-5));
+        assert!((origin_basis * corner)
+            .normalize()
+            .abs_diff_eq((translated_basis * corner).normalize(), 1e-5,));
+        assert!(
+            ((origin_basis * corner).normalize().dot(direction) - 1.0 / 3.0_f32.sqrt()).abs()
+                < 1e-5
+        );
+    }
+
+    #[test]
+    fn orthographic_sky_rays_are_parallel() {
+        let direction = Vec3::new(0.5, -1.0, 1.0).normalize();
+        let view = Mat4::look_to_rh(Vec3::new(9.0, 15.0, 3.0), direction, Vec3::Y);
+        let projection = Mat4::orthographic_rh_gl(-3.0, 3.0, -2.0, 2.0, 1.0, 100.0);
+        let ray_basis = sky_ray_basis(&(projection * view));
+
+        for ndc in [Vec3::Z, Vec3::ONE, Vec3::new(-1.0, -1.0, 1.0)] {
+            assert!((ray_basis * ndc).normalize().abs_diff_eq(direction, 1e-5));
+        }
+    }
+}

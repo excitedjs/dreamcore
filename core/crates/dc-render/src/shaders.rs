@@ -1,0 +1,16 @@
+//! GLSL sources for the active slice and the legacy port.
+
+pub(crate) const FULLSCREEN_VERTEX: &str = include_str!("../shaders/fullscreen.vert");
+pub(crate) const SURFACE_VERTEX: &str = include_str!("../shaders/surface.vert");
+pub(crate) const SURFACE_FRAGMENT: &str = include_str!("../shaders/surface.frag");
+pub(crate) const SKY_FRAGMENT: &str = include_str!("../shaders/sky.frag");
+pub(crate) const PRESENT_FRAGMENT: &str = include_str!("../shaders/present.frag");
+
+/// Legacy GLSL fragments from `src/render`. They depend on the legacy common
+/// prelude, material inputs and texture bindings.
+pub mod legacy {
+    pub const SKY: &str = include_str!("../shaders/legacy/atmosphere/sky.glsl");
+    pub const SCENE_VERTEX: &str = include_str!("../shaders/legacy/materials/scene.vert");
+    pub const SCENE_FRAGMENT: &str = include_str!("../shaders/legacy/materials/scene.glsl");
+    pub const SURFACE_LIBRARY: &str = include_str!("../shaders/legacy/materials/surface.glsl");
+}
