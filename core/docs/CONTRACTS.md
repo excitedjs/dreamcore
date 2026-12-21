@@ -54,6 +54,29 @@ Landed field details (all scalars `f64`, survey metres):
 - `zoning.rs` / `programs.rs`: pad/grade building lots via `sample_at`.
 - `dc-nav`: consumes finished surface heights/grades (later), not raw survey.
 
+## Roads / alignment (owner: tm-roads-port-neqga, landed)
+
+```rust
+dc_world::alignment::{Alignment, Pose, GradeLimit, AlignmentError, GradeViolation}
+Alignment::from_plan(points: &[[f64;2]], radius: f64) -> Result<Self,_>
+Alignment::from_control_points(points: &[[f64;3]], radius: f64) -> Result<Self,_>
+Alignment::length(&self) -> f64
+Alignment::pose_at(&self, station: f64) -> Option<Pose>
+Alignment::sample(&self, spacing: f64) -> Result<Vec<Pose>,_>
+Alignment::validate_grade(&self, GradeLimit::Trunk|Lane) -> Result<(),GradeViolation>
+
+dc_world::roads::{RoadRibbon, RibbonOptions, RoadRibbonError, ROAD_LIFT, WALK_LIFT, SIDEWALK_W}
+RibbonOptions { half_width: f64, spacing: f64, crossfall: f64, grade_limit: GradeLimit }
+RoadRibbon::from_survey(&Alignment, RibbonOptions, &Survey) -> Result<RoadRibbon,_>
+// RoadRibbon { vertices: Vec<[f64;3]> survey metres, indices: Vec<u32> upward }
+```
+
+- `Pose { station, position:[f64;3], normal:[f64;2], ... }`; normal is the
+  horizontal side vector. Buildings/frontage should offset along `pose.normal`.
+- Grade limits: Trunk 6%, Lane 8%; crossfall capped 2%; ROAD_LIFT 0.055 m.
+- App integration maps ribbon survey vertices through `County.frame` and
+  accumulates display-space normals (see `dc-app::append_ribbon`).
+
 ## Renderer (owner: tm-render-port-1und8)
 
 - Must preserve `dc_render::Renderer::{new,resize,size,upload_mesh,draw}` and
