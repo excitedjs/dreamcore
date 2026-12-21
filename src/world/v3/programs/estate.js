@@ -1,13 +1,14 @@
 // Phase 3 Residential Estate Compound Emitter (L08..L15 — Dongfeng-Grade Courtyard Living!).
 // Actively consumes ALL 15 seed levels: 6 distinct cohorts, 4 distinct courtyard layouts,
 // and per-unit wings/floors/units/fixtures/details (mutating any leaf visibly updates ONLY that bay!).
-import {local,seeded,rand,pick,vary,box,flat,panel,quad,triangle,ground,solid,column,rod,wire,hangingFabric,light,lod,M,FX} from '../../geometry.js'
+import {local,seeded,rand,pick,vary,box,flat,panel,quad,triangle,ground,solid,column,rod,tube,wire,hangingFabric,light,lod,M,FX} from '../../geometry.js'
 import {estateIdentity,balconyBay} from '../../architecture.js'
+import {component,componentKey,householdKey,property} from '../../household.js'
 import {house,houseFinish} from '../../districts/houses.js'
 import {estateGate,yardScene} from '../../districts/estate-life.js'
 import {bikeShed,washStand} from '../../districts/outbuildings.js'
 import {pingPongTable} from '../../districts/park.js'
-import {bench,bicycle,notice,laundry,pot,tuft} from '../../props.js'
+import {awning,bench,bicycle,notice,laundry,pot,tuft} from '../../props.js'
 import {emitOrganicTree} from '../streetlife.js'
 import {COURT_LANE} from './spec.js'
 import {toQ,fromQ} from '../frame.js'
@@ -29,42 +30,48 @@ export function emitTerracePlinth(w,d,col=0x87837a,proxy=false,entryX=0,rearRim=
   }
 }
 
+// Air conditioners were an uncommon household upgrade in these blocks.
+function cooledHouseholds(building){
+  const cooling=componentKey(building.seed,'residential cooling')
+  const roll=property(cooling,'adoption')()
+  if(roll>=.24)return new Set()
+  const stair=(building.slots-1)/2
+  const occupied=building.wings[0].floors.slice(1).flatMap(({floor})=>
+    building.wings.flatMap(wing=>wing.floors[floor].units)
+      .filter((unit,bay)=>bay!==stair&&unit.occupied&&unit.fixtures.some(fixture=>fixture.role==='ac'&&fixture.present)))
+  const offset=Math.floor(property(cooling,'households')(0,occupied.length))
+  const count=Math.min(roll<.08?2:1,occupied.length)
+  return new Set(Array.from({length:count},(_,i)=>occupied[(offset+i)%occupied.length].id))
+}
+
 // Actively render per-unit L11..L15 household details on the front facade directly from spec.building.wings!
 // Guarantees mutating ANY unit's curtain, AC, rack, grille, wear, or prop visibly changes ONLY that unit's geometry!
-function emitUnitInheritanceDetails(building,slabX,slabZ){
+function emitUnitInheritanceDetails(building,slabX,slabZ,side){
   const {slots,levels,depth,wings}=building
-  const pitch=3.6, w=slots*pitch, frontZ=slabZ+depth*0.5+0.04
+  const pitch=3.6, frontZ=.04
   const midBay=Math.floor((slots-1)/2)
-  for(let wi=0;wi<wings.length;wi++){
-    const wing=wings[wi]
-    const bayOffset=wi===0?0:3
-    for(const flSpec of wing.floors){
-      const wy=flSpec.floor*3.05+1.55
-      for(let bi=0;bi<flSpec.units.length;bi++){
-        const u=flSpec.units[bi]
-        const bayIdx=bayOffset+bi
-        if(bayIdx>=slots)continue
+  local(slabX,0,slabZ+side*depth*.5,side>0?0:Math.PI,()=>{
+    for(let floor=0;floor<levels;floor++){
+      const wy=floor*3.05+1.55
+      const units=wings.flatMap(wing=>wing.floors[floor].units)
+      for(let bayIdx=0;bayIdx<slots;bayIdx++){
         // Preserve the open ground-floor lobby passage (house() gap=3.55 m centered on midBay)!
-        if(flSpec.floor===0&&bayIdx===midBay)continue
-        const wx=slabX-w*0.5+(bayIdx+0.5)*pitch
+        if(floor===0&&bayIdx===midBay)continue
+        const u=units[side===1?bayIdx:slots-1-bayIdx]
+        const wx=(bayIdx-midBay)*pitch
         // Curtain / occupancy tint inset panel driven directly by L13 u.curtain & u.occupied!
         const cTint=u.occupied?(0x889990+((u.curtain*0x070503)&0x2f2f2f)):0x3c4340
-        panel(wx,wy,frontZ+0.015,0.42,0.56,'curtain'+(u.curtain%9),cTint,FX.glass,u.occupied&&flSpec.floor===0?0.35:0)
+        panel(wx,wy,frontZ+0.015,0.42,0.56,'curtain'+(u.curtain%9),cTint,FX.glass,u.occupied&&floor===0?0.35:0)
         for(const fx of u.fixtures){
           if(!fx.present)continue
           const dWear=fx.details.find(d=>d.role==='wear')?.v??0.5
           const dProp=fx.details.find(d=>d.role==='prop')?.v??0.5
-          if(fx.role==='ac'&&flSpec.floor>=1){
-            // Per-unit AC bracket condenser driven directly by L14 ac fixture + L15 wear tint!
-            const acCol=dWear>0.5?0xbcb9aa:0xc8c5b8
-            box(wx+1.15,wy-0.42,frontZ+0.24,0.72,0.46,0.34,acCol,M.paint)
-            box(wx+1.15,wy-0.68,frontZ+0.20,0.68,0.04,0.40,0x585c55,M.iron)
-          }else if(fx.role==='rack'&&flSpec.floor>=1){
+          if(fx.role==='rack'&&floor>=1){
             // Per-unit drying rack / hanging cloth driven directly by L14 rack + L15 prop color!
             box(wx,wy+0.64,frontZ+0.34,1.35,0.03,0.03,0x555952,M.iron)
             const clothCol=[0xc8d2d0,0xd6c7a8,0x8c3c36,0x48627a][Math.floor(dProp*4)%4]
             panel(wx+(dProp-0.5)*0.4,wy+0.26,frontZ+0.35,0.48,0.68,M.plain,clothCol)
-          }else if(fx.role==='grille'&&flSpec.floor===0){
+          }else if(fx.role==='grille'&&floor===0){
             // Per-unit ground-floor iron security bars!
             box(wx,wy,frontZ+0.12,1.52,0.035,0.035,0x4c544e,M.iron)
             box(wx,wy-0.48,frontZ+0.12,1.52,0.035,0.035,0x4c544e,M.iron)
@@ -76,7 +83,7 @@ function emitUnitInheritanceDetails(building,slabX,slabZ){
         }
       }
     }
-  }
+  })
 }
 
 const COURT_FLOOR=.012, COURT_FOUNDATION=-2.35, PASSAGE=3.55
@@ -103,8 +110,10 @@ function courtyardGate(z,identity,plate,proxy){
     courtBlock(proxy,x,.17,z,.75,.34,.74,0x79796e,M.stone)
     if(!proxy){
       box(x,2.93,z,.79,.15,.79,0x99988c,M.stone)
-      box(x,3.08,z,.38,.17,.36,0xc9be9a,M.paint,FX.lamp,1.5)
-      light(x,3.02,z-.16,.88)
+      // Hang the lamp from the lintel, clear of the solid pier below it.
+      const lampX=x-Math.sign(x)*.68
+      box(lampX,2.96,z,.38,.17,.36,0xffe4af,M.paint,FX.lamp,2)
+      light(lampX,2.82,z,.88)
       panel(x,1.63,z+.343,.26,.42,'notice',0xd7c6a2)
     }
   }
@@ -159,6 +168,27 @@ function courtyardBoundary(court,bounds,spec,identity,proxy){
     quad([a,COURT_FOUNDATION,edge],[b,COURT_FOUNDATION,edge],
       [b,COURT_FLOOR,edge],[a,COURT_FLOOR,edge],0x767268,M.stone)
   }
+}
+
+function courtyardGateLife(front,slabFront,building,gateSeed,identity){
+  const hand=gateSeed&1?1:-1
+  // As at the authored entrance, the parked leaf runs alongside the wall.
+  // Its inner end is beyond the stone pier and the apron stays open.
+  const z=front-.368, x=hand*3.43
+  local(x,0,z,Math.PI,()=>{
+    for(const y of [.17,1.46])panel(0,y,0,1.68,.053,M.iron,identity.frame)
+    for(let i=0;i<=7;i++)panel((i-3.5)*.231,.815,0,.028,1.31,M.iron,identity.frame)
+    quad([-.78,.54,.002],[.78,1.16,.002],[.78,1.20,.002],[-.78,.58,.002],0x586760,M.iron)
+    panel(hand*.78,.86,.006,.085,.16,M.iron,0x876c51)
+  })
+  for(const [dx,y,w,h,asset] of [[3.04,1.17,.31,.43,'notice'],[3.42,1.11,.25,.34,'ad3'],[3.74,1.20,.27,.36,'ad5']])
+    panel(-hand*dx,y,front-.039,w,h,asset,0xd9c7a6)
+
+  const bay=(building.slots-1)/2+hand
+  const unit=householdKey(building.seed,'front',0,bay)
+  const shade=componentKey(unit,'awning')
+  component(unit,'awning geometry',()=>awning(building.offset+hand*building.width/building.slots,
+    COURT_FLOOR+2.68,slabFront+.008,.89,property(shade,'reach')(.44,.59),property(shade,'stripe')()<.5))
 }
 
 function courtyardSlabRoof(w,d,h,identity,col,seed,proxy){
@@ -228,19 +258,26 @@ function courtyardSlabRoof(w,d,h,identity,col,seed,proxy){
   if(!proxy)for(let i=-2;i<=2;i++)box(ax+i*.31,top,0,.022,.025,.65-Math.abs(i)*.09,0x656659,M.iron)
 }
 
-function courtyardWindow(unit,x,y,width,stair,balconyWidth,closed,identity,proxy){
+// Match houses.windowUnit's independent household draws. A curtain change
+// should never switch a lamp on, and a vacant flat stays dark on every side.
+function roomGlow(seed,occupied,chance){
+  if(!occupied)return 0
+  const window=componentKey(seed,'window')
+  return property(window,'light')()<chance?property(window,'brightness')(.48,1.47):0
+}
+
+function courtyardWindow(unit,x,y,width,stair,balconyWidth,closed,identity,proxy,cooled,projection,glow){
   const height=stair?1.9:1.57
   const trim=identity.frame, sill=0xaba798
-  const figure=proxy?0x7a8981:unit.occupied?0x929f96:0x65736e
-  panel(x,y,.096,width,height,proxy?'curtain0':`curtain${unit.curtain%9}`,figure,FX.glass,
-    !proxy&&unit.occupied&&unit.curtain%3===0?.38:0)
+  const figure=proxy?0x7a8981:glow?0xbab3a4:unit.occupied?0x929f96:0x65736e
+  panel(x,y,.096,width,height,proxy?'curtain0':`curtain${unit.curtain%9}`,figure,FX.glass,glow)
   if(proxy)return
   // The shallow jambs leave glazing visibly behind the forward masonry edges.
   for(const s of [-1,1])box(x+s*(width*.5+.065),y,.056,.13,height+.12,.19,0x959286,M.stone)
   box(x,y+height*.5+.06,.060,width+.26,.121,.18,0x959286,M.stone)
   box(x,y-height*.5-.07,.104,width+.27,.123,.26,sill,M.stone)
   lod(1,()=>{
-    for(const k of [-1,1])box(x+k*(width/2+.045),y,.104,.065,height,.12,trim,M.iron)
+    for(const k of [-1,1])panel(x+k*(width/2+.045),y,.164,.065,height,M.iron,trim)
     for(const dy of [-.47,.24,.47])panel(x,y+height*dy,.112,width,.055,M.iron,trim)
     for(const k of [-1,1])panel(x+k*width*.178,y,.114,.048,height,M.iron,trim)
   })
@@ -253,18 +290,18 @@ function courtyardWindow(unit,x,y,width,stair,balconyWidth,closed,identity,proxy
       const n=5+Math.floor(prop*4)
       for(let i=0;i<=n;i++)box(x+width*(i/n-.5),y,.217,.019,height,.028,vary(0x535e53,.8+wear*.32),M.iron)
       box(x,y-.29,.224,width+.11,.031,.031,trim,M.iron)
-    }else if(fx.role==='ac'){
+    }else if(fx.role==='ac'&&cooled){
       const dx=stair?x+(prop-.5)*.27:x+(prop<.5?-1:1)*(width/2+.31), ay=y-(stair?1.32:.62)
-      const az=balconyWidth?1.37:.27
+      const az=balconyWidth?1.37*projection:.27
       box(dx,ay,az,.58,.39,.38,vary(0xc7c6b8,.88+wear*.18),M.paint)
       panel(dx-.058,ay,az+.193,.314,.28,M.iron,0x414740)
       for(let i=-2;i<=2;i++)panel(dx-.058,ay+i*.043,az+.196,.279,.012,M.iron,0x747b70)
       box(dx,ay-.231,az-.024,.62,.058,.47,0x6d6e61,M.iron)
     }else if(fx.role==='rack'){
-      const front=closed?1.44:balconyWidth?1.23:.37
+      const front=closed?1.44*projection:balconyWidth?1.23*projection:.37
       const cloth=[0xc8d2d0,0xd6c7a8,0x895448,0x51757b][Math.floor(prop*4)%4]
       const dx=x+(prop-.5)*.74, railY=y+.35
-      const bracket=0x666e64, mountZ=closed?1.22:0
+      const bracket=0x666e64, mountZ=closed?1.22*projection:0
       const mountX=closed?balconyWidth*.32:width/2+.17
       lod(1,()=>{
         for(const side of [-1,1]){
@@ -281,8 +318,8 @@ function courtyardWindow(unit,x,y,width,stair,balconyWidth,closed,identity,proxy
   }
 }
 
-function courtyardBalcony(x,y,width,identity,closed,proxy){
-  const depth=1.24, z=.55, railZ=1.14
+function courtyardBalcony(x,y,width,identity,closed,proxy,projection,glow){
+  const depth=1.24*projection, z=.55*projection, railZ=1.14*projection
   if(proxy){
     flat(x,y+.11,z,width,depth,0xa5a294,M.stone)
     panel(x,y+.47,railZ,width,.99,M.paint,identity.paint)
@@ -296,7 +333,8 @@ function courtyardBalcony(x,y,width,identity,closed,proxy){
     box(x,y+.52,railZ,width,.91,.12,identity.paint,M.tile,FX.wall)
     if(closed){
       box(x,y+1.67,railZ,width,1.38,.12,identity.frame,M.paint)
-      panel(x,y+1.70,railZ+.062,width-.13,1.24,'curtain4',0x82968d,FX.glass)
+      // The enclosure hides the room pane. Carry its light through the outer glass.
+      panel(x,y+1.70,railZ+.062,width-.13,1.24,'curtain4',glow?0xbab3a4:0x82968d,FX.glass,glow*.8)
       for(const dx of [-.32,0,.32])box(x+dx*width,y+1.68,railZ+.076,.058,1.35,.038,identity.frame,M.iron)
     }
   }else{
@@ -305,11 +343,74 @@ function courtyardBalcony(x,y,width,identity,closed,proxy){
   }
 }
 
-function courtyardSlab(building,identity,slabX,slabZ,proxy){
+function balconyHousehold(x,y,width,projection,seed,drying,planting){
+  lod(1,()=>{
+    if(drying){
+      const length=Math.min(2.27,width-.34), z=1.12*projection, height=y+2.60
+      for(const s of [-1,1]){
+        const end=x+s*length*.5
+        rod([end,height,0],[end,height,z],.014,0x68675d,M.iron,4)
+        rod([end,height-.28,0],[end,height,z],.011,0x68675d,M.iron,4)
+      }
+      component(seed,'balcony laundry',()=>laundry(x,height,z,length))
+    }
+    if(planting){
+      const potSeed=componentKey(seed,'balcony trough')
+      const hand=property(potSeed,'side')()<.5?-1:1
+      const cx=x+hand*width*.25, z=1.13*projection, depth=.24*projection
+      box(cx,y+1.018,z,.63,.21,depth,0x9b6452,M.plaster)
+      box(cx,y+1.126,z,.68,.039,depth+.022,0xb19b81,M.stone)
+      flat(cx,y+1.148,z,.59,depth-.025,0x514635,M.soil)
+      for(let i=-2;i<=2;i++){
+        const px=cx+i*.105, h=property(potSeed,`shoot:${i}`)(.12,.27)
+        quad([px-.042,y+1.149,z],[px+.03,y+1.149,z+.015],
+          [px+.07,y+1.13+h*.52,z+.06],[px+hand*.11,y+1.149+h,z+.04],i%2?0x648449:0x496d43)
+      }
+    }
+  })
+}
+
+function courtyardPassageLife(seed,identity,levels){
+  const passage=componentKey(seed,'stairs and letterboxes')
+  const mailSide=property(passage,'mail side')()<.5?-1:1
+  const doors=[[0x49685c,0x3c554d],[0x647570,0x475e57],[0x7d6653,0x5e5044]]
+  for(const side of [-1,1])local(side*PASSAGE/2,0,0,-side*Math.PI/2,()=>{
+    for(const z of [-2.19,2.19]){
+      const [paint,inset]=property(passage,`door:${side}:${z}`).pick(doors)
+      box(z,1.06,.021,1.12,2.12,.052,0x49473c,M.iron)
+      box(z,1.06,.058,.99,2.08,.027,paint,M.paint)
+      box(z,2.16,.065,1.16,.12,.14,identity.entry,M.stone)
+      panel(z,1.60,.073,.32,.35,'door')
+      lod(1,()=>{
+        for(const y of [.39,.87])panel(z,y,.074,.82,.33,M.iron,inset)
+        panel(z-.355,1.08,.077,.082,.18,M.iron,0x443e34)
+        box(z-.334,1.10,.103,.118,.036,.052,0xc2a16d,M.iron)
+        panel(z,2.28,.006,.46,.15,'enter',0xe0d2b6)
+      })
+    }
+    if(side!==mailSide){
+      panel(0,1.5,.002,.64,.45,'notice',0xc5bea5)
+      return
+    }
+    lod(1,()=>{
+      const rows=levels>=5?3:2
+      box(0,1.16+rows*.105,.058,1.25,rows*.21+.048,.13,0x415a50,M.paint)
+      for(let row=0;row<rows;row++)for(let i=0;i<4;i++){
+        const x=(i-1.5)*.297, y=1.265+row*.21
+        panel(x,y,.126,.277,.192,M.iron,0x4e6b60)
+        panel(x,y+.041,.129,.184,.023,M.iron,0x222826)
+        panel(x-.036,y-.041,.13,.087,.028,M.plain,0xc7bea2)
+      }
+    })
+  })
+}
+
+function courtyardSlab(building,identity,slabX,slabZ,proxy,livingSide){
   const {slots,width:w,levels,depth,seed,unitNum,wings}=building
   const pitch=w/slots,h=3.05*levels
   const color=vary(identity.wall,identity.finish*(.95+(seed&127)/1600))
   const mat=identity.material
+  const cooling=proxy?null:cooledHouseholds(building)
   local(slabX,COURT_FLOOR,slabZ,0,()=>{
     const wing=(w-PASSAGE)/2
     for(const s of [-1,1]){
@@ -321,23 +422,23 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
     courtyardSlabRoof(w,depth,h,identity,color,seed,proxy)
     flat(0,.005,0,PASSAGE,depth,0x777c73,M.stone,FX.wet)
     if(!proxy){
-      for(const z of [-depth*.33,0,depth*.33]){
+      const passage=componentKey(seed,'passage lamps')
+      const fluorescent=property(passage,'fixture')()<.68
+      for(const end of [-1,0,1]){
+        const z=end*depth*.33
+        const power=property(passage,`power:${end}`)(.55,.82)
         box(0,2.99,z,PASSAGE,.11,.23,0xaaa595,M.stone)
-        box(0,2.91,z,.86,.07,.17,0xd8d7b5,M.plain,FX.lamp,1.7)
-        light(0,2.82,z,.61)
+        box(0,2.91,z,.86,.07,.17,fluorescent?0xefffda:0xffe4af,M.plain,FX.lamp,power*3.2)
+        light(0,2.82,z,power,fluorescent?1:0)
       }
-      for(const s of [-1,1])local(s*PASSAGE/2,0,0,-s*Math.PI/2,()=>{
-        for(const z of [-2.19,2.19]){
-          box(z,1.06,.021,1.08,2.12,.051,0x41574e,M.paint)
-          box(z,2.16,.065,1.16,.12,.14,identity.entry,M.stone)
-          panel(z,1.61,.05,.32,.35,'door')
-        }
-        panel(0,1.5,.002,.64,.45,'notice',0xc5bea5)
-      })
+      courtyardPassageLife(seed,identity,levels)
     }
     for(const side of [1,-1])local(0,0,side*depth/2,side>0?0:Math.PI,()=>{
       const bay=(slots-1)/2
       const entryPierD=side>0?.38:.16
+      const living=side===livingSide
+      // The rear setback is shallower, so its balconies tuck into the lot.
+      const projection=side>0?1:Math.min(1,(building.setback-.12)/1.56)
       for(const s of [-1,1]){
         courtBlock(proxy,s*2.02,1.50,entryPierD*.5,.32,3,entryPierD,identity.entry,M.stone)
         if(!proxy){
@@ -351,6 +452,7 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
       panel(-2.02,1.63,entryPierD+.008,.28,.23,'notice',0xd0cab2)
       // The concrete header keeps the address visible beside the entrance sign.
       panel(1.34,3.15,.817,.43,.195,`unit${unitNum}`)
+      let laundryLines=0, planters=0
       for(let floor=0;floor<levels;floor++){
         const y=3.05*floor
         if(!proxy)box(0,y+2.91,.036,w+.06,.111,.14,identity.band,M.stone)
@@ -359,13 +461,25 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
           const x=(j-bay)*pitch, stair=j===bay
           if(stair&&floor===0)continue
           const unit=units[side===1?j:slots-1-j]
-          const balconyWidth=side===1&&floor>0&&balconyBay(identity.balconies,j,slots)?pitch-.48:0
+          const balconyWidth=living&&floor>0&&balconyBay(identity.balconies,j,slots)?pitch-.48:0
           const closed=balconyWidth>0&&((seed>>>((j+floor*5)%24))&7)<Math.round(identity.closed*8)
-          if(balconyWidth)courtyardBalcony(x,y+.02,balconyWidth,identity,closed,proxy)
-          // The rear uses a quieter finish. It still has a full inhabited elevation.
-          const window=side===1?unit:{...unit,fixtures:[],curtain:(unit.curtain+floor+3)%9}
+          const household=householdKey(seed,side===1?'front':'rear',floor,j)
+          const glow=proxy?0:roomGlow(household,unit.occupied,stair?.49:living?.46:.34)
+          if(balconyWidth){
+            courtyardBalcony(x,y+.02,balconyWidth,identity,closed,proxy,projection,glow)
+            if(!proxy&&!closed&&unit.occupied){
+              const balcony=componentKey(household,'balcony')
+              const drying=laundryLines<3&&!unit.fixtures.some(f=>f.role==='rack'&&f.present)&&
+                property(balcony,'laundry presence')()<.40
+              const planting=planters<6&&!drying&&property(balcony,'plants')()<.46
+              if(drying||planting)balconyHousehold(x,y+.02,balconyWidth,projection,household,drying,planting)
+              laundryLines+=Number(drying)
+              planters+=Number(planting)
+            }
+          }
+          const window=living?unit:{...unit,fixtures:[],curtain:(unit.curtain+floor+3)%9}
           courtyardWindow(window,x,y+(stair?1.48:1.62),stair?1.38:balconyWidth?2.15:identity.window,
-            stair,balconyWidth,closed,identity,proxy)
+            stair,balconyWidth,closed,identity,proxy,cooling?.has(unit.id),projection,glow)
         }
       }
       if(!proxy)seeded(seed^(side*0x541ae0c8),()=>{
@@ -384,8 +498,10 @@ function courtyardSlab(building,identity,slabX,slabZ,proxy){
       panel(0,h-1.04,.102,1.36,.81,`unit${unitNum}`)
       for(let floor=0;floor<levels;floor++){
         const y=3.05*floor+1.62
+        const endUnit=side<0?wings[0].floors[floor].units[0]:wings[1].floors[floor].units.at(-1)
         for(const x of [-depth*.27,depth*.27]){
-          panel(x,y,.009,1.16,1.24,'curtain2',0x849089,FX.glass)
+          const glow=proxy?0:roomGlow(householdKey(seed,`end:${side}`,floor,Math.sign(x)),endUnit.occupied,.36)
+          panel(x,y,.009,1.16,1.24,'curtain2',glow?0xbab3a4:0x849089,FX.glass,glow)
           if(!proxy){
             box(x,y-.67,.053,1.32,.089,.14,identity.band,M.stone)
             panel(x,y,.016,.046,1.24,M.iron,identity.frame)
@@ -409,6 +525,16 @@ function courtWashCorner(proxy){
   column(-.52,.838,.075,.195,.083,0xe2e5d4,M.paint,9,.23)
   column(-.52,.918,.075,.213,.018,0x6c8e91,M.paint,9)
   box(.93,.947,.23,.21,.056,.33,0xa29477,M.wood)
+  lod(1,()=>{
+    // A washboard rests inside the right basin, with an enamel cup between the two.
+    quad([.29,.835,.30],[.68,.835,.30],[.68,.951,-.085],[.29,.951,-.085],0xa5845e,M.wood)
+    for(let i=0;i<4;i++){
+      const t=(i+1)/5, y=.839+t*.116, z=.30-t*.385
+      quad([.31,y,z],[.66,y,z],[.66,y+.004,z-.014],[.31,y+.004,z-.014],0xc3a881,M.wood)
+    }
+    column(-.058,.795,.25,.073,.095,0xe0dcd0,M.paint,5,.091)
+    column(-.058,.886,.25,.092,.013,0x567783,M.paint,5)
+  })
 }
 
 function courtWorkShed(proxy,locked,bike,identity){
@@ -536,6 +662,16 @@ function courtHouseholdWork(comp,spec,slabFront,identity,proxy){
         const y=.443
         courtBlock(proxy,0,y/2,0,1.94,y,.48,0x8d8c7e,M.stone)
         box(0,y,.02,1.96,.058,.51,0x817055,M.wood)
+        if(!proxy)lod(1,()=>{
+          // Thermos and folded paper on the bench, as at the authored porter window.
+          const thermos=componentKey(props.yardSeed,'bench thermos')
+          const tint=property(thermos,'color').pick([0xa74635,0x476f60])
+          column(-.64,.472,.105,.058,.219,tint,M.paint,5,.05)
+          column(-.64,.691,.105,.043,.031,0xd9d1b7,M.iron,5)
+          panel(-.574,.589,.105,.032,.108,M.iron,0x403e39)
+          flat(-.32,.487,.058,.29,.205,0xd4cab2)
+          for(let i=0;i<3;i++)flat(-.32,.489,.005+i*.028,.24,.009,0x8c8070,M.plain)
+        })
       }
     })
     if(court.gate||court.index%3===0){
@@ -563,6 +699,14 @@ function courtHouseholdWork(comp,spec,slabFront,identity,proxy){
   if(!proxy)lod(1,()=>{
     const {width,offset}=spec.building
     const meterX=offset-side*(width*.5-.13), frontZ=slabFront+.045
+    // The porcelain blocks and strapped junction box serve the existing drop wires.
+    if(court.gate){
+      for(const y of [2.43,2.83])panel(poleX,y,z+.047,.13,.036,M.iron,0x514c42)
+      box(poleX,2.64,z+.08,.24,.36,.12,0x686c60,M.iron)
+      panel(poleX,2.66,z+.143,.20,.22,M.paint,0x877f6a)
+      tube([[poleX,2.81,z+.10],[poleX,3.07,z+.10],[poleX,3.21,z+.035],[poleX,4.42,z+.035]],.015,0x494640,M.iron,3)
+      for(const dx of [-.052,.052])panel(poleX+dx,4.73,z+.02,.044,.087,M.plaster,0xc7c4ad)
+    }
     box(meterX,3.42,frontZ,.24,.52,.08,0x5e6860,M.iron)
     panel(meterX,3.44,frontZ+.042,.15,.16,'notice')
     box(poleX,4.71,z,.099,.13,.33,0x7c8073,M.iron)
@@ -591,6 +735,7 @@ function emitSharedCourtyard(lx,lz,comp,spec,yaw,proxy){
         box(0,(COURT_FOUNDATION+h)*.5,front+z,width,h-COURT_FOUNDATION,depth,0x817e71,M.stone)
         if(!proxy)ground(0,h,front+z,width,depth)
       }
+      if(!proxy)lod(1,()=>courtyardGateLife(front,slabFront,building,court.seed,identity))
     }
     const pathZ=(slabFront+laneStart)*.5
     flat(building.offset,COURT_FLOOR+.003,pathZ,3.55,laneStart-slabFront,0x91948a,M.stone)
@@ -602,7 +747,7 @@ function emitSharedCourtyard(lx,lz,comp,spec,yaw,proxy){
         flat(x+s*.84,COURT_FLOOR+.003,z+.36,rand(.46,1.25),rand(.16,.32),0x6b7165,M.stone,FX.wet)
       }
     })
-    courtyardSlab(building,slabIdentity,building.offset,slabZ,proxy)
+    courtyardSlab(building,slabIdentity,building.offset,slabZ,proxy,comp.livingSide??1)
     courtHouseholdWork(comp,spec,slabFront,identity,proxy)
   })
 }
@@ -672,8 +817,14 @@ export function emitEstateCompound(lx,lz,comp,spec,yawDisplay,proxy){
     }
 
     // Full Dongfeng-grade residential slab + distinct 6th cohort brick dado accent!
+    const cooling=cooledHouseholds(building)
+    const livingSide=comp.livingSide??1
+    const units=Array.from({length:levels},(_,floor)=>building.wings.flatMap(wing=>wing.floors[floor].units))
     seeded(seed,()=>{
-      house(slabX,slabZ,0,unitNum,levels,slots,false,depth,{family:family%5,seed})
+      house(slabX,slabZ,0,unitNum,levels,slots,false,depth,{
+        family:family%5,seed,livingSide,
+        allowCooling:(floor,bay)=>cooling.has(units[floor][livingSide===1?bay:slots-1-bay]?.id),
+      })
       if(family===5){
         // Distinct 6th cohort (褐砖住宅) warm umber brick parapet cap + split dado flanking the open 3.55 m passage!
         box(slabX,h+0.55,slabZ,w+0.22,0.45,depth+0.22,0x7d5444,M.redbrick)
@@ -683,7 +834,7 @@ export function emitEstateCompound(lx,lz,comp,spec,yawDisplay,proxy){
     })
 
     // Actively render per-unit L11..L15 household details directly from spec.building.wings!
-    emitUnitInheritanceDetails(building,slabX,slabZ)
+    emitUnitInheritanceDetails(building,slabX,slabZ,livingSide)
 
     // Front street-facing Estate Gate (brick pillars, lattice gate, ivy, porter lodge, gate lamp!)
     local(0,0,gateZ,0,()=>{

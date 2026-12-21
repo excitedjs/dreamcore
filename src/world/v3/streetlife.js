@@ -3,7 +3,8 @@
 // non-overlapping furniture reservations (>= 2.8 m), exact local grounding (finishedHeightAt),
 // globally deduplicated 30 m utility poles with EXACT rotated crossarm sockets shared across full & proxy LODs,
 // 4 unique overhead conductors (0 duplicates!), and v3-isolated grounded traffic lights!
-import {local,seeded,lod,box,flat,quad,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vmul,M,FX,TAU} from '../geometry.js'
+import {local,seeded,lod,box,flat,panel,quad,triangle,column,wire,loop,rod,solid,ground,light,bladeLeaf,vary,rand,cross,unit as vunit,vadd,vsub,vmul,M,FX,TAU} from '../geometry.js'
+import {urbanCanopy} from './canopy.js'
 import {child,unit,bits} from './seed.js'
 import {toQ,fromQ} from './frame.js'
 import {streetV,streetFrame} from './alignment.js'
@@ -15,6 +16,12 @@ import {busStop} from '../districts/street-furniture.js'
 import {shopLayout,thresholdDepth} from '../districts/highstreet.js'
 import {buildCompoundSpec} from './programs/spec.js'
 import {commerceShopLayouts} from './programs/commerce.js'
+import {bikeDetail} from '../details/bikedetail.js'
+import {grassFan} from '../vegetation/understory.js'
+import {leafSprays} from '../vegetation/leafdetail.js'
+import {emitArbor} from './arbor.js'
+import {streetNameForJunction,emitStreetNamePlate} from './street-names.js'
+import {emitGutters} from './gutters.js'
 import {BASIN_PITCH} from './limits.js'
 
 const P=BASIN_PITCH
@@ -69,8 +76,8 @@ function v3TrafficLightProxy(){
 
 // A parked, kickstand-supported roadster. Its compact footprint shares the
 // same reserved curbside space as a bench and stays off the carriageway.
-function curbBicycle(){
-  const dark=0x303934, metal=0x8e9388
+function curbBicycle(visualOnly=false,color=0x303934,detailSeed=null){
+  const dark=color, metal=0x8e9388
   for(const x of [-0.55,0.55]){
     loop(x,0.35,0,0.34,0.025,0x292c29,true,12)
     rod([x,0.35,-0.05],[x,0.35,0.05],0.03,metal,M.iron,4)
@@ -81,16 +88,29 @@ function curbBicycle(){
   rod([0.32,1.03,-0.16],[0.32,1.03,0.16],0.018,metal,M.iron,4)
   box(-0.22,0.88,0,0.26,0.06,0.14,0x473e35,M.wood)
   rod([-0.12,0.32,0],[0,0.01,0.14],0.015,metal,M.iron,4)
-  solid(0,0.48,0,1.55,0.95,0.34)
+  if(visualOnly&&detailSeed!==null)lod(1,()=>seeded(detailSeed,()=>bikeDetail((detailSeed&0xffff)/1000,(detailSeed>>>16)/1000,color)))
+  if(!visualOnly)solid(0,0.48,0,1.55,0.95,0.34)
+}
+
+// Dongfeng's notice, with the same enamel frame and printed panels. It is
+// scenery on the narrow curb strip and deliberately adds no collision.
+function curbNotice(){
+  box(0,1.555,0,3.84,1.63,.106,0x315451,M.iron)
+  box(0,2.429,0,4.03,.093,.59,0x486566,M.iron)
+  for(const k of [-1,1])column(k*1.74,.01,0,.053,2.46,0x456461,M.iron)
+  panel(0,2.177,.06,1.05,.249,'courtTitle')
+  panel(-.72,1.438,.061,1.594,1.073,'notice')
+  panel(.56,1.438,.061,.694,1.077,'ad3')
+  panel(1.376,1.438,.061,.69,1.077,'ad5')
 }
 
 // Muted 1990s summer olive-green palettes calibrated to match vegetation/stand.js hero trees under FX.foliage translucency!
 const TREE_SPECIES={
-  plane:{kind:0,tint:0x44622b,size:0.62,breadth:0.44,bark:0x6d5f4c},
-  poplar:{kind:1,tint:0x4a6932,size:0.54,breadth:0.42,bark:0x837966},
-  pagoda:{kind:2,tint:0x50682e,size:0.54,breadth:0.38,bark:0x675743},
-  camphor:{kind:3,tint:0x345626,size:0.58,breadth:0.38,bark:0x645144},
-  willow:{kind:4,tint:0x4e6830,size:0.68,breadth:0.20,bark:0x5f5342},
+  plane:{kind:0,tint:0x44622b,size:0.37,breadth:0.44,bark:0x6d5f4c},
+  poplar:{kind:1,tint:0x4a6932,size:0.31,breadth:0.42,bark:0x837966},
+  pagoda:{kind:2,tint:0x50682e,size:0.30,breadth:0.38,bark:0x675743},
+  camphor:{kind:3,tint:0x345626,size:0.32,breadth:0.38,bark:0x645144},
+  willow:{kind:4,tint:0x4e6830,size:0.38,breadth:0.20,bark:0x5f5342},
 }
 const UP=[0,1,0]
 // A 1.25 m pavement leaves 3 cm behind this rim and 30 cm to the kerb.
@@ -98,7 +118,7 @@ const TREE_CURB_OFFSET=.76, PIT_WIDTH=.92
 
 // The distant crown groups overlapping sprays at the ends of three forks.
 // Both levels share the same trunk dimensions, species and approximate spread.
-export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plane',height=null,spread=null,pitYaw=0}={}){
+export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plane',height=null,spread=null,pitYaw=0,urban=true}={}){
   const sp=TREE_SPECIES[species]??TREE_SPECIES.plane
   const isWillow=species==='willow', isPoplar=species==='poplar'
   // The pit belongs to the pavement. Only the tree gets a random rotation.
@@ -106,18 +126,26 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
     box(0,.04,0,PIT_WIDTH,.22,PIT_WIDTH,0x848178,M.stone)
     ground(0,.15,0,PIT_WIDTH,PIT_WIDTH)
     flat(0,.155,0,PIT_WIDTH-.18,PIT_WIDTH-.18,0x4c4639,M.soil)
+    // Young weeds crowd one edge of the pit, with space around the root flare.
+    seeded(seed^0x731a,()=>lod(1,()=>{
+      const start=rand(0,TAU),count=Math.floor(rand(3,8))
+      for(let i=0;i<count;i++){
+        const a=start+i*rand(.51,.89),x=.246*Math.cos(a),z=.246*Math.sin(a)
+        local(x,.156,z,a,()=>grassFan(rand(.15,.29),rand(.12,.22),vary(0x718449,rand(.83,1.12))))
+      }
+    }))
   })
   seeded(seed,()=>local(lx,y,lz,rand(0,TAU),()=>{
     const h=height??(6.8+rand(0,2.2))
-    const r=(spread??(isPoplar?0.65:isWillow?1.18:1.16))*(2.0+h*0.18)
+    const width=spread??(isPoplar?0.65:isWillow?1.18:1.16)
+    const r=width*(2.0+h*0.18)
+    if(full&&urban)urbanCanopy(h,width)
     const bark=vary(sp.bark,rand(0.9,1.1))
     const trunkTop=h*(isPoplar?0.42:0.46)
 
-    column(0,-0.35,0,Math.max(0.14,h*0.023),trunkTop+0.35,bark,full?M.bark:M.wood,full?6:4,Math.max(0.09,h*0.015))
-    if(whitewash)column(0,0.05,0,Math.max(0.15,h*0.024),1.15,0xd4d0c4,M.paint,full?6:4,Math.max(0.13,h*0.021))
-    if(full)solid(0,1.2,0,0.42,2.4,0.42)
-
     if(!full){
+      column(0,-0.35,0,Math.max(0.14,h*0.023),trunkTop+0.35,bark,M.wood,4,Math.max(0.09,h*0.015))
+      if(whitewash)column(0,0.05,0,Math.max(0.15,h*0.024),1.15,0xd4d0c4,M.paint,4,Math.max(0.13,h*0.021))
       // Three low boughs plus one overlapping upper crown. Every bough
       // reaches the trunk even in the sparser silhouette seen across water.
       for(let f=0;f<4;f++){
@@ -143,39 +171,73 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
       return
     }
 
+    const arbor=emitArbor(seed,{height:h,width,bark,whitewash,species})
+    solid(0,1.2,0,0.42,2.4,0.42)
+
     // Connected, overlapping sprays extend across the crown rather than
     // ending in isolated tufts. All foliage stays above pedestrian headroom.
     const nLimbs=5
     const tips=[]
     for(let b=0;b<nLimbs;b++){
-      const a=b*TAU/nLimbs+rand(-0.36,0.36)
-      const reach=r*rand(0.48,0.73), tipY=h*rand(0.66,0.91)
-      const mid=[Math.cos(a)*reach*0.48,trunkTop+(tipY-trunkTop)*0.46,Math.sin(a)*reach*0.48]
-      const tip=[Math.cos(a)*reach,tipY,Math.sin(a)*reach]
-      rod([0,trunkTop*0.86,0],mid,0.082,bark,M.bark,5,0.05)
-      rod(mid,tip,0.05,bark,M.bark,4,0.025)
-      tips.push([tip,a,0.85],[mid,a+0.45,0.52])
+      const base=arbor.tips[b%arbor.tips.length]
+      const a=Math.atan2(base[2],base[0])+(b>=3?(b%2?-.8:.8):0)+rand(-.28,.28)
+      const reach=r*rand(.12,.30), tipY=Math.max(base[1],h*rand(.70,.92))
+      const tip=[base[0]+Math.cos(a)*reach,tipY,base[2]+Math.sin(a)*reach]
+      const mid=base.map((x,i)=>(x+tip[i])*.5)
+      const inner=arbor.trunkTop.map((x,i)=>x+(base[i]-x)*.58)
+      rod(base,mid,0.05,bark,M.bark,5,0.035)
+      rod(mid,tip,0.035,bark,M.bark,4,0.018)
+      rod(arbor.trunkTop,inner,0.045,bark,M.bark,4,0.018)
+      tips.push([tip,a,0.85],[inner,a+0.45,0.64])
     }
-    tips.push([[rand(-0.18,0.18),h*0.92,rand(-0.18,0.18)],rand(0,TAU),1.0])
+    const upper=arbor.tips.reduce((a,b)=>a[1]>b[1]?a:b)
+    tips.push([upper,rand(0,TAU),1.0])
 
+    // On avenue trees, keep the lateral growth below the main crown. Start
+    // each bough inside the actual bole fork, not at the tree's nominal axis.
+    // A separate seed preserves the upper silhouette as these boughs vary.
+    if(whitewash)seeded(seed^0x17c38,()=>{
+      const start=rand(0,TAU),n=Math.floor(rand(2,5)),root=arbor.trunkTop
+      for(let i=0;i<n;i++){
+        const a=start+i*TAU/n+rand(-.33,.33),reach=r*rand(.35,.60)
+        const end=[Math.cos(a)*reach,h*rand(.56,.79),Math.sin(a)*reach]
+        const elbow=[.56*end[0]+rand(-.14,.14),root[1]+.36*(end[1]-root[1]),.56*end[2]+rand(-.14,.14)]
+        rod(root,elbow,.069,bark,M.bark,5,.045)
+        rod(elbow,end,.045,bark,M.bark,4,.017)
+        tips.push([end,a,.68],[elbow,a+rand(1.1,2.1),.45])
+        // Retain Dongfeng's fine folded sprays on the lowest sunlit forks,
+        // where the player sees leaf edges against the sky at arm's length.
+        seeded(seed^0x615b^i,()=>{
+          const clear=p=>[p[0],Math.max(2.93,p[1]),p[2]]
+          const dir=vunit(vsub(end,elbow))
+          leafSprays(end,elbow,dir,sp.kind,r*.38,clear)
+          leafSprays(elbow,root,dir,sp.kind,r*.29,clear)
+        })
+      }
+    })
     for(let ti=0;ti<tips.length;ti++){
       const [rootPt,baseAz,tier]=tips[ti]
       for(let sIdx=0;sIdx<3;sIdx++){
-        const nLeaves=24
+        const nLeaves=30
         const emitShoot=()=>{
           const shootAz=baseAz+sIdx*2.15+rand(-0.48,0.48)
-          const shootPitch=isWillow?rand(-0.82,-0.22):isPoplar?rand(0.12,0.62):rand(-0.26,0.46)
+          const shootPitch=isWillow?rand(-0.9,-0.24):isPoplar?rand(0.12,0.76):rand(-0.52,0.78)
           const fwd=vunit([Math.cos(shootAz),shootPitch,Math.sin(shootAz)])
-          const shootLen=r*rand(0.38,0.62)
-          const shootEnd=vadd(rootPt,vmul(fwd,shootLen))
-          shootEnd[1]=Math.max(2.85,shootEnd[1])
-          rod(rootPt,shootEnd,0.018,bark,M.bark,3,0.008)
+          const shootLen=r*(tier<.5?rand(.23,.41):rand(.38,.62))
+          const crosswise=vunit(cross(UP,fwd)), bend=isWillow?-.22:rand(-.16,.22),path=[rootPt]
+          for(let k=1;k<=3;k++){
+            const t=k/3,point=vadd(rootPt,vmul(fwd,shootLen*t))
+            point[1]=Math.max(2.85,point[1]+shootLen*bend*Math.sin(Math.PI*t))
+            path.push(vadd(point,vmul(crosswise,shootLen*rand(-.07,.07)*t)))
+            rod(path[k-1],path[k],.018-.003*k,bark,M.bark,3,.008)
+          }
           for(let j=0;j<nLeaves;j++){
             const t=0.05+0.95*(j/(nLeaves-1))
-            const orig=rootPt.map((v,i)=>v+(shootEnd[i]-v)*t)
+            const k=Math.min(2,Math.floor(t*3)),f=t*3-k
+            const orig=path[k].map((v,i)=>v+(path[k+1][i]-v)*f)
             const la=shootAz+(j%2?-1:1)*rand(0.55,1.85)
             const dir=vunit([Math.cos(la),rand(-0.68,0.62)+(isWillow?-1.10:0.06),Math.sin(la)])
-            const len=sp.size*rand(0.75,1.16)*(1.08-0.16*t)
+            const len=sp.size*rand(0.75,1.16)*(1.08-0.16*t)*(whitewash?.78:1)
             const tip=vadd(orig,vmul(dir,len))
             tip[1]=Math.max(2.65,tip[1])
             const across=vunit(cross(UP,dir))
@@ -183,7 +245,14 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
             const half=vmul(vunit(cross(norm,dir)),len*sp.breadth)
             const fold=vmul(norm,len*0.14)
             const shade=(0.74+0.30*tier)*(0.86+0.18*t)*rand(0.86,1.12)
-            bladeLeaf(orig,tip,half,fold,vary(sp.tint,shade),isWillow?0.95:0.57,sp.kind)
+            const color=vary(sp.tint,shade)
+            if(j%3===0)bladeLeaf(orig,tip,half,fold,color,isWillow?0.95:0.57,sp.kind)
+            else{
+              // Small individual diamond-shaped leaves between the folded
+              // hero leaves make a dense volume without broad crown plates.
+              const mid=vadd(orig,vmul(dir,len*.44))
+              quad(orig,vadd(mid,half),tip,vsub(mid,half),color,M.plain,FX.leaf)
+            }
           }
         }
         if(sIdx>=2)lod(1,emitShoot)
@@ -196,11 +265,13 @@ export function emitStreetTree(lx,y,lz,seed,full,whitewash=true){
   emitOrganicTree(lx,y,lz,seed,full,{whitewash,species:'plane'})
 }
 
-export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[]){
+export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],options={}){
   const {root,frame}=survey
   const {x0,x1,z0,z1,cx,cz}=bounds
   const streetNode=child(root,'streetlife',0)
   const reserved=[] // Non-overlapping furniture reservations [u, v, rad] in survey space!
+  const lifeCandidates=[]
+  const emittedBusStops=[]
 
   const tilePoint=(u,v,requireInside)=>{
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
@@ -220,7 +291,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       if(Math.abs(along)<5.2&&Math.abs(forward-(c.d*0.5+4.2))<6.8)return true
       // A commercial compound can contain several independently positioned
       // storefronts; its central gate corridor alone misses the outer doors.
-      if(c.kind==='commerce'&&c.node&&Math.abs(along)<c.w*.5+2&&forward>c.d*.5-4&&forward<c.d*.5+11){
+      if(c.kind==='commerce'&&c.node&&Math.abs(along)<c.w*.5+10&&Math.abs(forward)<c.d*.5+10){
         let doors=shopDoors.get(c)
         if(!doors){
           doors=commerceShopLayouts(c,buildCompoundSpec(c)).layouts.map(({sh,sx,sz,syaw})=>{
@@ -311,6 +382,12 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         const pitYaw=Math.atan2(...frame.vecToDisplay(ef.tx,ef.tz))
         const species=['plane','camphor','pagoda'][bits(node,'species',0)%3]
         emitOrganicTree(o.lx,finishedHeightAt(root,tu,tv)-0.02,o.lz,node.a,full,{whitewash:true,species,pitYaw})
+      }
+      if(full&&options.curbLife!==false)for(let n=Math.ceil((lo-3)/36);n*36+9<hi-6;n++){
+        const station=n*36+9, ef=crossFrame(rib,station)
+        if(!ef||!crossFrame(rib,station-5)||!crossFrame(rib,station+5))continue
+        const node=child(streetNode,'crossCurbLife',Math.round((rib.cross?.u??first.u)*1024),n)
+        lifeCandidates.push({node,station,axis:'cross',roadId:rib.id,frameAt:t=>crossFrame(rib,t)})
       }
       continue
     }
@@ -431,7 +508,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
             if(blocksSightlineIn(tU,tv,nearCompounds))continue
             const o=ownsPt(tU,tv)
             if(!tryReserve(tU,tv,1.6,{tx:ef.tx,tz:ef.tz,along:.23,across:.23}))continue
-            if(o)tlSpots.push({tU,tv,o,ef,side})
+            if(o)tlSpots.push({tU,tv,o,ef,side,junctionU:jn.u})
             break
           }
         }
@@ -450,12 +527,38 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         if(o&&tryReserve(lu,lv,1.4,.20))lampSpots.push({sIdx,lu,lv,o,ef,lampSide})
       }
       const dNode=child(streetNode,'curb',rowJ,sIdx,isEW?0:Math.round(offsetV*1024))
-      if(isEW&&Math.abs(sIdx)%4===2&&u-5>=uMinRib+1&&!nearJunc(u-5,-1)){
-        const efB=ewFrame(rowJ,u-5,SHELF_V)
-        const bu=efB.u-efB.nx*(hw+1.05), bv=efB.v-efB.nv*(hw+1.05)
-        const o=ownsPt(bu,bv)
-        if(o&&tryReserve(bu,bv,2.2,{tx:efB.tx,tz:efB.tz,along:3.36,across:1.04}))busSpots.push({dNode,bu,bv,o,efB})
-      }else if(unit(dNode,'bench',0)<0.36&&u+5<=uMaxRib-1&&!nearJunc(u+5,-1)){
+      let busPlaced=false
+      if(isEW&&!busSpots.length){
+        const first=bits(dNode,'busSide',0)%2?1:-1
+        outer:for(const shift of [-5,0,5])for(const side of [first,-first])for(const setback of [2.62,3.6,4.6,5.6,7,8.5,10,12]){
+          const station=u+shift
+          if(station<uMinRib+4||station>uMaxRib-4||!isUrbanAt(station)||nearJunc(station-4,side)||nearJunc(station+4,side))continue
+          const efB=ewFrame(rowJ,station,SHELF_V)
+          const bu=efB.u+side*efB.nx*(hw+setback),bv=efB.v+side*efB.nv*(hw+setback)
+          const o=ownsPt(bu,bv)
+          if(!o||!clearOfPads(bu,bv,nearCompounds,{tx:efB.tx,tz:efB.tz,along:3.36,across:1.04}))continue
+          let safe=true,low=Infinity,high=-Infinity
+          for(const x of [-3.36,-2.24,-1.12,0,1.12,2.24,3.36])for(const z of [-1.04,0,1.04]){
+            const pu=bu+efB.tx*x+efB.nx*z,pv=bv+efB.tz*x+efB.nv*z
+            const rd=roadAt(root,pu,pv),y=finishedHeightAt(root,pu,pv)
+            if(!ownsPt(pu,pv)||blocksSightlineIn(pu,pv,nearCompounds)||rd.kind!=='none'&&rd.dist<rd.halfW+1.5){safe=false;break}
+            low=Math.min(low,y);high=Math.max(high,y)
+          }
+          if(!safe)continue
+          if(high-low>.25)continue
+          // Keep an unobstructed route from the waiting area to the sidewalk.
+          const access=[]
+          for(let dist=1.25;dist<setback-1.04;dist+=.75){
+            const pu=efB.u+side*efB.nx*(hw+dist),pv=efB.v+side*efB.nv*(hw+dist)
+            if(!clearOfPads(pu,pv,nearCompounds,.26)||reserved.some(([ru,rv,rr])=>Math.hypot(pu-ru,pv-rv)<rr+.26)){safe=false;break}
+            access.push([pu,pv,.26])
+          }
+          if(!safe||!tryReserve(bu,bv,2.2,{tx:efB.tx,tz:efB.tz,along:3.36,across:1.04}))continue
+          reserved.push(...access)
+          busSpots.push({dNode,bu,bv,o,efB,side});busPlaced=true;break outer
+        }
+      }
+      if(!busPlaced&&unit(dNode,'bench',0)<0.36&&u+5<=uMaxRib-1&&!nearJunc(u+5,-1)){
         const efB=ewFrame(rowJ,u+5,offsetV)
         const bu=efB.u-efB.nx*(hw+0.95), bv=efB.v-efB.nv*(hw+0.95)
         const o=ownsPt(bu,bv)
@@ -483,6 +586,13 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
         const species=['plane','camphor','pagoda'][bits(tNode,'species',0)%3]
         emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,species,pitYaw})
       }
+    }
+
+    if(full&&options.curbLife!==false)for(let n=Math.ceil((uMinRib-6)/36);n*36+9<uMaxRib-3;n++){
+      const station=n*36+9
+      if(!isUrbanAt(station)||nearJunc(station,-1)||nearJunc(station,1))continue
+      const node=child(streetNode,'curbLife',rowJ,Math.round(offsetV*1024),n)
+      lifeCandidates.push({node,station,axis:isEW?'ew':'back',roadId:rib.id,frameAt:t=>ewFrame(rowJ,t,offsetV),halfW:isEW?4.2:2.6})
     }
 
     // Distant rear streets remain as before; main street retains a compact
@@ -628,18 +738,24 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
     }
 
     // 2. Traffic Lights (pre-reserved above!)
-    for(const {tU,tv,o,ef,side} of tlSpots){
+    for(const {tU,tv,o,ef,side,junctionU} of tlSpots){
       const ty=finishedHeightAt(root,tU,tv)
       const [txD,tzD]=frame.vecToDisplay(ef.tx,ef.tz)
       local(o.lx,ty-0.06,o.lz,Math.atan2(txD,tzD)+(side<0?Math.PI:0),()=>{
-        if(full)v3TrafficLight()
-        else v3TrafficLightProxy()
+        if(full){
+          v3TrafficLight()
+          const name=options.streetNames===false?null:streetNameForJunction(root,rowJ,junctionU)
+          if(name){
+            emitStreetNamePlate(name)
+            options.onStreetName?.({name,u:tU,v:tv,j:rowJ,junctionU,side,y:ty})
+          }
+        }else v3TrafficLightProxy()
       })
     }
 
     if(!full)continue
 
-    // 3. Street Lamps, Bus Stops, Benches, Storm Drains, Manholes & Curb Tufts!
+    // 3. Street Lamps, Bus Stops, Benches & Curb Tufts!
     for(const {sIdx,lu,lv,o,ef,lampSide} of lampSpots){
       const ly=finishedHeightAt(root,lu,lv)
       if(ly+5.2>=23.8)continue
@@ -649,13 +765,16 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       const yawLamp=lampSide>0?yawOut+Math.PI:yawOut
       local(o.lx,ly-0.06,o.lz,0,()=>seeded(lNode.a,()=>lamp(0,0,yawLamp,5.15)))
     }
-    for(const {dNode,bu,bv,o,efB} of busSpots){
+    for(const {dNode,bu,bv,o,efB,side} of busSpots){
       const by=finishedHeightAt(root,bu,bv)
       const [nxD,nzD]=frame.vecToDisplay(efB.nx,efB.nv)
       local(o.lx,by-0.06,o.lz,Math.atan2(nxD,nzD),()=>{
         box(0,-0.16,0,3.8,0.36,1.5,0x858178,M.stone)
         seeded(dNode.a,()=>busStop({style:bits(dNode,'bs',0)%3}))
       })
+      const stop={u:bu,v:bv,side,tx:efB.tx,tz:efB.tz,along:3.36,across:1.04}
+      emittedBusStops.push(stop)
+      options.onBusStop?.(stop)
     }
     for(const {dNode,bu,bv,o,efB} of benchSpots){
       const by=finishedHeightAt(root,bu,bv)
@@ -670,35 +789,8 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       if(u<uMinRib+1||u>uMaxRib-1||!isUrbanAt(u))continue
       const ef=ewFrame(rowJ,u,offsetV)
       const hw=isEW?4.2:2.6
-      const [txD,tzD]=frame.vecToDisplay(ef.tx,ef.tz)
-      const yawRoad=Math.atan2(txD,tzD)
       const dNode=child(streetNode,'curb',rowJ,sIdx,isEW?0:1)
-      // Kerbside cast-iron storm drain grate + road manhole cover strictly verified ON actual asphalt carriageway!
       const dSide=(sIdx&1)?1:-1
-      if(!nearJunc(u,dSide)){
-        const du=ef.u+dSide*ef.nx*(hw-0.42), dv=ef.v+dSide*ef.nv*(hw-0.42)
-        const rdD=roadAt(root,du,dv)
-        const oD=rdD.kind!=='none'&&rdD.dist<=rdD.halfW-0.18?ownsPt(du,dv):null
-        if(oD){
-          const dy=finishedHeightAt(root,du,dv)
-          local(oD.lx,dy+0.006,oD.lz,yawRoad,()=>{
-            flat(0,0,0,0.34,0.62,0x747774,'drain')
-            for(let k=-4;k<=4;k++)box(0,0.006,k*0.065,0.30,0.01,0.016,0x5a5d54,M.iron)
-          })
-        }
-      }
-      if(isEW&&Math.abs(sIdx)%2===0){
-        const mu=ef.u+ef.nx*1.2, mv=ef.v+ef.nv*1.2
-        const rdM=roadAt(root,mu,mv)
-        const oM=rdM.kind!=='none'&&rdM.dist<=rdM.halfW-0.4?ownsPt(mu,mv):null
-        if(oM){
-          const my=finishedHeightAt(root,mu,mv)
-          local(oM.lx,my+0.004,oM.lz,0,()=>{
-            column(0,0,0,0.32,0.012,0x454a49,M.iron,16)
-            loop(0,0.014,0,0.27,0.009,0x7d7b6a)
-          })
-        }
-      }
       // Curb-edge grass tufts
       if(unit(dNode,'tuft',0)<0.55&&!nearJunc(u,dSide)){
         const tu=ef.u+dSide*ef.nx*(hw+1.22), tv=ef.v+dSide*ef.nv*(hw+1.22)
@@ -707,4 +799,52 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[])
       }
     }
   }
+  // Pick at most one compact scene per tile, after every existing reservation
+  // has been made. The scenery cannot change full/proxy tree placement.
+  if(full&&options.curbLife!==false){
+    lifeCandidates.sort((a,b)=>bits(a.node,'curbPriority',0)-bits(b.node,'curbPriority',0))
+    scene:for(const candidate of lifeCandidates){
+      const {node,station,frameAt,axis,roadId}=candidate
+      const type=bits(node,'scene',0)%3===0?'notice':'bikes'
+      const preferred=bits(node,'side',0)%2?1:-1
+      for(const side of [preferred,-preferred]){
+        const base=frameAt(station)
+        if(!base)continue
+        const centerU=base.u+side*base.nx*((candidate.halfW??base.halfW??2.8)+.96)
+        const centerV=base.v+side*base.nv*((candidate.halfW??base.halfW??2.8)+.96)
+        if(!ownsPt(centerU,centerV))continue
+        const positions=[]
+        let clear=true
+        for(const offset of (type==='bikes'?[-.95,.95]:[0])){
+          const f=frameAt(station+offset)
+          if(!f){clear=false;break}
+          const hw=candidate.halfW??f.halfW??2.8
+          const u=f.u+side*f.nx*(hw+.96),v=f.v+side*f.nv*(hw+.96)
+          const along=type==='notice'?2.02:.86,across=type==='notice'?.295:.25
+          const o=tilePoint(u,v,false)
+          if(!clearOfPads(u,v,nearCompounds,{tx:f.tx,tz:f.tz,along,across})){clear=false;break}
+          for(const d of [-along,0,along]){
+            const pu=u+f.tx*d,pv=v+f.tz*d,rd=roadAt(root,pu-side*f.nx*across,pv-side*f.nv*across)
+            if(rd.kind==='none'||rd.id!==roadId||rd.dist<rd.halfW+.52||blocksSightlineIn(pu,pv,nearCompounds)){clear=false;break}
+          }
+          if(!clear||reserved.some(([ru,rv,rr])=>Math.hypot(u-ru,v-rv)<rr+(type==='notice'?1.25:.65))){clear=false;break}
+          positions.push({u,v,o,f,along,across})
+        }
+        if(!clear)continue
+        for(let i=0;i<positions.length;i++){
+          const {u,v,o,f}=positions[i],y=finishedHeightAt(root,u,v)
+          const [tx,tz]=frame.vecToDisplay(f.tx,f.tz)
+          const yaw=Math.atan2(-tz,tx)+(side>0?Math.PI:0)
+          local(o.lx,y,o.lz,yaw,()=>{
+            if(type==='notice')curbNotice()
+            else curbBicycle(true,i?0x493c34:0x32504b,i?null:node.a)
+          })
+        }
+        options.onCurbLife?.({type,axis,roadId,side,positions:positions.map(({u,v,along,across})=>({u,v,along,across}))})
+        break scene
+      }
+    }
+  }
+  if(full)emitGutters(survey,bounds,ribbons)
+  return emittedBusStops
 }

@@ -7,6 +7,7 @@
 // 0–42%; the current audit measures each court's full frontage instead.
 import assert from 'node:assert/strict'
 import {world} from '../../src/world/v3/seed.js'
+import {begin,finish} from '../../src/world/geometry.js'
 import {countyPlan} from '../../src/world/v3/county.js'
 import {nextCounty,settlementRank} from '../../src/world/v3/settlements.js'
 import {townPlan} from '../../src/world/v3/plan.js'
@@ -14,7 +15,8 @@ import {streetV,crossStation} from '../../src/world/v3/alignment.js'
 import {roadAt,urbanRoads} from '../../src/world/v3/roads.js'
 import {compoundsInBounds} from '../../src/world/v3/zoning.js'
 import {buildCompoundSpec} from '../../src/world/v3/programs/spec.js'
-import {commerceShopLayouts} from '../../src/world/v3/programs/commerce.js'
+import {commerceShopLayouts,emitCommerceCompound} from '../../src/world/v3/programs/commerce.js'
+import {shopLayout} from '../../src/world/districts/highstreet.js'
 
 const baseline=process.env.COMMERCIAL_BASELINE==='1'
 const failures=[]
@@ -115,14 +117,41 @@ assert.ok(blocksView({u:0,v:0},{u:10,v:0},visibilityFixture))
 assert.ok(!blocksView({u:0,v:3},{u:10,v:3},visibilityFixture))
 assert.ok(overlaps(visibilityFixture,{...visibilityFixture,su:6}))
 assert.ok(!overlaps(visibilityFixture,{...visibilityFixture,su:8}))
-function visibleFrom(centre,p,layouts,pads){
-  for(const {sx,sz,syaw,w} of layouts)for(const x of [-.3*w,0,.3*w]){
+function layoutFrame(p,l){
+  const s=Math.sin(l.syaw),c=Math.cos(l.syaw)
+  return {su:p.su+p.faceV*l.sx+p.faceU*l.sz,sv:p.sv-p.faceU*l.sx+p.faceV*l.sz,
+    faceU:p.faceV*s+p.faceU*c,faceV:-p.faceU*s+p.faceV*c,w:l.w,d:7}
+}
+function visibleFrom(centre,p,layouts,pads,allLayouts){
+  for(const l of layouts)for(const x of [-.3*l.w,0,.3*l.w]){
+    const {sx,sz,syaw}=l
     const lx=sx+Math.cos(syaw)*x+Math.sin(syaw)*3.5
     const lz=sz-Math.sin(syaw)*x+Math.cos(syaw)*3.5
     const target={u:p.su+p.faceV*lx+p.faceU*lz,v:p.sv-p.faceU*lx+p.faceV*lz}
-    if(!pads.some(q=>q.id!==p.id&&blocksView(centre,target,q)))return true
+    if(!pads.some(q=>q.id!==p.id&&blocksView(centre,target,q))&&
+      !allLayouts.some(q=>q!==l&&blocksView(centre,target,layoutFrame(p,q))))return true
   }
   return false
+}
+
+// Probe real emitted shop colliders, including every return-wing entrance.
+// Each ray samples the doorway and the forecourt with Walker's body radius.
+function clearShopDoors(p,spec,layouts){
+  begin({diagnostics:false})
+  emitCommerceCompound(0,0,p,spec,0,false)
+  const built=finish()
+  for(const l of layouts){
+    const d=shopLayout({...l.sh,family:l.sh.family%5}),a=Math.cos(l.syaw),b=Math.sin(l.syaw)
+    for(const z of [3,3.5,4,4.5,5]){
+      const x=l.sx+a*d.centre+b*z,v=l.sz-b*d.centre+a*z,y=p.padY+1
+      const blocked=built.collision.some(box=>{
+        const dx=x-box[0],dz=v-box[2],bx=dx*box[6]-dz*box[7],bz=dx*box[7]+dz*box[6]
+        return Math.abs(bx)<box[3]+.26&&Math.abs(bz)<box[5]+.26&&y>box[1]-box[4]&&y<box[1]+box[4]
+      })
+      if(blocked)return false
+    }
+  }
+  return true
 }
 
 const outerHighStreet={shops:0,homes:0}
@@ -150,14 +179,6 @@ function audit(seed,k,j,expected){
   }
   const crossMap=new Map(roads.crossings.map(x=>[x.id,x]))
   const facing=[]
-  // Side streets alone can make an unbroken strip of shops look like
-  // a taper in the overall figures. Inspect the high street itself too.
-  if(!k&&!j)for(const p of pads){
-    const d=Math.abs(p.su-centre.u)
-    if(p.frontage!==120||d<150||d>=200)continue
-    if(p.kind==='commerce'||p.kind==='market')outerHighStreet.shops++
-    if(p.kind==='hamlet'||p.kind==='estate'&&(!p.court||p.court.gate))outerHighStreet.homes++
-  }
   for(const p of pads){
     const retail=p.kind==='commerce'||p.kind==='market'
     const home=p.kind==='hamlet'||p.kind==='estate'&&(!p.court||p.court.gate)
@@ -165,7 +186,12 @@ function audit(seed,k,j,expected){
     const front=frontageOf(root,j,p,crossMap)
     if(!front)continue
     const grid=Math.abs(front.u-centre.u)+Math.abs(front.v-streetV(root,j,front.u,120))
-    let width=p.w,layouts=[]
+    // Inspect the actual aligned high-street frontage, not just its label.
+    if(!k&&!j&&p.frontage===120&&Math.abs(front.u-centre.u)>=150&&Math.abs(front.u-centre.u)<200){
+      if(retail)outerHighStreet.shops++
+      if(home)outerHighStreet.homes++
+    }
+    let width=p.w,layouts=[],allLayouts=[],spec
     if(home&&p.court){
       // The one entrance represents the full court frontage. Project its
       // slabs onto the road and take their union's span instead of counting
@@ -180,12 +206,27 @@ function audit(seed,k,j,expected){
       width=hi-lo
     }
     if(retail){
-      const spec=buildCompoundSpec(p)
+      spec=buildCompoundSpec(p)
       assert.ok(spec.shops.length>=2&&spec.shops.every(s=>s.sign&&s.width>0),`invalid real shop program ${p.id}`)
-      layouts=commerceShopLayouts(p,spec).layouts
+      allLayouts=commerceShopLayouts(p,spec).layouts
+      layouts=allLayouts.filter(l=>!l.cornerWing)
       width=sum(spec.shops,s=>s.width)
     }
-    facing.push({p,front,grid,retail,home,width,layouts})
+    facing.push({p,front,grid,retail,home,width,layouts,allLayouts,spec,frontage:p.frontage})
+    // A corner return is a distinct storefront facing the main street; it
+    // must contribute its real six metres, not its parent pad's width.
+    for(const wing of allLayouts.filter(l=>l.cornerWing)){
+      const f=layoutFrame(p,wing),u=f.su+f.faceU*3.5,v=f.sv+f.faceV*3.5
+      const road=streetV(root,j,u,120),slope=(streetV(root,j,u+1,120)-streetV(root,j,u-1,120))/2
+      const inv=1/Math.hypot(1,slope),normal=[-slope*inv,inv],delta=(road-v)*inv
+      assert.ok(Math.abs(delta)-4.2>1.2&&Math.abs(delta)-4.2<15&&
+        delta*(f.faceU*normal[0]+f.faceV*normal[1])>0,`corner return does not face the street ${p.id}`)
+      const side=Math.sign(-delta)
+      const returnFront={u,v:road,tu:inv,tv:slope*inv,side}
+      const returnGrid=Math.abs(u-centre.u)
+      facing.push({p,front:returnFront,grid:returnGrid,retail:true,home:false,width:wing.w,
+        layouts:[wing],allLayouts,spec,frontage:120})
+    }
   }
   const core=facing.filter(x=>x.grid<=115)
   const transition=facing.filter(x=>x.grid>115&&x.grid<=260)
@@ -199,10 +240,10 @@ function audit(seed,k,j,expected){
   const arms={west:[],east:[],south:[],north:[]}
   for(const x of facing.filter(x=>x.retail)){
     const {p,front}=x
-    if(p.frontage===120){
+    if(x.frontage===120){
       const d=front.u-centre.u
       if(Math.abs(d)<=100)arms[d<0?'west':'east'].push({...x,distance:Math.abs(d)})
-    }else if(p.frontage===centre.low.id||p.frontage===centre.high.id){
+    }else if(x.frontage===centre.low.id||x.frontage===centre.high.id){
       const d=front.v-centre.v
       if(Math.abs(d)<=100)arms[d<0?'south':'north'].push({...x,distance:Math.abs(d)})
     }
@@ -210,20 +251,26 @@ function audit(seed,k,j,expected){
   const armStats={}
   for(const [name,items] of Object.entries(arms)){
     const sides=[-1,1].map(s=>items.filter(x=>x.front.side===s))
-    const visible=items.filter(x=>visibleFrom(centre,x.p,x.layouts,pads))
+    const visible=items.filter(x=>visibleFrom(centre,x.p,x.layouts,pads,x.allLayouts))
     armStats[name]={fronts:items.length,sides:sides.map(a=>a.length),width:round(sum(items,x=>x.width)),
       near:sides.map(a=>a.filter(x=>x.distance<=75).length),visible:visible.length,
       reach:round(visible.length?Math.max(...visible.map(x=>x.distance)):0)}
   }
-  const sideStreet=facing.filter(x=>x.retail&&x.grid<=200&&x.p.frontage!==120&&
-    x.p.frontage!==centre.low.id&&x.p.frontage!==centre.high.id)
+  const sideStreet=facing.filter(x=>x.retail&&x.grid<=200&&x.frontage!==120&&
+    x.frontage!==centre.low.id&&x.frontage!==centre.high.id)
   // Count actual homes around every arm, not empty edge lots. A courtyard
   // counts at most once per arm even when it contains multiple home slabs.
   // Residential buildings need not all have a street-facing entrance.
   const homeSets={west:new Set(),east:new Set(),south:new Set(),north:new Set()}
+  const outerHomes=new Set()
   for(const p of pads.filter(p=>p.kind==='hamlet'||p.kind==='estate')){
     const du=p.su-centre.u, dv=p.sv-streetV(root,j,p.su,120)
-    if(Math.abs(du)+Math.abs(dv)<75||Math.abs(du)+Math.abs(dv)>320)continue
+    const grid=Math.abs(du)+Math.abs(dv)
+    // A court's gate can lie in the preceding ring while its homes occupy
+    // this one. Test actual residences here; keep the frontage-based share
+    // above independent, so interior slabs do not inflate the retail ratio.
+    if(p.sector!=='village'&&grid>260&&grid<=410)outerHomes.add(p.court?.id??p.id)
+    if(grid<75||grid>320)continue
     const arm=Math.abs(du)>Math.abs(dv)?du<0?'west':'east':dv<0?'south':'north'
     homeSets[arm].add(p.court?.id??p.id)
   }
@@ -231,7 +278,8 @@ function audit(seed,k,j,expected){
   const infill=pads.filter(p=>p.kind==='infill'&&p.use==='shop').length
   const report={seed,k,j,rank,centre:{u:round(centre.u),v:round(centre.v)},
     arms:armStats,inner,mid,far,shares:[round(share(inner)*100),round(share(mid)*100),round(share(far)*100)],
-    sideShops:sideStreet.length,sideWidth:round(sum(sideStreet,x=>x.width)),homeArms,infillShops:infill}
+    sideShops:sideStreet.length,sideWidth:round(sum(sideStreet,x=>x.width)),homeArms,
+    outerHomeGroups:outerHomes.size,infillShops:infill}
   console.log(JSON.stringify(report))
 
   for(const [name,s] of Object.entries(armStats)){
@@ -241,9 +289,16 @@ function audit(seed,k,j,expected){
     requireTarget(s.visible>=1&&s.reach>=20,`${seed}/${k}/${j}: ${name} lacks a visible storefront at least 20m from the junction`)
   }
   requireTarget(sideStreet.length>=2&&sum(sideStreet,x=>x.width)>=24,`${seed}/${k}/${j}: weak side-street commerce`)
+  const checkedDoors=new Set()
+  for(const items of Object.values(arms))for(const x of items){
+    if(checkedDoors.has(x.p.id))continue
+    checkedDoors.add(x.p.id)
+    requireTarget(clearShopDoors(x.p,x.spec,x.allLayouts),`${seed}/${k}/${j}: blocked shop entrance ${x.p.id}`)
+  }
+  requireTarget(checkedDoors.size>=8,`${seed}/${k}/${j}: too few real shop entrances checked`)
   for(const [arm,count] of Object.entries(homeArms))
     requireTarget(count>=1,`${seed}/${k}/${j}: ${arm} lacks a residential transition`)
-  requireTarget(mid.stores>=2&&mid.homes>=2&&far.homes>=2,`${seed}/${k}/${j}: transition lacks shops or real homes`)
+  requireTarget(mid.stores>=2&&mid.homes>=2&&outerHomes.size>=2,`${seed}/${k}/${j}: transition lacks shops or real homes`)
   requireTarget(share(inner)>=.55&&share(inner)>share(mid)+.08&&share(mid)>share(far),
     `${seed}/${k}/${j}: commerce does not taper through occupied neighbourhoods`)
 }

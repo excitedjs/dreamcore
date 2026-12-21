@@ -1,14 +1,15 @@
-import {FX,M,box,ground,local,quad,rod,solid,triangle} from '../geometry.js'
+import {FX,M,box,column,ground,local,quad,rod,seeded,solid,triangle,tube,wire} from '../geometry.js'
+import {laundry} from '../props.js'
 import {countyNode} from './county.js'
 import {fromQ,toQ} from './frame.js'
 import {BASIN_PITCH,CELL_TICKS} from './limits.js'
 import {townPlan} from './plan.js'
 import {roadAt,underBridgeClearY} from './roads.js'
-import {child,pick,unit} from './seed.js'
+import {bits,child,pick,unit} from './seed.js'
 import {AXIS_REACH,siteU,valleyRow} from './sites.js'
 import {heightAt} from './terrain.js'
-import {channelAxisV,watershedAt} from './watershed.js'
-import {padContains} from './zoning.js'
+import {basinProfileAt,channelAxisV,watershedAt} from './watershed.js'
+import {isUrbanPavedAt,padContains} from './zoning.js'
 
 const TIMBER=0x6f5941, DARK=0x544537, END=0x806a4d
 const BOAT_COLORS=[0x775039,0x535d4c,0x686151,0x76634e]
@@ -93,6 +94,47 @@ function deckGeometry(site,full){
   }
 }
 
+// The authored canal skiff uses bent bamboo hoops and overlapping rain mats.
+// Span the wide middle of this hull and leave both working ends uncovered.
+function rainCanopy({x,y,z,length,width,node}){
+  const mid=x+(unit(node,'coverOffset')-.58)*length*.24
+  const reach=length*(.15+.04*unit(node,'matLength'))
+  const rise=.43+.14*unit(node,'hoopRise')
+  const station=u=>Math.abs(2*(u-x)/length)
+  const railY=u=>y+.25+.115*station(u)**4
+  const beam=u=>.055+width*.5*(1-station(u)**1.7)
+  const point=(i,u,outer=0)=>{
+    const angle=i*Math.PI/8
+    return [u,railY(u)-.012+Math.sin(angle)*(rise+outer),z+Math.cos(angle)*(beam(u)-.014+outer)]
+  }
+  for(let i=0;i<8;i++){
+    for(let j=0;j<3;j++){
+      const a=mid-reach+j*2*reach/3,b=a+2*reach/3+(j<2?.025:0)
+      const lap=(2-j)*.008
+      const col=pick(node,[0x41443b,0x505044,0x49483b],'mat',j)
+      quad(point(i,a,lap),point(i,b,lap),point(i+1,b,lap),point(i+1,a,lap),col,M.grain)
+    }
+    for(const u of [mid-reach,mid+reach]){
+      rod(point(i,u,.013),point(i+1,u,.013),.014,0x91724b,M.wood,4,.014,0,0,false)
+    }
+  }
+  for(const side of [-1,1]){
+    const a=mid-reach,b=mid+reach
+    const lash=u=>[u,railY(u)-.021,z+side*(beam(u)-.012)]
+    rod(lash(a),lash(mid),.018,END,M.wood,4,.018,0,0,false)
+    rod(lash(mid),lash(b),.018,END,M.wood,4,.018,0,0,false)
+    for(const u of [a,b])rod([u,railY(u)-.033,z+side*beam(u)],[u,railY(u)+.034,z+side*(beam(u)-.026)],
+      .009,0x9a865f,M.wood,4,.009,0,0,false)
+  }
+}
+
+function tinPail(x,y,z,node){
+  const col=pick(node,[0x697171,0x79776b,0x727f7c],'pailPaint')
+  column(x,y,z,.078,.147,col,M.iron,8,.104)
+  column(x,y+.145,z,.093,.004,0x383c38,M.plain,8)
+  tube([[x-.101,y+.134,z],[x-.070,y+.216,z],[x+.057,y+.220,z],[x+.101,y+.134,z]],.007,0x5c655d,M.iron,4)
+}
+
 function boatGeometry({x,z,y,length,width,node,side,postY},dockWidth,full){
   const steps=full?6:4
   const col=pick(node,BOAT_COLORS,'boatPaint')
@@ -118,8 +160,15 @@ function boatGeometry({x,z,y,length,width,node,side,postY},dockWidth,full){
   for(const loc of [-.25,.20])box(x+loc*length,y+.165,z,.23,.055,width*.69,END,M.wood)
   const knot=[side*(dockWidth/2-.10),postY,z]
   const bow=[x-side*(length/2-.09),y+.31,z]
-  rod(knot,bow,.012,0x9a865f,M.plain,4,.012,0,0,false)
-  if(full)rod([x-.65,y+.18,z-.17],[x+.93,y+.25,z+.22],.022,0xa38353,M.wood,5,.022,0,0,false)
+  if(!full){rod(knot,bow,.012,0x9a865f,M.plain,4,.012,0,0,false);return}
+  wire(knot,bow,.065,.012,0x9a865f,5)
+  const use=unit(node,'skiffUse')
+  if(use<.31)rainCanopy({x,y,z,length,width,node})
+  if(use<.68)tinPail(x+.20*length,y+.192,z-.14,node)
+  const a=[x-.28*length,y+.197,z-.12], b=[x+.36*length,y+.259,z+.09]
+  rod(a,b,.021,0xa38353,M.wood,5,.021,0,0,false)
+  quad([b[0]-.16,b[1]-.008,b[2]-.048],[b[0]+.16,b[1]+.003,b[2]-.034],
+    [b[0]+.16,b[1]+.003,b[2]+.058],[b[0]-.16,b[1]-.008,b[2]+.027],0x815936,M.wood)
 }
 
 function reeds(x,y,z,node,full){
@@ -154,22 +203,49 @@ function washPlace(x,y,z){
   rod([side,cy+.013,z+.07],[side,cy+.014,z+.07],radius*.65,0x708e88,M.paint,8)
 }
 
+// Wetland patches use the authored river-belt lily silhouette and low stones.
+function lilyPad(x,y,z,r,node,index){
+  const yaw=unit(node,'lilyTurn',index)*2*Math.PI
+  const col=pick(node,[0x657e47,0x768a50,0x526e46],'lilyTone',index)
+  const rim=i=>[x+Math.cos(yaw+i*.84)*r,y,z+Math.sin(yaw+i*.84)*r*.73]
+  for(let i=0;i<7;i++)triangle([x,y,z],rim(i+1),rim(i),col)
+}
+
+function shoreStone(u,v,r,node,sample,place){
+  const points=Array.from({length:6},(_,i)=>{
+    const angle=(i+unit(node,'stoneTurn'))*Math.PI/3
+    const radius=r*(.76+.24*unit(node,'stoneSide',i))
+    const x=Math.cos(angle)*radius,z=Math.sin(angle)*radius*.74
+    return [x,sample(u+x,v+z).bed-.012,z]
+  })
+  const top=[0,sample(u,v).bed+r*.38,0]
+  const col=pick(node,[0x898a79,0x777c6c,0x9a9582],'shoreStone')
+  place(u,v,0,0,()=>{
+    for(let i=0;i<6;i++)triangle(points[(i+1)%6],points[i],top,col,M.stone)
+  })
+}
+
 export function emitRiverLife(survey,bounds,full,compoundsAll){
   const {root,frame}=survey, {x0,x1,z0,z1,cx,cz}=bounds
   const [u0,v0]=frame.pointToSurvey(x0,z0).map(fromQ), [u1,v1]=frame.pointToSurvey(x1,z1).map(fromQ)
   const uLo=Math.min(u0,u1),uHi=Math.max(u0,u1),vLo=Math.min(v0,v1),vHi=Math.max(v0,v1)
   const uMid=(uLo+uHi)*.5
   const k=Math.round(uMid/P),j=valleyRow(root,uMid,(vLo+vHi)*.5)
-  if(vLo>j*P+AXIS_REACH+BANK_REACH||vHi<j*P-AXIS_REACH-BANK_REACH)return
+  const reach=full?166:BANK_REACH
+  if(vLo>j*P+AXIS_REACH+reach||vHi<j*P-AXIS_REACH-reach)return
   const townU=siteU(root,k,j)
-  if(uLo>townU+213||uHi<townU-366)return
-  const plan=townPlan(root,k,j)
-  const banks=[{side:-1,offset:plan.opposite},{side:1,offset:plan.bank}].flatMap(({side,offset})=>{
+  const nearTown=uLo<=townU+213&&uHi>=townU-366
+  const lake=full&&basinProfileAt(root,Math.floor(uMid/P),j,uMid)
+  const nearLake=lake&&uLo<lake.lakeU+62&&uHi>lake.lakeU-62
+  if(!nearTown&&!nearLake)return
+  const quayInRange=nearTown&&vLo<=j*P+AXIS_REACH+BANK_REACH&&vHi>=j*P-AXIS_REACH-BANK_REACH
+  const plan=quayInRange?townPlan(root,k,j):null
+  const banks=plan?[{side:-1,offset:plan.opposite},{side:1,offset:plan.bank}].flatMap(({side,offset})=>{
     const street=plan.streets.find(s=>s.v===offset)
     return street?[{side,street}]:[]
-  })
-  if(!banks.length)return
-  const hasBridge=Number.isFinite(plan.bridgeU)
+  }):[]
+  if(!banks.length&&!nearLake)return
+  const hasBridge=Number.isFinite(plan?.bridgeU)
   const bridgeDistance=u=>hasBridge?Math.abs(u-plan.bridgeU):Infinity
   const sample=bankSampler(survey)
   const display=(u,v)=>frame.pointToDisplay(toQ(u),toQ(v))
@@ -182,6 +258,12 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
     const rd=roadAt(root,u,v)
     if(rd.kind!=='none'&&rd.dist<rd.halfW+clearance)return false
     return !compoundsAll.some(c=>padContains(c,u,v,clearance))
+  }
+  function detailFits(u,v,edge){
+    if(!inside(u,v,edge)||bridgeDistance(u)<11||isUrbanPavedAt(root,u,v))return false
+    const rd=roadAt(root,u,v)
+    if(rd.kind!=='none'&&rd.dist<=Math.max(rd.halfW+2.3,rd.shoulderW))return false
+    return !compoundsAll.some(c=>padContains(c,u,v,2.2))
   }
   const place=(u,v,y,yaw,fn)=>{
     const [x,z]=display(u,v)
@@ -255,10 +337,35 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
     if(full&&unit(site.node,'wash')<.55){
       const x=site.width/2+.62,z=-site.length/2-.65
       const p=site.fromLocal(x,z)
-      if(inside(...p,.5)&&open(...p,1.6))washPlace(x,site.bed(x,z),z)
+      if(inside(...p,.5)&&open(...p,1.6)){
+        washPlace(x,site.bed(x,z),z)
+        if(unit(site.node,'washingDay')<.64)dryingLine(site)
+      }
     }
   })
 
+  function dryingLine(site){
+    const length=2.28+.46*unit(site.node,'lineLength')
+    const x=site.width/2+.76+length/2,z=-site.length/2-1.15
+    const sides=[x-length/2,x+length/2]
+    const samples=[...sides,x].flatMap(a=>[z-.22,z+.22].map(b=>site.fromLocal(a,b)))
+    if(samples.some(p=>!detailFits(...p,.27)))return
+    const heights=samples.map(p=>sample(...p))
+    if(heights.some(p=>p.bed-p.stage<.095))return
+    const top=Math.max(...heights.map(p=>p.bed))+1.68
+    if(heights.some(p=>top-p.bed>1.91))return
+    for(const a of sides)rod([a,site.bed(a,z)-.025,z],[a,top+.048,z],.033,0x75613e,M.wood,5,.031)
+    // The same hanging garments and pegs as the authored courtyards.
+    seeded(bits(site.node,'riverLaundry'),()=>laundry(x,top,z,length))
+  }
+
+  const nearLanding=(u,v,margin)=>landings.some(site=>{
+    const du=u-site.u,dv=v-site.v,c=Math.cos(site.yaw),s=Math.sin(site.yaw)
+    const x=du*c-dv*s,z=du*s+dv*c
+    if(Math.abs(x)<site.width/2+margin+.3&&z>-site.length/2-margin-1.4&&z<site.length/2+margin)return true
+    const boat=site.boat
+    return boat&&Math.abs(x-boat.x)<boat.length/2+margin+.2&&Math.abs(z-boat.z)<boat.width/2+margin+.2
+  })
   let clumps=0
   for(const {side,street} of banks){
     const bank=child(child(county,'sector','riverfront',side),'district','reeds')
@@ -276,6 +383,40 @@ export function emitRiverLife(survey,bounds,full,compoundsAll){
       if(Math.abs(bed-heightAt(root,u,v).bedY)>.18)continue
       place(u,v,0,0,()=>reeds(0,bed-.025,0,node,full))
       clumps++
+    }
+  }
+  if(!full)return
+
+  // Keep the wider pool open and concentrate a few plant/stone groups in its
+  // shallows and quiet urban pockets. They are independently owned by tile.
+  for(const side of [-1,1])for(let i=Math.floor(uLo/9);i<=Math.floor(uHi/9);i++){
+    const node=child(root,'shoreDetail',j,side,i), u=i*9+.4+8.1*unit(node,'station')
+    if(u<uLo||u>uHi||unit(node,'patch')<.42)continue
+    const urban=banks.some(b=>b.side===side&&u>=b.street.lo-8&&u<=b.street.hi+8)
+    const axis=channelAxisV(root,j,u)
+    const {halfW,isLake}=watershedAt(root,u,axis)
+    if(!urban&&!(nearLake&&isLake&&halfW>=14))continue
+    const waterV=axis+side*(halfW-1.55)
+    if(detailFits(u,waterV,1.35)&&!nearLanding(u,waterV,1.35)){
+      for(let n=0;n<5;n++){
+        const x=(unit(node,'lilyU',n)-.5)*1.95,z=(unit(node,'lilyV',n)-.5)*1.3
+        const r=.095+.12*unit(node,'lilySize',n)
+        const U=u+x,V=waterV+z,p=sample(U,V)
+        if(p.bed>=p.stage-.05||p.bed<=p.stage-.46)continue
+        const submerged=[-r,r].every(dx=>[-r,r].every(dz=>{
+          const edge=sample(U+dx,V+dz)
+          return edge.bed<edge.stage-.012
+        }))
+        if(submerged)place(U,V,p.stage+.014,0,()=>lilyPad(0,0,0,r,node,n))
+      }
+    }
+    for(const d of [1.1,2.1,3.1]){
+      const v=axis+side*(halfW+d)
+      if(nearLanding(u,v,.35)||!detailFits(u,v,.4))continue
+      const {bed,stage}=sample(u,v)
+      if(bed<stage+.018||bed>stage+.39)continue
+      shoreStone(u,v,.14+.15*unit(node,'stoneSize'),node,sample,place)
+      break
     }
   }
 }

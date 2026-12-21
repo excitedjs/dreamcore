@@ -109,6 +109,13 @@ float oxidisedAsphalt(vec2 st,vec2 dx,vec2 dy,float px,float fines,inout vec3 al
   float sediment=smoothstep(.36,.61,fines+.54*(stain-.5)+.85*(aggregate-.5)+.43*(flake-.5));
   sediment*=smoothstep(.001,.145,fines);
   vec3 worn=albedo*vec3(.79,.773,.75)+vec3(.234,.221,.206);
+#ifdef V3_GROUND_CONTACT
+  // Old asphalt is visible through its dust. Isolated runs have been
+  // resealed; use the same boundary for binder colour and fracture loss.
+  float course=pathNoise(st+.19*vec2(stain,aggregate),dx,dy,.107);
+  float repair=1.-smoothstep(.267,.344,course+.16*(stain-.5)+.09*(flake-.5));
+  worn*=.87+.18*(dust-.5)-.21*repair;
+#endif
   float grain=.07*(aggregate-.5)+.13*(flake-.5);
   albedo=worn*(.915+.156*dust)+grain;
   if(px<.072){
@@ -125,8 +132,28 @@ float oxidisedAsphalt(vec2 st,vec2 dx,vec2 dy,float px,float fines,inout vec3 al
       splits=fractureLine(micro*vec2(5.77,6.62)+.244,.161,thickness*.57,px);
     }
     float network=max(seam*smoothstep(.31,.61,tired+.34*(aggregate-.42)),splits*fatigue);
+#ifdef V3_GROUND_CONTACT
+    network*=(1.-repair)*smoothstep(.34,.63,.62*tired+.26*stain+.12*aggregate);
+#endif
     albedo*=1.-.51*network*(1.-smoothstep(.023,.072,px));
   }
   albedo=mix(albedo,vec3(.252,.214,.18)+grain+.12*stain,sediment*.91);
   return sediment;
 }
+
+#ifdef V3_GROUND_CONTACT
+// Compacted grit and the edges of successive cement patches in the
+// unclaimed strips between property lines, alleys and the public walk.
+void yardFinish(vec2 st,vec2 dx,vec2 dy,inout vec3 color,inout float rough){
+  float damp=pathNoise(st,dx,dy,.061);
+  float dirt=pathNoise(st.yx,dx.yx,dy.yx,.224);
+  float coarse=pathNoise(st,dx,dy,1.03);
+  float grit=pathNoise(st,dx,dy,14.);
+  float broken=.56*damp+.27*dirt+.17*coarse+.095*(grit-.5);
+  float clay=smoothstep(.53,.65,broken);
+  float wash=smoothstep(.41,.77,damp+.31*(coarse-.5));
+  color*=1.-vec3(.11,.13,.18)*wash;
+  color=mix(color,vec3(.414,.335,.255)*(.57+.56*coarse+.29*grit),clay*.82);
+  rough=mix(rough,.91,clay);
+}
+#endif

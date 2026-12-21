@@ -101,7 +101,12 @@ export function componentShapes(api,c){
     case 'commerce':case 'market':
       for(const {sh,sx,sz,syaw} of api.commerce.commerceShopLayouts(c,spec).layouts)add(sx,sz,sh.width-.16,7,syaw)
       // The fixed rear annex and store are actual covered buildings, not stalls.
-      if(c.kind==='commerce'){
+      // A corner retains its smaller annex but replaces the other store with
+      // the perpendicular shop return from commerceShopLayouts.
+      if(c.kind==='commerce'&&c.corner&&api.commerce.rearBuildings){
+        const rear=api.commerce.rearBuildings(c)
+        add(rear.x,-5.2,rear.width,4.6,Math.PI)
+      }else if(c.kind==='commerce'&&!c.corner){
         const rear=api.commerce.rearBuildings?.(c)??{x:-4.4,width:8.2,storeX:4.8}
         add(rear.x,-5.2,rear.width,4.6,Math.PI)
         add(rear.storeX,-5.4,8.62,4.2,Math.PI)

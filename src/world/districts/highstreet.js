@@ -157,8 +157,17 @@ export function shopSilhouette({width,levels,seed,family}){
   return {...floors,...roof,shed}
 }
 
-function flats(width,levels,wall,mat,frame,family,seed){
+function flats(width,levels,wall,mat,frame,family,seed,lightingSeed){
   const {structure,pitch,bays,span,eave,kitchen,hasBay}=floorLayout(width,levels,family,seed)
+  // V3 selects at most one household for the whole building, with most
+  // buildings retaining their original naturally ventilated facade. Keep
+  // the authored / legacy independent-bay behaviour when the V3 seed is absent.
+  let acSlot=-1
+  if(lightingSeed!==undefined&&family!==undefined&&levels>1){
+    const choice=componentKey(lightingSeed,'v3 residential air')
+    if(property(choice,'presence')()<.16)
+      acSlot=Math.floor(property(choice,'household')(0,(levels-1)*bays))
+  }
   if(levels>1)block(0,(eave+4.22)/2,0,width-.16,eave-4.22,7,wall,mat,FX.wall)
   for(let k=1;k<levels;k++){
     const floor=4.22+(k-1)*pitch,y=floor+1.765
@@ -178,7 +187,8 @@ function flats(width,levels,wall,mat,frame,family,seed){
         const profile=householdProfile(household),window=componentKey(household,'window'),air=componentKey(household,'ac')
         const w=Math.min(span-.92,property(window,'width')(1.7,2.21))
         const roomFrame=property(window,'frame variant')()<.36?0xadae9e:frame
-        const ac=property(air,'presence')()<.20
+        const ac=lightingSeed===undefined?property(air,'presence')()<.20:
+          (k-1)*bays+i===acSlot
         component(household,'room geometry',()=>room(x,y,w,roomFrame,(hasBay||k===1)&&i===kitchen,ac,span,profile))
         const rear=householdKey(seed,'rear',k,i),rearProfile=householdProfile(rear),rearWindow=componentKey(rear,'window')
         component(rear,'window geometry',()=>local(x,y,-3.512,PI,()=>{
@@ -570,9 +580,21 @@ function tradeInterior(variant,width,paint){
     }
   }
 }
-function programFront(width,style,layout,sign,variant){
+// V3 supplies a separate key to keep the threshold, its glass and its tube
+// on the same evening schedule without consuming any of the layout draws.
+function eveningShop(seed,variant){
+  const fixture=componentKey(seed,'shop lights')
+  const late=variant==='food'||variant==='clinic'||variant==='arcade'
+  const open=property(fixture,'open')()<(late?.91:.76)
+  const power=property(fixture,'tube')(open?.88:.29,open?1.14:.51)
+  const glass=property(fixture,'glass')(open?.55:.05,open?.84:.19)
+  return {power,glass}
+}
+function programFront(width,style,layout,sign,variant,lightingSeed){
   const {paint,frame,opening,door,centre}=layout,side=centre>0?-1:1
   const display=side*(width/2-1.25)
+  const lit=variant!=='shutter'
+  const evening=lit&&lightingSeed!==undefined?eveningShop(lightingSeed,variant):null
   block(0,1.39,-3.42,width-.16,2.78,.14,0xaaa08b,M.plaster,FX.wall)
   for(const s of [-1,1])block(s*(width/2-.14),1.39,-.15,.16,2.78,6.4,0xada28c,M.brick,FX.wall)
   block(0,3.5,0,width-.16,1.44,7,0xbcb398,M.plaster,FX.wall)
@@ -591,7 +613,7 @@ function programFront(width,style,layout,sign,variant){
       const a=centre+s*door/2,b=s*opening/2,w=Math.abs(b-a),x=(a+b)/2
       box(x,.36,3.24,w,.72,.19,paint,M.paint)
       solid(x,1.35,3.24,w,2.7,.19)
-      panel(x,1.68,3.16,w,1.88,'curtain'+(style%9),0x768783,FX.glass,.25)
+      panel(x,1.68,3.16,w,1.88,'curtain'+(style%9),evening?.glass>.5?0x9b907e:0x768783,FX.glass,evening?.glass??.25)
       box(x,2.63,3.22,w,.09,.12,frame,M.paint)
       for(let i=0;i<=Math.ceil(w/1.1);i++)box(a+(b-a)*i/Math.ceil(w/1.1),1.66,3.23,.055,1.99,.11,frame,M.paint)
     }
@@ -606,9 +628,10 @@ function programFront(width,style,layout,sign,variant){
     if(variant==='barber')barberPole(width/2-.31)
   }
   // Preserve the threshold landmark for paving and the evening light field.
-  const lit=variant!=='shutter'
-  box(centre,2.58,3.027,1.08,.072,.14,lit?0xfff3ce:0x898a81,M.plain,FX.lamp,lit?1.73:0)
-  light(centre,2.481,3.027,lit?1.02:.15,1)
+  const emission=evening?evening.power*2.65:lit?1.73:0
+  box(centre,2.58,3.027,1.08,.072,.14,lit?0xfff3ce:0x898a81,M.plain,FX.lamp,emission)
+  // Leave half a lighting voxel below the solid 2.78 m header on raised pads.
+  light(centre,evening?2.36:2.481,3.027,evening?.power??(lit?1.02:.15),1)
   fascia(width,style,paint,sign,true)
   if(variant==='arcade'||variant==='repair'||variant==='shutter'){
     const c=variant==='arcade'?0x405b69:variant==='repair'?0x6e776d:0x7b786b
@@ -685,14 +708,14 @@ function shopfront(width,style,{paint,frame,opening,door,centre},sign){
 export function highStreet(options={}){
   return component(options.family===undefined?null:options.seed,'building',()=>buildHighStreet(options))
 }
-function buildHighStreet({width=10,levels=3,style=0,sign,family,seed,variant}={}){
+function buildHighStreet({width=10,levels=3,style=0,sign,family,seed,variant,lightingSeed}={}){
   if(!Number.isFinite(width)||width<5||!Number.isInteger(levels)||levels<1||
     !Number.isInteger(style)||!enamel[style])throw Error('Invalid high street building')
   const layout=shopLayout({width,style,family,seed})
   const {paint,frame,wall,mat}=layout
   const root=family===undefined?null:seed
-  const side=component(root,'shopfront',()=>variant===undefined?shopfront(width,style,layout,sign):programFront(width,style,layout,sign,variant))
-  const eave=component(root,'flats',()=>flats(width,levels,family===undefined?vary(wall):wall,mat,frame,family,seed))
+  const side=component(root,'shopfront',()=>variant===undefined?shopfront(width,style,layout,sign):programFront(width,style,layout,sign,variant,lightingSeed))
+  const eave=component(root,'flats',()=>flats(width,levels,family===undefined?vary(wall):wall,mat,frame,family,seed,lightingSeed))
   const x=pick([-1,1])*(width/2-.182)
   for(const z of [3.736,3.793])wire([-width/2+.11,4.322,z],[width/2-.11,4.322,z],rand(.048,.087),.011,0x39372e,5)
   column(x,.061,3.699,.051,eave-.061,0x777569,M.iron,7)

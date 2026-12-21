@@ -140,7 +140,7 @@ export class View{
     const {visibility,...maps}=tex
     this.contacts=(data.contacts??[]).map(row=>({row,distance:0}))
     this.closeContacts=[]
-    const values={...maps,uDistrict:V3(),uRange:V3(),uHorizonNoiseOffset:V2(),uSeededV3:+v3,uTerrainHorizon:0,uHistoryDepth:v3?.085:.111,
+    const values={...maps,uContactGround:v3?maps.uContactGround:null,uDistrict:V3(),uRange:V3(),uHorizonNoiseOffset:V2(),uSeededV3:+v3,uTerrainHorizon:0,uHistoryDepth:v3?.085:.111,
       uContactCount:0,uContactBase:new Float32Array(12*4),uContactAxis:new Float32Array(12*4),
       uFrame:0,uSunPhase:0,uBounceGain:1,uHazeGain:1,uShaftGain:1,uFog:this.aerial.texture,uLightView:V3(),
       uLocalGI:this.localGI.texture,uIndirectGain:0,
@@ -160,7 +160,8 @@ export class View{
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
     const airLibrary=lampLibrary+'\n'+medium+'\n'
     this.atmosphere=shader(airLibrary+airShader,'Scattering')
-    this.surface=shader([lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,regionalTerrain,material].join('\n'),'Patina',sceneVertex,true)
+    const contactMode=v3?'#define V3_GROUND_CONTACT':''
+    this.surface=shader([contactMode,lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,regionalTerrain,material].join('\n'),'Patina',sceneVertex,true)
     const rayPrefix=['#define SECONDARY',sky,receiver].join('\n')
     this.screenShader=shader([rayPrefix,rays].join('\n'),'Screen rays')
     this.worldShader=shader(['#define WORLD_RAYS',rayPrefix,airLibrary,indirect,skyline,wind,intersect,secondary,rays].join('\n'),'World rays')
@@ -294,7 +295,7 @@ export class View{
   }
   replaceTown(data,maps,shift=null){
     this.placeBlocks(data)
-    for(const key of ['uIrr','uSunBounce','uContact']){
+    for(const key of ['uIrr','uSunBounce','uContact','uContactGround']){
       this.u[key].value?.dispose()
       this.u[key].value=maps[key]
     }
@@ -340,6 +341,7 @@ export class View{
       this.horizonMesh.geometry.dispose()
     }
     this.horizonMaterial?.dispose()
+    this.u.uContactGround.value?.dispose()
     for(const obj of this.static){this.scene.remove(obj);obj.geometry.dispose()}
     this.static=[]
     for(const rt of [this.main,this.localGI,this.rayField,this.aerial,this.ambient,this.bloom,this.small,this.mix,

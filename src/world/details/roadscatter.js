@@ -4,7 +4,7 @@ import {scatterFootprint} from '../footprints.js'
 const litter=[0xa48349,0x816139,0xb59250,0x887a43,0x88853c,0x75642b,0x94723c,0x806043,0x777c39]
 // The centre fold sits above two curled margins. The stem and the lowest
 // lobe touch the paving. These dead leaves do not animate with the canopy.
-function fallenLeaf(size,plane){
+export function fallenLeaf(size,plane){
   const tint=vary(pick(litter)), curl=rand(.025,.104)*size
   const centre=[0,curl*.63,0],base=[0,0,.27*size],tip=[0,curl*.36,-.51*size]
   const outline=plane?[[.32,.252],[.227,.072],[.46,-.17],[.165,-.13],[.131,-.26]]:
@@ -22,13 +22,13 @@ function fallenLeaf(size,plane){
   quad([-w,.001,.49*size],[w,.001,.49*size],[w,0,base[2]],[-w,0,base[2]],vary(tint,.75))
 }
 
-function pebble(size){
+export function pebble(size){
   const tint=pick([0x635e55,0x736a5d,0x8f8676,0x554a42,0xa19784])
   const top=[.06*size,.232*size,0]
   const rim=[[0,0,.4*size],[.47*size,0,0],[0,0,-.27*size],[-.46*size,0,-.13*size]]
   for(let i=0;i<4;i++)triangle(top,rim[i],rim[(i+1)%4],vary(tint))
 }
-function twig(size){
+export function twig(size){
   const col=pick([0x564333,0x67503a,0x725636])
   const w=.003
   quad([-.006,0,size*.5],[0,.001,size*.5],[.016,.004,0],[.01,.004,0],col)
@@ -37,7 +37,7 @@ function twig(size){
 }
 
 // A torn ice-pop sleeve with a faded two-colour stripe across the fold.
-function wrapper(){
+export function wrapper(){
   const paper=0xcac0a0, ink=pick([0x9d5140,0x557d76])
   const bands=[[-.034,0],[0,.009],[.029,0]]
   const folds=bands.map(([x,y])=>[[x,0,rand(.04,.063)],[x,y,.017],[x,y,.003],[x,y,-.004],[x,0,-.052]])

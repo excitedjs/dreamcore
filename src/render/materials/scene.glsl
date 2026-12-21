@@ -13,6 +13,34 @@ uniform mat4 uNearVP;
 uniform vec3 uNearCenter;
 uniform float uShadowRes,uNearRes;
 
+#ifdef V3_GROUND_CONTACT
+uniform sampler2D uContactGround;
+float localContactGround(vec2 position){
+  ivec2 last=textureSize(uContactGround,0)-1;
+  vec2 grid=clamp(position+81.5,vec2(0.),vec2(last));
+  ivec2 a=ivec2(grid),b=min(a+1,last);
+  vec2 t=fract(grid);
+  float front=mix(texelFetch(uContactGround,a,0).r,texelFetch(uContactGround,ivec2(b.x,a.y),0).r,t.x);
+  float back=mix(texelFetch(uContactGround,ivec2(a.x,b.y),0).r,texelFetch(uContactGround,b,0).r,t.x);
+  return mix(front,back,t.y);
+}
+#endif
+
+vec2 surfaceContact(vec3 p,float dist){
+  if(dist>=66.||max(abs(p.x),abs(p.z))>=81.8)return vec2(1.,0.);
+  float height=p.y;
+#ifndef V3_GROUND_CONTACT
+  if(height>=.875)return vec2(1.,0.);
+#endif
+  float contact=textureLod(uContact,p.xz/164.+.5,0.).r;
+#ifdef V3_GROUND_CONTACT
+  if(contact>=1.)return vec2(1.,0.);
+  height-=localContactGround(p.xz);
+#endif
+  float weight=(1.-smoothstep(.173,.875,height))*(1.-smoothstep(40.,66.,dist));
+  return vec2(contact,weight);
+}
+
 // PCSS. Search the linear orthographic light-space depths for blockers,
 // then filter a disc subtending the solar diameter at the receiver. The
 // receiver-plane gradient suppresses self-shadow along slanted surfaces.
@@ -262,11 +290,26 @@ void main(){
     if(mat==13)albedo*=1.-vec3(.27,.48,.54)*smoothstep(.41,.7,grime)*sat(1.7-p.y);
   }
   bool street=fx==2&&mat==1&&face.y>.67;
+#ifdef V3_GROUND_CONTACT
+  if(fx==2&&mat==2&&face.y>.8)yardFinish(site.xz,dx.xz,dy.xz,albedo,rough);
+#endif
   float fines=street&&vParams.z<-.02?vEdge.x:0.;
   float mud=0.;
   if(street){
+#ifdef V3_GROUND_CONTACT
+    // Lateral coordinate runs from -1 to 1 across a road ribbon. Intersections
+    // have no kerb coordinate. Dust remains between the two tyre tracks.
+    float lane=abs(vEdge.x);
+    float dirt=pathNoise(site.xz,dx.xz,dy.xz,.26);
+    fines=smoothstep(.80,.997,lane+.085*(dirt-.5))*(.26+.67*dirt);
+#endif
     mud=oxidisedAsphalt(site.xz,dx.xz,dy.xz,pixel,fines,albedo);
     rough=max(rough,.81);
+#ifdef V3_GROUND_CONTACT
+    float wheel=1.-smoothstep(.037,.13,abs(abs(lane-.46)-.21));
+    albedo*=1.-wheel*.083*(.42+dirt);
+    rough-=wheel*.047;
+#endif
   }
   if(!street&&fx<22&&dist<26.&&mat>=-1&&fx!=3&&fx!=1&&fx!=13&&fx!=16&&!leaf&&uQuality>.5){
     float rim=edgeNormal(vEdge,de,df,dx,dy,face,pixel,mat,N);
@@ -415,11 +458,10 @@ void main(){
     color=basin(site,V,dist,pixel,shadow,localLight);
     micro=1.;
   }
-  if(p.y<.875&&dist<66.&&max(abs(p.x),abs(p.z))<81.8){
-    float contact=textureLod(uContact,p.xz/164.+.5,0.).r;
-    float weight=(1.-smoothstep(.173,.875,p.y))*(1.-smoothstep(40.,66.,dist));
-    color*=1.-weight*(1.-contact*contact)*.899;
-    if(fx!=7)micro*=1.-.51*weight*(1.-contact);
+  vec2 contact=surfaceContact(p,dist);
+  if(contact.y>0.){
+    color*=1.-contact.y*(1.-contact.x*contact.x)*.899;
+    if(fx!=7)micro*=1.-.51*contact.y*(1.-contact.x);
   }
   color+=lit*(.61+.34*corner);
   // Continue the same rock and vegetation across the proxy boundary.

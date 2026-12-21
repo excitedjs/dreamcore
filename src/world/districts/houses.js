@@ -355,7 +355,7 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
       }
     }
     for(const side of [1,-1])local(0,0,d*side,side>0?0:PI,()=>{
-      const distant=far||side<0
+      const distant=far||side!==(family?.livingSide??1)
       const bal=[]
       for(let j=0;j<slots;j++)bal[j]=!distant&&balconyBay(identity?.balconies,j,slots)
       if(identity&&!far){
@@ -391,10 +391,13 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
             else if(l>0&&bal[j]){
               component(household,'window geometry',()=>windowUnit(X,y+1.41,0,2.516,2.26,false,false,.48,true,profile))
               component(household,'balcony geometry',()=>balcony(X,y+.025,0,3.292,l,household,identity))
+              if(family.allowCooling?.(l,j))
+                component(household,'ac geometry',()=>aircon(X+.71,y+.52,1.38,profile))
             }else{
               const width=identity.window+property(window,'width')(-.037,.037),bars=l===0||property(guard,'presence')()<.36
               component(household,'window geometry',()=>windowUnit(X,y+1.611,.002,width,1.648,distant,bars,.36,true,profile))
-              if(!distant&&property(ac,'presence')()<.20&&j<slots-1&&!mid)component(household,'ac geometry',()=>aircon(X,y+.52,.46,profile))
+              if(!distant&&!mid&&(family.allowCooling?family.allowCooling(l,j):j<slots-1&&property(ac,'presence')()<.20))
+                component(household,'ac geometry',()=>aircon(X,y+.52,.46,profile))
               const shade=componentKey(household,'awning')
               if(!distant&&property(shade,'presence')()<.19)component(household,'awning geometry',()=>awning(X,y+2.554,.127,2.34,.875,property(shade,'stripe')()<.5))
               const plant=componentKey(household,'pot')

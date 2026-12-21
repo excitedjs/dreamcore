@@ -50,7 +50,7 @@ function shard(x,y,z,r){
 
 // Small chips settle into the wash in a missing brick's socket. Keep the
 // outline irregular and the exposed aggregate darker than a dry cut face.
-function buriedChip(x,z,r,bed){
+export function buriedChip(x,z,r,bed){
   const y=bed(x,z),phase=rand(0,6.28),top=[x,y+r*rand(.17,.41),z]
   const hue=pick([0x5d4f42,0x73634f,0x764f39,0x565047,0x655447])
   const pts=Array.from({length:6},(_,i)=>{
@@ -82,7 +82,7 @@ const across=(line,z)=>line.x+(z-line.z)*line.slope
 
 // Construct the face in the space of the four joint intersections. The
 // normalized coordinates travel with it so the shader still sees its rim.
-function block(cell,back,front,left,gap,w,d,wear,colors,stable,sink,patch,borders){
+function block(cell,back,front,left,gap,w,d,wear,colors,stable,sink,patch,borders,emit=pavingBlock){
   const {x,z,y,right}=cell
   const corner=(edge,row,inset,offset)=>{
     let a=across(edge,row(x))+inset
@@ -128,7 +128,7 @@ function block(cell,back,front,left,gap,w,d,wear,colors,stable,sink,patch,border
       if(borders.has(cell))borders.get(cell).push(edge)
       else borders.set(cell,[edge])
     }
-    pavingBlock(pts,color,x,z,w,d,u,v)
+    emit(pts,color,x,z,w,d,u,v)
   }
   // A narrow infill cut from a second stone has a straighter seam and a
   // different batch colour. Fractures are diagonal and settle independently.
@@ -169,6 +169,16 @@ function block(cell,back,front,left,gap,w,d,wear,colors,stable,sink,patch,border
     cell.outer=outer
   }
   draw(pts)
+}
+
+// A streamed street has varying grade and a different normal at each end.
+// Let its caller project the same cracked blocks through the surveyed rails.
+export function layPaver(surface,x0,x1,z0,z1,sink,wear,patch,emit){
+  const x=(x0+x1)*.5,z=(z0+z1)*.5,gap=rand(.003,.006)
+  const cell={x,z,y:rand(-.002,.002)-sink(x,z),right:joint(x1,z0,x1,z1),
+    silt:(a,b)=>-.009-sink(a,b)}
+  block(cell,()=>z0,()=>z1,joint(x0,z0,x0,z1),gap,(x1-x0)*.5-gap,(z1-z0)*.5-gap,
+    wear,patterns[surface].colors,false,sink,patch,null,emit)
 }
 
 export function footpath({width=3,length=10,seed=1,surface='brick',damage=.32,grass=1,kerbSide=0,frontage=null,borders=null,mud=0,settle=null},support=()=>1){

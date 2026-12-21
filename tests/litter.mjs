@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import {begin,finish,seeded,stride,FX} from '../src/world/geometry.js'
+import {begin,finish,seeded,stride,FX,M} from '../src/world/geometry.js'
 import {makeWorld} from '../src/world/create-world.js'
 import {neighborhood} from '../src/world/neighborhood.js'
 import {generateTown} from '../src/world/town.js'
@@ -43,7 +43,9 @@ function check(plan){
   assert(new Set(sites.map(p=>p.r)).size>=3,'Missing a kind of litter')
   for(const {data:d,index} of meshes)for(let i=0;i<index.length;i+=3){
     const a=index[i]*stride,fx=d[a+12]
-    if(fx!==FX.paver&&fx!==FX.earth&&fx!==FX.wet)continue
+    // A school cinder track (seed 7) is bare soil without the paving FX.
+    const bareSoil=fx===0&&d[a+11]===M.soil
+    if(fx!==FX.paver&&fx!==FX.earth&&fx!==FX.wet&&!bareSoil)continue
     const b=index[i+1]*stride,c=index[i+2]*stride
     const x=d[a],z=d[a+2],bx=d[b]-x,bz=d[b+2]-z,cx=d[c]-x,cz=d[c+2]-z
     const det=bx*cz-bz*cx
@@ -58,7 +60,10 @@ function check(plan){
       }
     }
   }
-  for(const p of sites)assert(Math.abs(p.top-p.y)<.003,'Unsupported object at '+p.x+','+p.z)
+  for(const p of sites){
+    assert(Math.abs(p.top-p.y)<.003,'Unsupported object at '+p.x+','+p.z)
+    if(plan!==neighborhood)assert(p.y<=p.top+.00001,'Floating litter at '+p.x+','+p.z)
+  }
   return contacts
 }
 assert.deepEqual(check(neighborhood),check(neighborhood))

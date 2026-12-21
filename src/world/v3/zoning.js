@@ -231,22 +231,17 @@ function neighbourhood(root,c,b,out,center){
   const r=b.crossSide?crossFrontage(root,c,b,b.rect,b.crossSide,out)??b.rect:b.rect
   const {left,right,top,bottom}=r
   const {node,sector}=b
-  const side=b.to===SHELF_V?1:-1
   const sign=unit(node,'face')<.5?-1:1
-  const crossLink=sign>0?b.rightLink:b.leftLink
-  const streetSpan=Math.abs(streetV(root,c.j,midpoint(left,right),b.to)-streetV(root,c.j,midpoint(left,right),b.from))
-  // A large rigid court fits a gently turning street far better than a
-  // sharply diagonal cross. Keep the latter as a fallback for narrow sites.
-  const gentleCross=Math.abs(crossLink.endU-crossLink.u)<streetSpan*.045
   const old=sector==='oldStreet'
   const shops=['commerce','commerce','commerce','commerce','commerce','commerce','commerce','market']
   const homes=old?['hamlet','hamlet','estate']:['estate','estate','hamlet']
   const roll=unit(node,'block')
   const distance=commercialDistance(root,c,center,midpoint(left,right),midpoint(top,bottom))
   const commercial=!!b.crossSide||unit(node,'commercial')<commercialProbability(distance)
+  const side=!commercial&&!b.corner?1:b.to===SHELF_V?1:-1
   if(!commercial&&!b.corner&&roll<.74){
-    const cross=gentleCross&&unit(node,'turn')<.62
-    if(court(root,c,b,r,cross,sign,out)||court(root,c,b,r,!cross,sign,out))return
+    // Long east–west slabs sit north of the yard. Narrow blocks can use a side gate.
+    if(court(root,c,b,r,false,1,out)||court(root,c,b,r,true,sign,out))return
   }
   const anchor=b.corner
   const first=Math.max(anchor?sizes[anchor][1]:0,commercial?16.4:17.6)
@@ -255,12 +250,9 @@ function neighbourhood(root,c,b,out,center){
   const front=side===1?{...r,top:bottom-first}:{...r,bottom:top+first}
   const rear=side===1?{...r,bottom:bottom-first-gap}:{...r,top:top+first+gap}
   frontage(root,c,b,front,side,0,commercial?shops:homes,anchor,out,center)
-  // Shops open onto the high street, the shared work-unit gate opens onto
-  // a side street or the quieter parallel lane behind them.
-  const cross=!b.crossSide&&gentleCross&&unit(node,'sideLane')<(old?.56:.35)
-  if(cross&&court(root,c,b,rear,true,sign,out))return
+  // Prefer the long east–west row and keep its gate on the quiet, open street.
   if(court(root,c,b,rear,false,-side,out))return
-  if(!cross&&!b.crossSide&&court(root,c,b,rear,true,sign,out))return
+  if(!b.crossSide&&court(root,c,b,rear,true,sign,out))return
   const count=deep>=28.3?2:1
   const step=(deep+1.4)/count
   for(let i=0;i<count;i++){
@@ -327,6 +319,75 @@ function quays(root,c,plan,pads,center){
         const padY=foundation(root,su,sv,w,d)
         if(padY!==null)pads.push(building(c,lot,sector,kind,su,sv,w,d,0,side,padY,{frontage:road}))
       }
+    }
+  }
+}
+
+// Two terraces can share a lane around a corner, but an intervening market
+// or school breaks the row. Check both lots' axes after frontage fitting.
+function shareLane(a,b){
+  const u=b.su-a.su,v=b.sv-a.sv
+  for(const p of [a,b]){
+    for(const [x,z] of [[p.faceU,p.faceV],[p.faceV,-p.faceU]]){
+      const span=q=>Math.abs(x*q.faceU+z*q.faceV)*q.d+Math.abs(x*q.faceV-z*q.faceU)*q.w
+      if(Math.abs(u*x+v*z)>(span(a)+span(b))*.5+3.2)return false
+    }
+  }
+  return true
+}
+
+// Mark coherent groups of genuine street-front shops as older open blocks.
+// Walled estates remain independent residential compounds with their own
+// gates; no part of a court is converted into retail or shares this tag.
+// The corner itself is a single existing cross-street pad: its local X end
+// faces the main street and can contain a second shop without extending the
+// survey footprint or streaming ownership.
+function tagOpenCommercialBlocks(root,c,blocks,pads,center){
+  if(!center)return
+  for(const b of blocks){
+    if(b.used)continue
+    const plots=pads.filter(p=>p.kind==='commerce'&&p.frontage!=null&&
+      !p.court&&p.id.startsWith(b.node.id+'/'))
+    if(plots.length<2)continue
+    const distance=commercialDistance(root,c,center,midpoint(b.rect.left,b.rect.right),midpoint(b.rect.top,b.rect.bottom))
+    if(!b.crossSide&&(distance<90||distance>210||unit(b.node,'openResidential')>=.72))continue
+    const remaining=new Set(plots),members=[]
+    for(const [index,first] of plots.entries()){
+      if(!remaining.delete(first))continue
+      const row=[first]
+      for(const p of row)for(const q of remaining)if(shareLane(p,q)){
+        remaining.delete(q)
+        row.push(q)
+      }
+      if(row.length<2)continue
+      const group=child(b.node,'compound','openBlock',index)
+      // Taller walk-ups cluster at the main junction. Shorter terraces
+      // remain among the mixed rows on the way out to residential courts.
+      const roll=bits(group,'floors')%10
+      const floors=b.crossSide?(roll<3?5:6):(roll<2?4:roll<6?5:6)
+      for(const p of row){
+        p.openBlock={id:group.id,seed:group.a,floors}
+        p.floors=floors
+        members.push(p)
+      }
+    }
+    if(!b.crossSide)continue
+    const arm=b.to===SHELF_V?center.lower:center.upper
+    const candidates=members.filter(p=>p.frontage===arm.id&&p.d>=15.5&&p.w>=19.8)
+      .map(p=>{
+        const dv=streetV(root,c.j,p.su,SHELF_V)-p.sv
+        const side=Math.sign(-p.faceU*dv)
+        const u=p.su+side*p.faceV*p.w*.5, v=p.sv-side*p.faceU*p.w*.5
+        const curb=streetV(root,c.j,u,SHELF_V)
+        const slope=(streetV(root,c.j,u+1,SHELF_V)-streetV(root,c.j,u-1,SHELF_V))/2
+        return {p,side,gap:Math.abs(curb-v)/Math.hypot(1,slope)}
+      })
+      .filter(x=>x.side!==0&&x.gap>=4.2&&x.gap<=14)
+      .sort((a,b)=>a.gap-b.gap||(a.p.id<b.p.id?-1:a.p.id>b.p.id?1:0))
+    if(candidates.length){
+      const {p,side}=candidates[0]
+      const corner=child(p.node,'zone','corner',0)
+      p.corner={id:corner.id,seed:corner.a,side}
     }
   }
 }
@@ -456,6 +517,8 @@ function allocate(root,c){
   }
   quays(root,c,plan,pads,center)
   alignFrontages(root,c,pads,foundation,plan,blocks,center)
+  for(const p of pads)if(p.kind==='estate')p.livingSide=p.faceV<0?-1:1
+  tagOpenCommercialBlocks(root,c,blocks,pads,center)
   const result={blocks,pads}
   layouts.set(c,result)
   return result
@@ -515,6 +578,8 @@ export function villagePlotsInBounds(root,uMin,uMax,vMin,vMax){
   }
   return out
 }
+
+export function countyCompounds(root,k,j){return allocate(root,countyPlan(root,k,j)).pads}
 
 export function compoundsInBounds(root,uMin,uMax,vMin,vMax){
   const out=[]

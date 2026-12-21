@@ -1,4 +1,4 @@
-import {Data3DTexture,DataTexture,LinearFilter,RedFormat,RGBAFormat} from 'three'
+import {Data3DTexture,DataTexture,FloatType,LinearFilter,RedFormat,RGBAFormat} from 'three'
 
 // World coordinates and packing match lighting/indirect.glsl. The extra
 // border is CPU-only so blockers outside the probe field still cast shade.
@@ -185,10 +185,13 @@ function lamps(data,solid,lights){
 
 // Estimate a diffuse bounce from the sunlit ground and surrounding walls.
 // Nine independent Y slabs follow the existing 06:00–18:00 sun trajectory.
-function sunlight(irr,top,canopyTop){
+function sunlight(irr,top,canopyTop,surveyFrame){
   const data=new Uint8Array(S*Y*9*S*4)
   for(let phase=0;phase<9;phase++){
-    const angle=phase*Math.PI/8,dx=.536*Math.cos(angle),dy=1.137*Math.sin(angle),dz=-.884
+    const angle=phase*Math.PI/8,east=.536*Math.cos(angle),dy=1.137*Math.sin(angle)
+    // Live v3 has a survey compass. Existing runtime light fields keep
+    // the authored trajectory unless their builder supplies that frame.
+    const [dx,dz]=surveyFrame?surveyFrame.vecToDisplay(east,.884):[east,-.884]
     const length=Math.hypot(dx,dz),slope=dy/length,up=dy/Math.hypot(length,dy)
     const offsets=ray(dx/length,dz/length)
     for(let z=0;z<S;z++)for(let x=0;x<S;x++){
@@ -218,15 +221,19 @@ function sunlight(irr,top,canopyTop){
   return data
 }
 
-export function townFields(world){
+export function townFields(world,surveyFrame=null){
   const field=blockers(world),data=new Uint8Array(W*H*W*4)
   sky(data,field)
   lamps(data,field.solid,world.lights??[])
-  return {irr:data,bounce:sunlight(data,field.top,field.canopyTop),contact:field.ao}
+  return {irr:data,bounce:sunlight(data,field.top,field.canopyTop,surveyFrame),contact:field.ao}
 }
-export function townMaps({irr,bounce,contact}){
+export function townMaps({irr,bounce,contact,ground}){
+  // V3 streams the same 1 m, texel-centred elevations used to stamp contact AO.
+  // R32F stays nearest-filtered; the scene shader interpolates explicitly.
+  const uContactGround=ground?new DataTexture(ground,W,W,RedFormat,FloatType):null
+  if(uContactGround)uContactGround.needsUpdate=true
   return {uIrr:texture(irr,W,H,W),uSunBounce:texture(bounce,S,Y*9,S),
-    uContact:texture(contact,contactSize,contactSize),visibility:null}
+    uContact:texture(contact,contactSize,contactSize),uContactGround,visibility:null}
 }
 export function townLighting(world){
   return townMaps(townFields(world))

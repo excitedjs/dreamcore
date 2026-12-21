@@ -3,7 +3,8 @@
 // emitting exact shared-vertex ground meshes, exact 0%-crossfall clipped road ribbons & bridges,
 // grounded 1990s building shells with full-ring halo colliders, globally addressed ecology,
 // exact transferable support index, exact 164x164 lighting ground raster, certified landmarks & ray trees.
-import {begin,finish,triangle,quad,box,solid,local,vary,seeded,rand,stride,M,FX,TAU} from '../geometry.js'
+import {begin,finish} from './canopy.js'
+import {triangle,quad,box,solid,local,vary,seeded,rand,stride,M,FX,TAU} from '../geometry.js'
 import {plant} from '../vegetation/stand.js'
 import {grassFan,shrubSpray} from '../vegetation/understory.js'
 import {addresses,blockSize,farRing,nearRing} from '../town.js'
@@ -24,6 +25,7 @@ import {roadAt,saddlePassY,bridgesInBounds,roadRibbonsInBounds,underBridgeClearY
 import {compoundsInBounds,isUrbanPavedAt,padExtents} from './zoning.js'
 import {createFarmland} from './farmland.js'
 import {emitRiverLife} from './river-life.js'
+import {emitBridgeLife} from './bridge-life.js'
 import {ecologyInBounds} from './ecology.js'
 import {buildCompoundSpec} from './programs/spec.js'
 import {emitInfill} from './programs/infill.js'
@@ -31,6 +33,10 @@ import {emitEstateCompound} from './programs/estate.js'
 import {emitCommerceCompound,commerceShopLayouts,rearBuildings} from './programs/commerce.js'
 import {emitCivicCompound,hamletCottageLayouts} from './programs/civic.js'
 import {emitUrbanStreetlife,emitOrganicTree} from './streetlife.js'
+import {emitStreetScatter} from './scatter.js'
+import {paveWalk} from './pavement.js'
+import {streetSurface} from './street-surface.js'
+import {waterTowersInBounds,emitWaterTower} from './water-tower.js'
 
 const GRID_N=12                  // 12 x 12 cells of 3 m each (3072 ticks/cell)
 const STEP_Q=TILE_TICKS/GRID_N   // 3072 ticks = 3.0 m exact
@@ -312,7 +318,7 @@ function emitRockOutcrop(rk,proxy,ground){
 
 // Real organic forked-limb + bladeLeaf() woodland & proxy trees (ZERO polygonal "Red Alert" cones!!).
 function emitWoodlandTree(lx,y,lz,tr){
-  emitOrganicTree(lx,y,lz,tr.seed,true,{species:tr.species,height:tr.height,spread:tr.width})
+  emitOrganicTree(lx,y,lz,tr.seed,true,{species:tr.species,height:tr.height,spread:tr.width,urban:false})
 }
 function emitProxyTree(lx,y,lz,tr){
   emitOrganicTree(lx,y,lz,tr.seed,false,{species:tr.species,height:tr.height,spread:tr.width})
@@ -377,9 +383,9 @@ function extractProxyPropSolids(comp,spec){
         }
       }
       // Only cull solids actually covered by the rear buildings.
-      if(!covered&&k==='commerce'){
+      if(!covered&&rear){
         const inAnnex=(Math.abs(sx-rear.x)+ex<=rear.width*.5+.05&&sz-ez>=-7.55&&sz+ez<=-2.85&&sy+hy<=comp.padY+3.1)
-        const inStore=(Math.abs(sx-rear.storeX)+ex<=4.36&&sz-ez>=-7.25&&sz+ez<=-3.28&&sy+hy<=comp.padY+2.35)
+        const inStore=rear.storeX!=null&&Math.abs(sx-rear.storeX)+ex<=4.36&&sz-ez>=-7.25&&sz+ez<=-3.28&&sy+hy<=comp.padY+2.35
         if(inAnnex||inStore)covered=true
       }
       if(covered)continue
@@ -485,9 +491,13 @@ export function compileV3Tile(survey,i,j,full=true){
   const bridges=bridgesInBounds(root,uMin-6,uMax+6,vMin-6,vMax+6)
   const {ribbons,junctions}=roadRibbonsInBounds(root,uMin-8,uMax+8,vMin-8,vMax+8)
   const compoundsAll=compoundsInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
-  const farm=createFarmland(survey,bounds,compoundsAll,full)
+  const towers=waterTowersInBounds(root,uMin-22,uMax+22,vMin-22,vMax+22)
+  const reserved=compoundsAll.concat(towers.map(t=>({
+    id:t.id,kind:'waterTower',su:t.u,sv:t.v,w:t.radius*2,d:t.radius*2,faceU:0,faceV:1,padY:t.y,
+  })))
+  const farm=createFarmland(survey,bounds,reserved,full)
   const dryFaces=[]
-  const eco=ecologyInBounds(root,uMin-2,uMax+2,vMin-2,vMax+2,compoundsAll,{needShrubs:!proxy})
+  const eco=ecologyInBounds(root,uMin-2,uMax+2,vMin-2,vMax+2,reserved,{needShrubs:!proxy})
 
   const ownsDisplay=(u,v)=>{
     const [dxQ,dzQ]=frame.pointToDisplay(toQ(u),toQ(v))
@@ -540,13 +550,20 @@ export function compileV3Tile(survey,i,j,full=true){
   // 3. Emit geometry via geometry.js + collect exact structural support triangles.
   begin({diagnostics:false})
   const supportTris=[]
+  const visibleStreet=full?streetSurface():null
+  const pavementBed=full?streetSurface():null
   const toLocal=(xQ,yQ,zQ)=>[fromQ(xQ-cx),fromQ(yQ),fromQ(zQ-cz)]
 
-  const pushGroundTri=(p0,p1,p2,col,mat,fx,passable,isStair=false)=>{
+  const pushGroundTri=(p0,p1,p2,col,mat,fx,passable,isStair=false,datum=0,edge=null)=>{
     const a=toLocal(...p0), b=toLocal(...p1), c=toLocal(...p2)
+    if(fx===FX.earth){
+      for(const p of [a,b,c])p[1]-=.006
+      pavementBed.add(a,b,c)
+    }
+    if(full&&mat===M.asphalt)visibleStreet.add(a,b,c)
     const uv=[a[0]/4,a[2]/4,b[0]/4,b[2]/4,c[0]/4,c[2]/4]
-    triangle(a,b,c,col,mat,fx,0,uv)
-    if(!proxy){
+    triangle(a,b,c,col,mat,fx,datum,uv,edge)
+    if(!proxy&&fx!==FX.rainwater){
       supportTris.push({
         tri:[
           [p0[0]-cx,p0[1],p0[2]-cz],
@@ -562,11 +579,10 @@ export function compileV3Tile(survey,i,j,full=true){
   // Exact BigInt rational clip of a FULL convex 4-vertex road quad to tile bounds,
   // followed by deterministic min-max-slope triangulation preserving ALL shared boundary vertices!
   // Eliminates spurious diagonal sliver intersections & bounds quantized crossfall <= 0.1% (fixes Seed 100!).
-  const emitClippedQuad=(q0,q1,q2,q3,col,mat,fx,passable,pass=false)=>{
+  const emitClippedQuad=(q0,q1,q2,q3,col,mat,fx,passable,pass=false,datum=0)=>{
     // Ensure consistent CCW winding in XZ (+Y normal) before convex clipping.
     const e1x=q2[0]-q0[0], e1z=q2[2]-q0[2]
     const e2x=q1[0]-q0[0], e2z=q1[2]-q0[2]
-    const poly=(e1z*e2x-e1x*e2z)>=0?[q0,q2,q1]:[q0,q1,q2]
     // Order full 4-vertex convex quad consistently in XZ (+Y CCW)
     const quadCCW=(e1z*e2x-e1x*e2z)>=0?[q0,q3,q2,q1]:[q0,q1,q2,q3]
     const pts=clipConvexPolyToTile(quadCCW,bounds)
@@ -602,11 +618,21 @@ export function compileV3Tile(survey,i,j,full=true){
       }
       if(bestTris)triList.push(...bestTris)
     }
+    // Survey both original rails before clipping. Even on a tile cut along
+    // the middle of a lane, fines should accumulate only by the real kerb.
+    const across=p=>{
+      const left=Math.abs((p[0]-q0[0])*(q3[2]-q0[2])-(p[2]-q0[2])*(q3[0]-q0[0]))/leftLength
+      const right=Math.abs((p[0]-q1[0])*(q2[2]-q1[2])-(p[2]-q1[2])*(q2[0]-q1[0]))/rightLength
+      return (left-right)/Math.max(left+right,1)
+    }
+    const street=mat===M.asphalt
+    const leftLength=street?Math.max(1,Math.hypot(q3[0]-q0[0],q3[2]-q0[2])):0
+    const rightLength=street?Math.max(1,Math.hypot(q2[0]-q1[0],q2[2]-q1[2])):0
     let emitted=false
     for(const t of triList){
       const area2=Math.abs((t[1][0]-t[0][0])*(t[2][2]-t[0][2])-(t[1][2]-t[0][2])*(t[2][0]-t[0][0]))
       if(area2<1)continue
-      pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable)
+      pushGroundTri(t[0],t[1],t[2],col,mat,fx,passable,false,datum,street?t.map(across):null)
       emitted=true
     }
     return emitted
@@ -746,7 +772,9 @@ export function compileV3Tile(survey,i,j,full=true){
           const [sAx1,sAz1]=snapPt(uA1,vA1)
           const [sBx0,sBz0]=snapPt(uB0,vB0)
           const [sBx1,sBz1]=snapPt(uB1,vB1)
-          const swHit=emitClippedQuad([sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0],0x8c8980,M.stone,FX.wet,true)
+          const rails=[[sAx0,wYaQ,sAz0],[sAx1,wYaQ,sAz1],[sBx1,wYbQ,sBz1],[sBx0,wYbQ,sBz0]]
+          const swHit=proxy?emitClippedQuad(...rails,0x8c8980,M.stone,FX.wet,true):
+            paveWalk(root,bounds,rib,side,...rails,emitClippedQuad,(pA.u+pB.u)*.5,visibleStreet,pavementBed.sample)
           if(!proxy&&swHit){
             const groundBot=(refQ,u,v)=>Math.min(refQ-toQ(0.22),toQ(finishedHeightAt(root,u,v)-0.35),toQ(heightAt(root,u,v).bedY-0.35))
             const inBotA=groundBot(yaQ,uA0,vA0), inBotB=groundBot(ybQ,uB0,vB0)
@@ -883,6 +911,8 @@ export function compileV3Tile(survey,i,j,full=true){
     local(pier.lx,cy,pier.lz,0,()=>box(0,0,0,5.6,h,1.2,0x777369,M.stone))
   }
 
+  if(full)emitBridgeLife(survey,bounds,bridges)
+
   // 3d. Phase 3 15-Level Dongfeng-Grade Compound Programmes + Urban Streetlife!
   for(const comp of ownedCompounds){
     const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
@@ -911,8 +941,14 @@ export function compileV3Tile(survey,i,j,full=true){
     }
   }
   // Emit urban streetscape (full detail + matching proxy utility poles & sightline-clear street trees!).
-  emitUrbanStreetlife(survey,bounds,ribbons,full,compoundsAll)
-  emitRiverLife(survey,bounds,full,compoundsAll)
+  for(const t of towers){
+    const o=ownsDisplay(t.u,t.v)
+    if(o)emitWaterTower(t,o.lx,o.lz,t.yaw+frame.turn*Math.PI/2,proxy)
+  }
+  const support=proxy?null:packSupport(supportTris)
+  const busStops=emitUrbanStreetlife(survey,bounds,ribbons,full,reserved)
+  emitRiverLife(survey,bounds,full,reserved)
+  if(full)emitStreetScatter(survey,bounds,ribbons,reserved,createSupportSampler(support),busStops,visibleStreet.sample)
 
   // 3e. Globally Addressed Ecology with hard detail-byte reservation (<= 5 MiB including 65*verts+indexBytes!).
   // Tiles hosting rich Dongfeng compounds reserve their detail budget for buildings & streetlife first.
@@ -949,10 +985,13 @@ export function compileV3Tile(survey,i,j,full=true){
 
   const built=finish()
   const meshes=proxy?mergeMeshesToOne(built.meshes):built.meshes
-  const support=proxy?null:packSupport(supportTris)
+  canopies.push(...built.urbanCanopies)
 
   const mapItems=[]
-  const frameAngle=frame.turn*Math.PI*0.5
+  for(const t of towers){
+    const o=ownsDisplay(t.u,t.v)
+    if(o)mapItems.push({type:'waterTower',x:o.lx,z:o.lz})
+  }
   for(const comp of ownedCompounds){
     const [fx,fz]=frame.vecToDisplay(comp.faceU??0,comp.faceV??1)
     const mType=comp.kind==='estate'||comp.use==='home'?'house':
@@ -1296,6 +1335,18 @@ export class V3WindowBuilder{
       for(const [u,y,v,...tail] of phys.levels)metadata.levels.push([wx+u,y,wz+v,...tail])
     }
 
+    // A tower can overhang the full ring just like a compound. Keep all four
+    // piers solid even when their owner only supplies the distant silhouette.
+    const {root,frame}=this.survey
+    for(const t of waterTowersInBounds(root,uLo,uHi,vLo,vHi)){
+      const [x,z]=frame.pointToDisplay(toQ(t.u),toQ(t.v))
+      if(fullTiles.has(`${Math.floor(x/TILE_TICKS)},${Math.floor(z/TILE_TICKS)}`))continue
+      const wx=fromQ(x-originXQ),wz=fromQ(z-originZQ)
+      if(Math.max(Math.abs(wx),Math.abs(wz))>nearRing*blockSize+t.radius)continue
+      begin({diagnostics:false})
+      emitWaterTower(t,wx,wz,t.yaw+frame.turn*Math.PI/2,false)
+      metadata.collision.push(...finish().collision)
+    }
     const landmarks=buildV3Landmarks(this.survey,a,b,fullEntries,metadata.collision)
 
     // 164 x 164 exact terrain elevation lookup: copy cached 36x36 slices for inner 144x144 full ring,
@@ -1316,7 +1367,6 @@ export class V3WindowBuilder{
         }
       }
     }
-    const {root,frame}=this.survey
     for(let gz=0;gz<164;gz++){
       const zQ=originZQ+toQ(gz-81.5)
       for(let gx=0;gx<164;gx++){
@@ -1328,7 +1378,8 @@ export class V3WindowBuilder{
       }
     }
 
-    const fields=townFields({...metadata,ground})
+    const fields=townFields({...metadata,ground},frame)
+    fields.ground=ground
     for(const values of Object.values(fields))transfers.push(values.buffer)
 
     const rays=needRays?buildReflections(parts):null

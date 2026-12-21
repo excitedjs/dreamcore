@@ -1,7 +1,7 @@
 // Phase 3 Civic, Educational, Industrial, Park & Rural Village Compound Emitters (L08..L15).
 // Emits grounded walkable terraces (ground() + entry steps), schools with full sports yard + seated gate wall,
 // hospitals, cinemas, pocket parks, factories with matched 'cotton' enamel signboards, and rural hamlets!
-import {local,seeded,rand,box,flat,panel,quad,triangle,column,solid,ground,M,FX} from '../../geometry.js'
+import {local,lod,seeded,rand,box,flat,panel,quad,triangle,column,solid,ground,M,FX} from '../../geometry.js'
 import {hospital,cinema,school,flagPole,basketballHoop,schoolGate} from '../../districts/civic.js'
 import {parkPavilion,parkWall,pingPongTable,flowerBed,parkPatch} from '../../districts/park.js'
 import {yardScene} from '../../districts/estate-life.js'
@@ -12,6 +12,23 @@ import {iceCart} from '../../details/streetlife.js'
 import {bench,bicycle,laundry,pot,tuft} from '../../props.js'
 import {emitTerracePlinth} from './estate.js'
 import {emitOrganicTree} from '../streetlife.js'
+
+// The authored neighbourhood noticeboard uses these same enamel colours and
+// paper plates. Mount a smaller version on an existing wall: its thin frame
+// needs no extra collider and stays clear of entries and the pavement.
+function wallNotices(title='courtTitle',seed=0){
+  box(0,1.52,0,2.35,1.35,.07,0x315451,M.iron)
+  box(0,2.23,.01,2.48,.07,.12,0x486566,M.iron)
+  panel(0,2.03,.045,1.45,.27,title,0xffffff)
+  panel(-.58,1.45,.045,.90,.91,'notice',0xffffff)
+  panel(.45,1.45,.045,.86,.91,(seed&1)?'ad3':'ad5',0xffffff)
+}
+
+function laundryPosts(x,z,length,yaw){
+  local(x,0,z,yaw,()=>{
+    for(const s of [-1,1])column(s*length/2,0,0,.025,1.9,0x6e6659,M.iron,6)
+  })
+}
 
 // Exact deterministic cottage envelopes matching oldLaneHouse({width, style}) 1- and 2-storey geometry!
 export function hamletCottageLayouts(comp,spec){
@@ -258,6 +275,14 @@ function emitLargeCampus(comp,spec,proxy){
     local(0,0,-8.2,0,()=>flagPole({},proxy))
     if(!proxy){
       ground(0,.38,-8.2,1.4,1.4)
+      // A school notice at the street gate and a teaching display on the
+      // inside wall make the long boundary read as a lived-in campus.
+      lod(1,()=>seeded(spec.campus.yard^0x732,()=>{
+        local(-18.5,0,22.02,0,()=>wallNotices('schoolMotto',spec.campus.yard))
+        local(-30.06,0,-3,Math.PI/2,()=>wallNotices('schoolMotto',spec.campus.yard^1))
+        tuft(-28.7,.02,-6,.32,spec.campus.yard^0x32)
+        tuft(-28.5,.02,-4,.28,spec.campus.yard^0x33)
+      }))
     }
     local(-27,0,10,Math.PI/2,()=>campusBikeShed(spec.campus.service,proxy))
     local(26,0,-5,Math.PI/2,()=>pingPongTable({},proxy))
@@ -287,6 +312,7 @@ function emitLargeCampus(comp,spec,proxy){
       flat(15.5,.018,14.2,6.6,2.2,0xa39f94,M.paving)
       flat(-15.5,.018,14.2,6.6,2.2,0xa39f94,M.paving)
       for(const x of [-3.2,3.2])flat(x,.03,8,.10,26,0xe2dbc9,M.paint)
+      lod(1,()=>local(16,0,22.02,0,()=>wallNotices('hospitalOpd',spec.campus.yard)))
     }
     for(const x of [-14.5,14.5]){
       emitOrganicTree(x,0,11,spec.campus.yard^(x+20),!proxy,{species:'camphor',height:6.5})
@@ -337,6 +363,15 @@ function emitLargeCampus(comp,spec,proxy){
       // Concrete loading apron and marked bays remain clear in the central yard.
       flat(7,.016,9.5,32,15,0x8d8980,M.stone)
       for(const x of [3,7,11,15,19])flat(x,.03,9.5,.08,9,0xe2dbc9,M.paint)
+      lod(1,()=>{
+        local(16,0,22.02,0,()=>wallNotices('cotton',spec.campus.yard))
+        // Wrapped cloth bales sit against the inside wall, well away from
+        // the gate, warehouse doors and the marked central loading apron.
+        for(const [x,y] of [[17.7,.35],[19.15,.35],[18.42,1.05]]){
+          box(x,y,20.75,1.32,.66,.8,0xc3b8a0,M.plain,FX.canvas)
+          for(const dx of [-.38,.38])box(x+dx,y,21.16,.035,.67,.025,0x746b56,M.wood)
+        }
+      })
     }
     local(20,0,14,-.2,()=>{
       if(proxy){
@@ -373,6 +408,11 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
           pot(-3.6,0,5.2,0.35)
           pot(3.6,0,5.2,0.35)
         })
+        lod(1,()=>seeded(spec.seed^0x725,()=>{
+          local(-6.3,0,3.76,0,()=>wallNotices('hospitalOpd',spec.seed))
+          tuft(-10.95,.02,-5.8,.26,spec.seed^0x20)
+          tuft(10.95,.02,-5.8,.26,spec.seed^0x21)
+        }))
       }
       return
     }
@@ -385,6 +425,14 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
           local(-7.8,0,9.2,0.15,()=>iceCart())
           for(let k=0;k<4;k++)bicycle(4.6+k*1.15,9.4,0.12,k%2?0x26443d:0x443d35,spec.seed^k)
           bench(-3.4,9.6,0)
+        })
+        // The authored cinema's film bills continue around the brick side
+        // walls, where they can be seen approaching from either direction.
+        lod(1,()=>{
+          for(const side of [-1,1])local(side*10.84,0,2.0,side*Math.PI/2,()=>{
+            box(0,1.65,0,1.65,1.2,.07,0x69342b,M.wood)
+            panel(0,1.65,.045,1.46,1.02,side<0?'cinemaPoster0':'cinemaPoster1',0xffffff)
+          })
         })
       }
       return
@@ -426,6 +474,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
         seeded(spec.yardSeed^0x22,()=>{
           for(let k=0;k<3;k++)bicycle(6.8+k*1.05,11.2,0.1,0x2d4e47,spec.yardSeed^k)
         })
+        lod(1,()=>local(-5.5,0,11.86,0,()=>wallNotices('schoolMotto',spec.yardSeed)))
       }
       return
     }
@@ -487,6 +536,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
       if(!proxy){
         local(-7.2,0,6.6,0,()=>seeded(spec.seed^0x11,()=>bikeShed()))
         local(6.6,0,6.6,-0.25,()=>seeded(spec.seed^0x22,()=>deliveryTrike({style:spec.trikeStyle??1,cab:true})))
+        lod(1,()=>local(-6.3,0,4.26,0,()=>wallNotices('cotton',spec.seed)))
       }
       return
     }
@@ -526,26 +576,28 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
       local(5.4,0,5.8,0,()=>seeded(spec.yardSeed^0x12,()=>patchedWall({width:6.8,style:(spec.style+1)%4})))
       seeded(spec.yardSeed^0x22,()=>{
         local(4.8,0,2.8,-Math.PI*0.5,()=>washStand())
-        laundry(-4.2,0,3.0,3.2,0.08)
+        laundry(-4.2,1.9,3.0,3.2,0.08)
         bicycle(-2.4,3.8,0.35,0x32524c,spec.yardSeed^1)
         pot(-5.6,0,4.6,0.38)
         pot(3.8,0,4.6,0.34)
         tuft(-6.4,0.01,5.2,0.55,spec.yardSeed^3)
         tuft(6.4,0.01,5.2,0.52,spec.yardSeed^4)
       })
+      lod(1,()=>laundryPosts(-4.2,3.0,3.2,.08))
     }else{
       local(0,0,-1.6,0,()=>seeded(spec.seed,()=>oldLaneHouse({width:spec.width,style:spec.style})))
       local(-4.4,0,5.8,0,()=>seeded(spec.yardSeed^0x11,()=>patchedWall({width:5.2,style:spec.style})))
       local(4.4,0,5.8,0,()=>seeded(spec.yardSeed^0x12,()=>patchedWall({width:5.2,style:(spec.style+1)%4})))
       seeded(spec.yardSeed^0x22,()=>{
         local(4.6,0,2.2,-Math.PI*0.5,()=>washStand())
-        laundry(-3.6,0,2.8,2.8,0.1)
+        laundry(-3.6,1.9,2.8,2.8,0.1)
         bicycle(-1.8,3.6,0.35,0x32524c,spec.yardSeed^1)
         pot(-4.8,0,4.4,0.38)
         pot(3.8,0,4.4,0.34)
         tuft(-6.4,0.01,5.2,0.55,spec.yardSeed^3)
         tuft(6.4,0.01,5.2,0.52,spec.yardSeed^4)
       })
+      lod(1,()=>laundryPosts(-3.6,2.8,2.8,.1))
     }
   })
 }

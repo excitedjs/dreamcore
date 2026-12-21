@@ -758,7 +758,9 @@ function blockGround(lot,seed,context){
         if(sides[turn])kerbs.push([w*.43,-d,1])
         if(sides[(turn+2)%4])kerbs.push([-w*.43,d,-1])
       }
-      scatterLitter({seed,context,height:sample,yard:!!lot.estate,kerbs})
+      // A stairwell opening has no courtyard surface at the block datum.
+      const litterHeight=(x,z,exact)=>inAnyHole(x,z,yardHoles,.04)?null:sample(x,z,exact)
+      scatterLitter({seed,context,height:litterHeight,yard:!!lot.estate,kerbs,seatOnSurface:true})
       borders.clear()
     })
   })

@@ -78,6 +78,22 @@ for(const proxy of [false,true]){
 
 // Pre-upgrade proxy triangle counts; only large hospital/factory may add <=150 each.
 const proxyBaseline={school:1686,hospital:750,factory:488}
+// Frozen pre-detail full-school structural meshes, including every vertex,
+// material and index at each cardinal yaw. New life belongs in detail LOD 1.
+const schoolStructuralHashes=new Map([
+  [0,'6a4bd81c635aac60664441b883488ff8b99d7e434043ad424f580defaf6a5744'],
+  [Math.PI/2,'3dcb6b2466179b1c89750dc21e03423d2aceae1bc94b9b7fdcd9d17879bfa886'],
+  [Math.PI,'86a8d9e385b0617d9e51788f22bea12fdf0a3acc96a7b69db47ea9c60c71fb99'],
+  [-Math.PI/2,'33ebe95d3b76e4cdde43e3b2d06612ecc784d7f236ed8fd5c6c91d90b49cf599'],
+])
+function digestStructural(built){
+  const h=createHash('sha256')
+  for(const m of built.meshes.filter(m=>!m.detail)){
+    h.update(new Uint8Array(m.data.buffer,m.data.byteOffset,m.data.byteLength))
+    h.update(new Uint8Array(m.index.buffer,m.index.byteOffset,m.index.byteLength))
+  }
+  return h.digest('hex')
+}
 for(const kind of ['school','hospital','factory']){
   const comp={kind,large:true,w:62,d:46,padY:0,cohort:0,countyName:'东风',node:child(parent,'compound',kind,0)}
   const spec=buildCompoundSpec(comp,{collectTrace:true})
@@ -116,7 +132,12 @@ for(const kind of ['school','hospital','factory']){
       `${kind} proxy ${triangles(proxy)} exceeds pre-upgrade ${proxyBaseline[kind]} + 150`)
     if(kind==='school'){
       assert.equal(triangles(proxy),proxyBaseline.school,'school proxy geometry must stay unchanged')
-      assert.equal(triangles(full),19040,'school full geometry must stay unchanged')
+      assert.equal(digestStructural(full),schoolStructuralHashes.get(yaw),'school structural mesh changed')
+      const detailTriangles=triangles({meshes:full.meshes.filter(m=>m.detail)})
+      assert.ok(detailTriangles>=5646+50&&detailTriangles<=5646+1000,
+        `school life detail is missing or excessive: ${detailTriangles} triangles`)
+      if(yaw===0)assert.ok(rayTint({meshes:full.meshes.filter(m=>m.detail)},[-19.55,1,22.5],[0,0,-1],0x315451),
+        'school campus gate notice must be visible on the wall')
     }
     assert.ok(triangles(full)<150000,`${kind} full ${triangles(full)}`)
     assert.equal(proxy.collision.length,0)

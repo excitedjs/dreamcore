@@ -242,6 +242,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       family,
       programId:prog.id,
       shops,
+      ...(comp.openBlock?{openBlock:comp.openBlock}:{}),
+      ...(comp.corner?{corner:comp.corner}:{}),
       entry:{standX:0,standZ:11.6,lookX:0,lookZ:0,lookY:3.4},
       hasIceCart:unit(cartNode,'on',0)<0.55,
       hasTrike:unit(trikeNode,'on',0)<0.68,

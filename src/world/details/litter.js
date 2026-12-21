@@ -63,7 +63,7 @@ const models={butt:[.028,.017,cigaretteEnd],bottle:[.118,.038,discardedBottle],p
 
 // Site and model have independent streams. Each site is attached to a
 // real fixture, shop or gutter, even after the district has been rotated.
-export function scatterLitter({seed,height,context,kerbs=[],yard=false,occupied=[]}){
+export function scatterLitter({seed,height,context,kerbs=[],yard=false,occupied=[],seatOnSurface=false}){
   const [ox,,oz]=at(0,0,0),[ax,,az]=at(1,0,0),c=ax-ox,s=oz-az
   const clear=footingMask(context.filter(o=>o.type!=='highStreet'&&o.type!=='busStop'))
   const placed=[]
@@ -92,7 +92,9 @@ export function scatterLitter({seed,height,context,kerbs=[],yard=false,occupied=
       if(h!=null)support=Math.max(support,h)
     }
     if(Math.abs(high-support)>.0027)return false
-    const y=high+.00024
+    // On generated lots seat the underside on the actual contact line.
+    // Keep authored placements in sync with their baked contact map.
+    const y=seatOnSurface?support-.00008:high+.00024
     placed.push({kind,x,z,y,yaw,radius})
     const key=seed^Math.imul(Math.round(x*1000),73856093)^Math.imul(Math.round(z*1000),19349663)
     local(x,y,z,yaw,()=>{

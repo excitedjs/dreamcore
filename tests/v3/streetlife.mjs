@@ -241,12 +241,35 @@ for(const seed of [42,2025,5435,731,1,10]){
     for(const c of corners){
       const du=fu-c.su,dv=fv-c.sv,X=du*c.faceV-dv*c.faceU,Z=du*c.faceU+dv*c.faceV
       const layouts=commerceShopLayouts(c,buildCompoundSpec(c)).layouts
-      assert.ok(layouts.length&&layouts.every(({sh,syaw})=>sh.sign&&Math.abs(syaw)<.3),`seed ${seed}: missing or misdirected corner shop signs`)
+      assert.ok(layouts.some(x=>!x.cornerWing)&&layouts.every(({sh,syaw,cornerWing})=>sh.sign&&(cornerWing?Math.abs(Math.abs(syaw)-Math.PI/2)<.01:Math.abs(syaw)<.3)),`seed ${seed}: missing or misdirected corner shop signs`)
       for(const {sh,sx,sz,syaw} of layouts){
         const {centre,door}=shopLayout({...sh,family:sh.family%5})
         const dx=X-sx,dz=Z-sz,x=Math.cos(syaw)*dx-Math.sin(syaw)*dz,z=Math.sin(syaw)*dx+Math.cos(syaw)*dz
         assert.ok(!(Math.abs(x-centre)<door/2+.46&&z>thresholdDepth&&z<thresholdDepth+8),`seed ${seed}: tree or signal obstructs the ${sh.sign} doorway`)
       }
+    }
+  }
+  for(const c of corners){
+    const wings=commerceShopLayouts(c,buildCompoundSpec(c)).layouts.filter(x=>x.cornerWing)
+    assert.ok(wings.length,`seed ${seed}: missing perpendicular corner wing`)
+    for(const {sh,sx,sz,syaw} of wings){
+      const {centre}=shopLayout({...sh,family:sh.family%5}),cs=Math.cos(syaw),sn=Math.sin(syaw)
+      const x=sx+cs*centre+sn*thresholdDepth,z=sz-sn*centre+cs*thresholdDepth
+      const u0=c.su+c.faceV*x+c.faceU*z,v0=c.sv-c.faceU*x+c.faceV*z
+      const ou=c.faceV*sn+c.faceU*cs,ov=-c.faceU*sn+c.faceV*cs
+      let reached=false
+      for(let d=.2;d<=12;d+=.25){
+        const pu=u0+ou*d,pv=v0+ov*d
+        assert.ok(nearby.every(other=>other===c||!padContains(other,pu,pv,.26)),`seed ${seed}: corner-wing doorway leads into another pad`)
+        const [dx,dz]=survey.frame.pointToDisplay(toQ(pu),toQ(pv)).map(fromQ)
+        for(const obstacle of built.collision){
+          const a=dx-obstacle[0],b=dz-obstacle[2],lx=a*obstacle[6]-b*obstacle[7],lz=a*obstacle[7]+b*obstacle[6]
+          assert.ok(!(Math.abs(lx)<obstacle[3]+.26&&Math.abs(lz)<obstacle[5]+.26),`seed ${seed}: corner-wing doorway obstructed by street furniture`)
+        }
+        const rd=roadAt(root,pu,pv)
+        if(rd.kind!=='none'&&rd.dist>=rd.halfW+.52&&rd.dist<=rd.halfW+1.25){reached=true;break}
+      }
+      assert.ok(reached,`seed ${seed}: corner-wing doorway has no sidewalk approach`)
     }
   }
 }
@@ -292,9 +315,13 @@ for(const seed of [42,2025,5435,731,1,10]){
 // Infill gates are not reserved, but their physical pads still clear the
 // full footprints of signal posts and other sidewalk furniture.
 {
-  const f=fixture(42),baseline=f.emit()
   for(const [name,halfWidth,halfHeight,halfDepth] of [['signal',.22,1.5,.22],['lamp',.12,1.5,.12],['bench',1,.45,.265]]){
-    const prop=baseline.collision.find(c=>Math.abs(c[3]-halfWidth)<1e-5&&Math.abs(c[4]-halfHeight)<1e-5&&Math.abs(c[5]-halfDepth)<1e-5)
+    const matches=c=>Math.abs(c[3]-halfWidth)<1e-5&&Math.abs(c[4]-halfHeight)<1e-5&&Math.abs(c[5]-halfDepth)<1e-5
+    let f,prop
+    for(const seed of [42,2025,731,5435,1,10]){
+      const candidate=fixture(seed),found=candidate.emit().collision.find(matches)
+      if(found){f=candidate;prop=found;break}
+    }
     assert.ok(prop,`missing ${name} fixture`)
     const [u,v]=f.surveyPos(prop[0],prop[2]),diagonal=Math.SQRT1_2
     const infill={kind:'infill',su:u,sv:v,w:1,d:1,faceU:diagonal,faceV:diagonal}

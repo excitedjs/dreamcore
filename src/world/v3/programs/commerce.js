@@ -1,7 +1,7 @@
 // Phase 3 Commercial Street, Open Market & Civic Shop Emitters (L08..L15).
 // Drives authentic highStreet() shops, striped tarpaulin marketTent/marketStall + bazaar enamel archway,
 // civicShop() (邮电局 / 供销合作社 / 新华书店), deliveryTrike(), iceCart(), and bicycles!
-import {local,seeded,box,flat,panel,quad,triangle,solid,ground,M,FX} from '../../geometry.js'
+import {local,lod,seeded,box,flat,panel,quad,triangle,column,solid,ground,M,FX} from '../../geometry.js'
 import {highStreet,shopLayout,shopSilhouette} from '../../districts/highstreet.js'
 import {componentKey,householdKey,property} from '../../household.js'
 import {civicShop} from '../../districts/civic.js'
@@ -10,11 +10,15 @@ import {brickStores} from '../../districts/outbuildings.js'
 import {iceCart} from '../../details/streetlife.js'
 import {bench,bicycle,notice,pot,laundry} from '../../props.js'
 import {emitTerracePlinth} from './estate.js'
+import {openBlockLayouts,emitOpenBlockUpper} from './open-block.js'
 
 // The rear alley has a three-bay brick store and an old pitched-roof
 // workshop. Keep a metre-wide slot between them for bikes and deliveries.
 export function rearBuildings(comp){
   const half=(comp.w??19.8)/2
+  // The L return replaces the brick stores. Mirror the remaining stockroom
+  // against the opposite boundary, leaving 1.4 m behind the return shop.
+  if(comp.corner)return {x:-comp.corner.side*5.125,width:2*half-11.35}
   const storeX=half-5
   const width=2*half-11
   return {storeX,width,x:-4.85,passageX:storeX-4.85}
@@ -55,10 +59,19 @@ export function commerceShopLayouts(comp,spec){
   const out=[]
   let curX=-totalW*0.5
   for(let i=0;i<shops.length;i++){
-    const sh=shops[i], sx=curX+sh.width*0.5
+    const original=shops[i],sh=comp.openBlock?{...original,levels:1}:original,sx=curX+sh.width*0.5
     const sz=shopBaseZ+(isMarket?0:(sh.dz??0)), syaw=isMarket?0:(sh.dyaw??0)
-    out.push({sh,i,sx,sz,syaw,w:sh.width})
+    out.push({sh,i,sx,sz:comp.corner?shopBaseZ:sz,syaw:comp.corner?0:syaw,w:sh.width})
     curX+=sh.width+gap
+  }
+  if(comp.corner&&!isMarket){
+    // The rear half of a near-junction pad becomes a perpendicular return.
+    // Its farthest awning/sign remains inside the lot and the walls meet the
+    // near end of the main wing, so the same owner streams the complete L.
+    const side=comp.corner.side, edge=side>0?out.at(-1):out[0]
+    const sh={...edge.sh,width:6}
+    out.push({sh,i:shops.length,sx:side*((comp.w??19.8)/2-5.9),sz:-4.35,
+      syaw:side*Math.PI/2,w:sh.width,cornerWing:true,frontage:120})
   }
   return {totalW,isMarket,layouts:out}
 }
@@ -145,6 +158,119 @@ function marketArch(plate){
   for(const side of [-1,1])local(0,3.65,7.6+.16*side,side>0?0:Math.PI,()=>panel(0,0,0,3.4,.82,plate))
 }
 
+// Small goods on the quiet display window, opposite the existing pavement
+// counter. The shop's real doorway remains clear all the way to the street.
+function shopLife(sh){
+  const {opening,door,centre}=shopLayout({...sh,family:sh.family%5})
+  const s=centre>0?1:-1
+  const inner=centre+s*(door/2+.24),outer=s*(opening/2-.12)
+  const room=Math.abs(outer-inner), x=(outer+inner)/2, width=Math.min(.9,room)
+  const key=componentKey(sh.seed,'v3 storefront life')
+  const ad=Math.floor(property(key,'notice')(0,6))
+  const pier=-s*(sh.width/2-.31)
+  // Authored Dongfeng's faded paper advertisements live on the masonry
+  // piers, above the painted plinth and away from the shop's doorway.
+  panel(pier,1.64,3.671,.27,.43,'ad'+ad,0xd7c8aa,FX.paper)
+  panel(pier,2.15,3.672,.21,.22,'ad'+((ad+2)%6),0xbfb99e,FX.paper)
+  if(width<.46)return
+  // The authored shelf illustration sits behind the small dimensional stock;
+  // an offer handbill is pasted to the glass in front of it.
+  panel(x,1.5,3.339,width,1.42,'shelf',0xc3b79e,FX.shop,.25)
+  box(x,.77,3.405,width,.045,.14,0x8d7963,M.wood)
+  const variant=sh.variant,colors=variant==='produce'?[0x79904b,0xaf5840,0xc68a42]:
+    variant==='food'?[0xd1c19b,0xac7650,0x859b80]:
+    variant==='electronics'||variant==='photo'||variant==='arcade'?[0x3d4b49,0x6d746b,0x8b6c4d]:
+    variant==='repair'||variant==='hardware'?[0x777b6f,0x9a8b70,0x554e43]:
+    variant==='tailor'||variant==='laundry'?[0x8c7976,0x667f78,0xb4a98d]:
+    [0x98685a,0x647c79,0xc4b58e]
+  const n=width>.7?3:2, item=width/n*.76
+  for(let i=0;i<n;i++){
+    const X=x+(i+.5-n/2)*width/n, h=.22+.045*((ad+i)%3)
+    const color=colors[(i+ad)%colors.length]
+    if(variant==='food'||variant==='clinic'){
+      // Reuse the tin / jar rhythm of the authored food counter.
+      const r=Math.min(.055,item*.34)
+      column(X,.795,3.41,r,h,color,M.paint,6)
+      column(X,.795+h,3.41,r*.92,.028,0xc5b99c,M.iron,6)
+      panel(X,.795+h*.55,3.467,item*.5,.07,M.plain,0xdfd4b7,FX.paper)
+    }else if(variant==='electronics'||variant==='photo'||variant==='arcade'){
+      // Small radio / camera cases with a glass dial and metal switches.
+      box(X,.795+h*.42,3.41,item,h*.84,.11,color,M.paint)
+      panel(X,.795+h*.49,3.468,item*.68,h*.32,M.plain,0x9da99c,FX.glass)
+      box(X+item*.28,.795+h*.22,3.47,.025,.025,.018,0xd1c9ae,M.iron)
+    }else if(variant==='tailor'||variant==='laundry'){
+      // Folded fabric lengths and a hanging colour swatch.
+      for(let j=0;j<3;j++)box(X,.82+j*.07,3.41,item,.065,.11,colors[(i+j)%3],M.plain,FX.fabric)
+      panel(X,1.22,3.47,item*.7,.35,M.plain,color,FX.fabric)
+    }else if(variant==='books'){
+      // Several thin book spines, rather than a row of generic cartons.
+      for(let j=0;j<3;j++)box(X+(j-1)*item*.29,.795+h/2,3.41,item*.24,h,.11,colors[(i+j)%3],M.plain,FX.paper)
+    }else{
+      box(X,.795+h/2,3.41,item,h,.11,color,M.plain,FX.paper)
+      panel(X,.795+h*.56,3.468,item*.64,h*.26,M.plain,0xdfd4b7,FX.paper)
+      if(variant==='produce')box(X,.795+h+.025,3.41,item*.8,.05,.10,colors[(i+1)%3],M.plain)
+    }
+  }
+  panel(x,1.53,3.346,Math.min(width,.72),.38,'offer'+sh.style,0xe6d8b9,FX.paper)
+}
+
+// This is intentionally geometry only: no collision or support changes, and
+// the compiler never calls it for proxy tiles.
+export function emitStoreLifeDetails(comp,spec){
+  if(spec.kind==='civicShop'){
+    const variant=spec.variant??0,ad=(spec.propSeed>>>3)%6
+    for(const s of [-1,1]){
+      panel(s*10.35,1.56,3.666,.48,.68,'ad'+((ad+(s>0?1:0))%6),0xd8cdb3,FX.paper)
+      panel(s*10.35,2.18,3.667,.32,.34,'flyer'+((ad+3)%6),0xbfc4ae,FX.paper)
+      if(variant!==0){
+        const x=s*8.64, colors=variant===2?[0x905b4b,0x6f7f7c,0xb29f76]:[0x9f7150,0x68877b,0xc6aa77]
+        box(x,.69,3.68,1.25,.06,.18,0x806b52,M.wood)
+        for(let i=0;i<4;i++){
+          const X=x+(i-1.5)*.27,h=.28+.06*((ad+i)%3)
+          box(X,.72+h/2,3.69,.19,h,.12,colors[(i+ad)%3],M.plain,FX.paper)
+          panel(X,.72+h*.55,3.755,.13,.09,M.plain,0xe4d8ba,FX.paper)
+        }
+      }
+    }
+    return
+  }
+  const {layouts,isMarket}=commerceShopLayouts(comp,spec)
+  for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>shopLife(sh))
+  if(isMarket){
+    const ad=(spec.stallSeed>>>4)%6
+    for(const s of [-1,1]){
+      const x=s*2.35
+      panel(x,1.65,7.773,.29,.48,'ad'+((ad+(s>0?1:0))%6),0xd8c8a6,FX.paper)
+      panel(x,2.2,7.774,.24,.32,'flyer'+((ad+3)%6),0xc8b99e,FX.paper)
+    }
+  }
+}
+
+// The exposed end of the first street-facing wing addresses the other
+// pavement as well. Reuse its own shop name and authored paper graphics on
+// the masonry end wall; nothing projects into either shop's doorway.
+export function emitCornerShopWrap(comp,layouts){
+  const side=comp.corner.side,primary=layouts.filter(l=>!l.cornerWing)
+  const edge=side>0?primary.at(-1):primary[0], sh=edge.sh
+  const ad=Math.floor(property(componentKey(sh.seed,'corner bills'),'variant')(0,6))
+  local(edge.sx+side*(sh.width/2-.052),0,edge.sz+.7,side*Math.PI/2,()=>{
+    box(0,2.18,-.015,3.65,.72,.06,0x625f51,M.wood)
+    panel(0,2.18,.02,3.48,.60,sh.sign,0xeee2c3,FX.paper)
+    panel(-1.14,1.22,.025,.64,.78,'offer'+sh.style,0xe2d4b5,FX.paper)
+    panel(.62,1.27,.027,1.26,.84,'shelf',0xc6bba2,FX.shop,.16)
+    panel(1.55,1.63,.029,.32,.46,'flyer'+ad,0xddd0b2,FX.paper)
+    panel(1.55,1.06,.03,.26,.34,'ad'+((ad+2)%6),0xd0bfa1,FX.paper)
+    // Small wall-mounted rack and printed goods sit above the plinth; the
+    // walking surface and collision remain exactly as in the ground shop.
+    box(.62,.79,.055,1.28,.055,.16,0x806b52,M.wood)
+    for(let i=0;i<4;i++){
+      const X=.62+(i-1.5)*.28,h=.22+.04*((ad+i)%3)
+      box(X,.82+h/2,.055,.18,h,.11,[0x9d604b,0x71877a,0xc4aa79][(ad+i)%3],M.plain,FX.paper)
+      panel(X,.82+h*.5,.115,.12,.07,M.plain,0xeadcb9,FX.paper)
+    }
+  })
+}
+
 export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
   local(lx,comp.padY,lz,yawDisplay,()=>{
     if(spec.kind==='civicShop'){
@@ -160,6 +286,7 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
         box(5.6,7.64,-2.4,2.4,0.95,1.8,0x7c7a72,M.stone)
       })
       if(!proxy){
+        lod(1,()=>emitStoreLifeDetails(comp,spec))
         seeded(spec.propSeed,()=>{
           bicycle(-7.8,5.4,0.22,0x2b4a43,spec.propSeed^1)
           bicycle(-6.6,5.6,-0.15,0x453e36,spec.propSeed^2)
@@ -175,6 +302,7 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     // Commerce shops face the pavement, with small depth and yaw changes.
     // Market shops sit behind the arch and leave a central aisle between stalls.
     const {totalW,isMarket,layouts}=commerceShopLayouts(comp,spec)
+    const upper=openBlockLayouts(comp,spec,layouts)
     const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
     // Corner shops back directly onto the adjoining block's courtyard.
@@ -184,13 +312,14 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
 
     if(proxy){
       for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket))
+      for(const section of upper)emitOpenBlockUpper(section,true)
       if(isMarket){
         flat(0,.092,.464,totalW,1.248,0x9e9b8d,M.floor)
         marketArch(spec.plateId)
       }else{
         // Rear pitched-roof cottage annex & brick store (z=-5.26 matches rotated brickStores's local z=-0.14 exactly!)
         emitRearAlleyAnnex(rear,spec.family,true)
-        box(rear.storeX,1.14,-5.26,8.62,2.28,3.88,0x9b6e58,M.redbrick,FX.wall)
+        if(!comp.corner)box(rear.storeX,1.14,-5.26,8.62,2.28,3.88,0x9b6e58,M.redbrick,FX.wall)
       }
       return
     }
@@ -198,12 +327,17 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     for(const {sh,sx,sz,syaw} of layouts){
       local(sx,0,sz,syaw,()=>{
         seeded(sh.seed,()=>highStreet({
-          width:sh.width,levels:sh.levels,style:sh.style,sign:sh.sign,variant:sh.variant,family:sh.family%5,seed:sh.seed,
+          width:sh.width,levels:sh.levels,style:sh.style,sign:sh.sign,variant:sh.variant,family:sh.family%5,seed:sh.seed,lightingSeed:sh.seed,
         }))
         // Exact walkable support for highStreet()'s 0.092 m recessed storefront threshold (opening = width - 1.22)!
         ground(0,0.092,3.064,sh.width-1.22,1.248)
       })
     }
+    for(const section of upper)emitOpenBlockUpper(section,false)
+    lod(1,()=>{
+      emitStoreLifeDetails(comp,spec)
+      if(comp.corner)emitCornerShopWrap(comp,layouts)
+    })
 
     // L15 Forecourt, Market Life & Layered Rear Back-Alley Annexes!
     if(isMarket){
@@ -216,6 +350,8 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       local(-4.8,0,4.2,0.06*flip,()=>seeded(spec.stallSeed^0x11,()=>marketTent({style:(spec.stallSeed>>>1)&1})))
       local(4.8,0,4.2,-0.08*flip,()=>seeded(spec.stallSeed^0x22,()=>marketStall({style:(spec.stallSeed>>>2)%3})))
       if(spec.hasTrike)local(7.8,0,5.6,-0.35*flip,()=>seeded(spec.stallSeed^0x33,()=>deliveryTrike({style:spec.trikeStyle,cab:spec.trikeCab})))
+    }else if(comp.corner){
+      emitRearAlleyAnnex(rear,spec.family,false)
     }else{
       // Rear old-town annex (pitched-roof brick cottage + brickStores + hanging laundry) facing the rear stone alley!
       // Park bicycle in the open 2.0 m rear service yard (z=-2.3) & iceCart at outer left pier so NO front display or doorway is ever touched!

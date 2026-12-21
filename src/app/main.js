@@ -10,7 +10,8 @@ import {makeWorld} from '../world/create-world.js'
 import {Walker,landmarks as authoredLandmarks} from '../simulation/navigation.js'
 import {neighborhood,edge,townSeed,townGen} from '../world/neighborhood.js'
 import {mapFootprint} from '../world/footprints.js'
-import {Atmosphere,weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
+import {weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
+import {createLiveAtmosphere} from './live-atmosphere.js'
 import {Soundscape} from '../simulation/sound.js'
 
 const $=id=>document.getElementById(id), body=document.body
@@ -20,7 +21,7 @@ const retry=loading.querySelector('button')
 retry.onclick=()=>location.reload()
 const touch=matchMedia('(pointer:coarse)').matches||navigator.maxTouchPoints>0&&innerWidth<820
 body.classList.toggle('touch',touch)
-const state=new Atmosphere(townSeed),sound=new Soundscape(townSeed)
+const state=createLiveAtmosphere(townSeed,townGen),sound=new Soundscape(townSeed)
 const mapExtent=edge+2
 const mapPercent=value=>clamp((value+mapExtent)/(2*mapExtent)*100,0,100)
 let stream,view,walker,renderer,playing=false,opened='',drag=null,locked=false
