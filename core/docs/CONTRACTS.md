@@ -20,18 +20,28 @@ Planned public API (from the terrain worker):
 ```rust
 Survey::new(seed: dc_world::seed::Seed) -> Survey
 
+survey.region(column: i64, row: i64) -> Region
 survey.county(column: i64, row: i64) -> County
 survey.basin(column: i64, row: i64) -> Basin
+survey.pass(column: i64, lower_row: i64) -> Pass
 survey.home_frame() -> dc_world::frame::Frame
 
 dc_world::terrain::height_at(x: f64, z: f64, survey: &Survey) -> f64
 dc_world::terrain::sample_at(x: f64, z: f64, survey: &Survey) -> TerrainSample
 ```
 
-- `County` exposes: `seat: SurveyPoint` (x/z metres), `seat_elevation: f64`,
-  `frame: Frame`, `basin: Basin`, `north_pass`, `south_pass`.
-- `Basin` supports channel samples and river arms.
-- Terrain evaluation (`height_at`/`sample_at`) must be a pure function of
+Landed field details (all scalars `f64`, survey metres):
+
+- `TerrainSample { elevation, water_surface: Option<f64>, flood_elevation }`
+- `Pass { position: SurveyPoint, elevation }`; `SurveyPoint { x, z }`
+- `County { column, row, seed, seat, seat_elevation, frame, basin, north_pass, south_pass }`
+- `Basin::{channel_at(x) -> ChannelSample, river_arms() -> [Vec<ChannelSample>; 2], lake() -> LakeBasin}`
+- `ChannelSample { center: SurveyPoint, surface_elevation, half_width, depth }`
+- `LakeBasin { center: SurveyPoint, surface_elevation, half_length, half_width }`
+- 13 dc-world tests enforce determinism, bounds, continuity at divides
+  (<0.01 m), saddle geometry and dry/flood-cleared county seats (grade < 0.06).
+
+- Terrain evaluation (`height_at`/`sample_at`) is a pure function of
   `(x, z, survey)` and MUST NOT depend on county placement or mutable state, so
   roads and buildings can query height independently of seat placement.
 - Determinism is required: same `Seed` + coordinates => identical results on
