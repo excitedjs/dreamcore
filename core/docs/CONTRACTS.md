@@ -77,6 +77,26 @@ RoadRibbon::from_survey(&Alignment, RibbonOptions, &Survey) -> Result<RoadRibbon
 - App integration maps ribbon survey vertices through `County.frame` and
   accumulates display-space normals (see `dc-app::append_ribbon`).
 
+## Zoning / programs (owner: tm-zoning-port-dfaan, in progress)
+
+Handoff API (may be refined before final):
+
+```rust
+dc_world::zoning::{FrontageRoad, plan_town_with_widths, plan_town}
+struct FrontageRoad<'a> { pub alignment: &'a Alignment, pub half_width: f64 }
+plan_town_with_widths(seed: u64, survey: &Survey, roads: &[FrontageRoad<'_>]) -> Vec<BuildingSpec>
+plan_town(seed, survey, &[Alignment]) -> Vec<BuildingSpec>   // uses 4.0 m half-width
+dc_world::programs::build_town_mesh(&[BuildingSpec]) -> dc_geo::Mesh
+```
+
+Integration frame transform (important):
+- Forward-map each `spec.center` X/Z through the county Frame with
+  `from_q(frame.point_to_display(to_q(x), to_q(z)))` componentwise; leave Y.
+- Display rotation: `rotation_y = spec.rotation_y + frame.turn as f64 * FRAC_PI_2`.
+- The spec local `+Z` faces the road.
+- Supply `FrontageRoad { alignment, half_width }` in the same order as the
+  successful ribbons; put trunk roads first so lot-conflict resolution is stable.
+
 ## Renderer (owner: tm-render-port-1und8)
 
 - Must preserve `dc_render::Renderer::{new,resize,size,upload_mesh,draw}` and
