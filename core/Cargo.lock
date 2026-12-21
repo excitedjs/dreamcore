@@ -52,6 +52,7 @@ dependencies = [
  "dc-geo",
  "dc-math",
  "dc-render",
+ "dc-sim",
  "dc-world",
  "js-sys",
  "wasm-bindgen",

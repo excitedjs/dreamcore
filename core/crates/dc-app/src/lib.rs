@@ -117,12 +117,25 @@ fn append_ribbon(
     }
 }
 
-/// Build the central road grid around the county seat and append it.
-/// Returns the number of ribbons successfully built.
-fn append_road_network(mesh: &mut Mesh, survey: &Survey, frame: &dc_world::frame::Frame, seat: dc_world::survey::SurveyPoint) -> usize {
+/// Merge another mesh (already in the same display space) into `mesh`.
+fn append_mesh(mesh: &mut Mesh, other: &Mesh) {
+    let base = mesh.vertex_count() as u32;
+    mesh.vertices.extend(other.vertices.iter().copied());
+    mesh.indices.extend(other.indices.iter().map(|i| base + i));
+}
+
+/// Build the central road grid around the county seat and append ribbons.
+/// Returns the successfully fitted `(alignment, half_width)` in trunk-first
+/// order, for frontage zoning.
+fn append_road_network(
+    mesh: &mut Mesh,
+    survey: &Survey,
+    frame: &dc_world::frame::Frame,
+    seat: dc_world::survey::SurveyPoint,
+) -> Vec<(Alignment, f64)> {
     let cx = seat.x;
     let cz = seat.z;
-    let mut built = 0usize;
+    let mut built: Vec<(Alignment, f64)> = Vec::new();
 
     // (plan points in survey metres, half width, grade limit, extra lift)
     let roads: Vec<(Vec<[f64; 2]>, f64, GradeLimit, f32)> = vec![
@@ -154,14 +167,14 @@ fn append_road_network(mesh: &mut Mesh, survey: &Survey, frame: &dc_world::frame
         // Slightly different asphalt tone for trunks vs lanes.
         let color = if half_width > 4.0 { [0.235, 0.235, 0.245] } else { [0.285, 0.285, 0.295] };
         append_ribbon(mesh, &ribbon, frame, color, lift);
-        built += 1;
+        built.push((alignment, half_width));
     }
     built
 }
 
 /// Build the display-space mesh for the home county: a framed terrain patch
 /// plus a temporary seeded town cluster on the dry shelf.
-fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize) {
+fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize) {
     let survey = Survey::new(Seed::world(seed_u32));
     let county = survey.county(0, 0);
     let frame = county.frame;
@@ -217,54 +230,25 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize) {
     let terrain_verts = mesh.vertex_count();
     let terrain_indices = mesh.index_count();
 
-    // --- Temporary town cluster on the dry seat shelf ------------------------
-    let mut rng = dc_math::Rng::new(seed_u32 as u64 ^ 0xb17d);
-    let palette: [[f32; 3]; 8] = [
-        [0.78, 0.72, 0.62], [0.72, 0.55, 0.45], [0.62, 0.66, 0.70], [0.80, 0.78, 0.70],
-        [0.55, 0.60, 0.58], [0.70, 0.60, 0.52], [0.66, 0.68, 0.72], [0.82, 0.74, 0.58],
-    ];
-    let mut buildings = 0usize;
-    for _ in 0..260 {
-        if buildings >= 72 {
-            break;
-        }
-        let dx = rng.range_f32(-128.0, 128.0);
-        let dz = rng.range_f32(-128.0, 128.0);
-        let s = sample_display(&survey, &frame, dx as f64, dz as f64);
-        if s.water_surface.is_some() || (s.elevation - s.flood_elevation).abs() < 0.0 {
-            // require above flood stage
-        }
-        if s.water_surface.is_some() || s.elevation < s.flood_elevation + 0.5 {
-            continue;
-        }
-        // Keep slopes gentle for the placeholder buildings.
-        let e = 1.6;
-        let hx = (sample_display(&survey, &frame, (dx + e) as f64, dz as f64).elevation
-            - sample_display(&survey, &frame, (dx - e) as f64, dz as f64).elevation)
-            / (2.0 * e as f64);
-        let hz = (sample_display(&survey, &frame, dx as f64, (dz + e) as f64).elevation
-            - sample_display(&survey, &frame, dx as f64, (dz - e) as f64).elevation)
-            / (2.0 * e as f64);
-        if (hx * hx + hz * hz).sqrt() > 0.12 {
-            continue;
-        }
-        let w = rng.range_f32(3.4, 6.6);
-        let d = rng.range_f32(3.4, 6.6);
-        let h = rng.range_f32(3.2, 12.0);
-        let ground = s.elevation as f32;
-        let color = palette[(rng.next_u64() as usize) % palette.len()];
-        let tone = rng.range_f32(0.92, 1.05);
-        mesh.add_box(
-            Vec3::new(dx, ground + h * 0.5, dz),
-            Vec3::new(w * 0.5, h * 0.5, d * 0.5),
-            [color[0] * tone, color[1] * tone, color[2] * tone],
-        );
-        buildings += 1;
-    }
-
+    // --- Real frontage town: road-aligned lots + grounded building shells ----
     let roads = append_road_network(&mut mesh, &survey, &frame, county.seat);
+    let frontage: Vec<dc_world::zoning::FrontageRoad<'_>> = roads
+        .iter()
+        .map(|(alignment, half_width)| dc_world::zoning::FrontageRoad { alignment, half_width: *half_width })
+        .collect();
+    let mut specs = dc_world::zoning::plan_town_with_widths(seed_u32 as u64, &survey, &frontage);
+    let turn = frame.turn as f64 * std::f64::consts::FRAC_PI_2;
+    for spec in &mut specs {
+        let (dxq, dzq) = frame.point_to_display(to_q(spec.center[0]), to_q(spec.center[2]));
+        spec.center[0] = from_q(dxq);
+        spec.center[2] = from_q(dzq);
+        spec.rotation_y += turn;
+    }
+    let town = dc_world::programs::build_town_mesh(&specs);
+    append_mesh(&mut mesh, &town);
+    let buildings = specs.len();
 
-    (mesh, target_y, terrain_verts, terrain_indices, roads)
+    (mesh, target_y, terrain_verts, terrain_indices, roads.len(), buildings)
 }
 
 /// Boot the Rust engine onto the given canvas and start the render loop.
@@ -280,7 +264,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     canvas.set_height((h * dpr) as u32);
 
     let seed_u32 = seed.unwrap_or(20261221) as u32;
-    let (world, target_y, terrain_verts, terrain_indices, roads) = build_world(seed_u32);
+    let (world, target_y, terrain_verts, terrain_indices, roads, buildings) = build_world(seed_u32);
 
     let mut renderer = Renderer::new(&canvas)?;
     let mesh = renderer.upload_mesh(&world)?;
@@ -288,7 +272,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
+            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} buildings={buildings} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
             world.vertex_count(), world.index_count(), canvas.width(), canvas.height()
         )
         .into(),
