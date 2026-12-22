@@ -6,6 +6,7 @@ mod camera;
 mod content;
 mod stream;
 mod town;
+pub mod walk;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -44,13 +45,12 @@ impl FrameState {
         };
         self.last_ms = now_ms;
 
-        let (focus, eye) = {
+        let (focus, eye, view, walking) = {
             let mut camera = self.camera.borrow_mut();
             let camera_dt = dt.clamp(0.0, 0.1);
-            camera.advance(camera_dt);
-            let height = self.terrain.height_at(camera.focus());
-            camera.follow_height(height, camera_dt);
-            (camera.focus(), camera.eye())
+            camera.update(camera_dt, &self.terrain, self.towns.colliders());
+            let eye = camera.eye();
+            (camera.focus(), eye, camera.view(eye), camera.is_walking())
         };
         let center = stream::tile_at(focus);
         if let Err(error) = self.terrain.ensure(center) {
@@ -71,15 +71,14 @@ impl FrameState {
                 let (column, row) = county_at_tile(center);
                 let center = self.terrain.center();
                 let (roads, buildings) = self.towns.content_counts();
+                let mode = if walking { "步行" } else { "环绕" };
                 let text = format!(
-                    "{} · {} · county ({column}, {row}) · tile ({}, {}) · {} terrain · {roads} roads / {buildings} buildings · focus ({:.0}, {:.0}) m",
+                    "{mode} · {} {} · c{column},{row} t{},{} · {} tile · {roads}路/{buildings}楼",
                     self.atmo.clock_text(),
                     self.atmo.weather().label(),
                     center.i,
                     center.j,
                     self.terrain.loaded_tiles(),
-                    focus.x,
-                    focus.z,
                 );
                 el.set_text_content(Some(&text));
             }
@@ -90,10 +89,20 @@ impl FrameState {
         let intensity = 0.10 + 0.95 * self.atmo.daylight();
         self.renderer.set_sun(light_dir.to_array(), intensity);
 
+        // Drive fog/sky/wetness from the simulated weather state.
+        let w = self.atmo.weather_state();
+        self.renderer.set_atmosphere(
+            self.atmo.daylight(),
+            w.cloud as f32,
+            w.rain as f32,
+            w.mist as f32,
+            w.wet as f32,
+        );
+
         let (width, height) = self.renderer.size();
         let aspect = width as f32 / (height as f32).max(1.0);
-        let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
-        let proj = Mat4::perspective_rh(48.0_f32.to_radians(), aspect, 0.5, 900.0);
+        let near = if walking { 0.05 } else { 0.5 };
+        let proj = Mat4::perspective_rh(48.0_f32.to_radians(), aspect, near, 900.0);
         let mut meshes = [self.terrain.mesh(); 2 * town::MAX_TOWNS + 1];
         let mut mesh_count = 1;
         for mesh in self.towns.meshes() {

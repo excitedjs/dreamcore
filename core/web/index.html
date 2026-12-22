@@ -19,11 +19,20 @@
     }
     #clock {
       position: fixed; right: 16px; top: 14px; z-index: 2;
+      max-width: 58vw;
       padding: 8px 12px; border-radius: 10px;
-      font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, "PingFang SC", monospace;
+      font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, "PingFang SC", monospace;
       color: #e9f0f8; background: rgba(10, 16, 24, .55);
       border: 1px solid rgba(255,255,255,.12); backdrop-filter: blur(8px);
-      pointer-events: none; text-align: right;
+      pointer-events: none; text-align: right; white-space: nowrap;
+    }
+    #hint {
+      position: fixed; left: 16px; bottom: 14px; z-index: 2;
+      padding: 7px 11px; border-radius: 9px;
+      font: 12px/1.4 ui-sans-serif, system-ui, "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: rgba(233,240,248,.82); background: rgba(10, 16, 24, .45);
+      border: 1px solid rgba(255,255,255,.10); backdrop-filter: blur(8px);
+      pointer-events: none; letter-spacing: .02em;
     }
     #err {
       position: fixed; left: 16px; right: 16px; bottom: 16px; z-index: 3;
@@ -37,6 +46,7 @@
   <canvas id="gl"></canvas>
   <div id="hud">Dreamcore · Rust/WASM 引擎 · 初始化中…</div>
   <div id="clock"></div>
+  <div id="hint">WASD / 方向键移动 · 拖拽环视 · 滚轮缩放 · V 切换行走</div>
   <div id="err"></div>
   <script type="module" src="./bootstrap.js"></script>
 </body>

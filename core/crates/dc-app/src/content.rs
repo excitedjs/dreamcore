@@ -146,15 +146,10 @@ fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
         .iter()
         .map(|road| ribbon_bounds(&plan.frame, road))
         .collect();
-    let turn = plan.frame.turn as f64 * std::f64::consts::FRAC_PI_2;
-
     for source in source_tiles {
         for spec in plan.specs_in_tile(source) {
-            let mut spec = *spec;
-            let (x, z) = county_point(&plan.frame, spec.center[0], spec.center[2]);
-            spec.center[0] = x;
-            spec.center[2] = z;
-            spec.rotation_y += turn;
+            let spec = building_to_global(&plan.frame, *spec);
+            let [x, _, z] = spec.center;
             // The rotated source lattice can straddle global tile edges. Assign
             // each transformed center to exactly one global tile.
             let key = TileKey {
@@ -193,6 +188,12 @@ fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
         }
     }
     tiles
+}
+
+pub(crate) fn building_to_global(frame: &Frame, mut spec: BuildingSpec) -> BuildingSpec {
+    (spec.center[0], spec.center[2]) = county_point(frame, spec.center[0], spec.center[2]);
+    spec.rotation_y += f64::from(frame.turn) * std::f64::consts::FRAC_PI_2;
+    spec
 }
 
 fn touching_tiles(min: f64, max: f64) -> std::ops::RangeInclusive<i32> {

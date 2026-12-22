@@ -4,7 +4,7 @@ use dc_render::{MeshGpu, Renderer};
 use dc_world::frame::tile_of;
 use dc_world::limits::{to_q, TILE_TICKS};
 use dc_world::survey::Survey;
-use dc_world::terrain::sample_at;
+use dc_world::terrain::{height_at, sample_at};
 use dc_world::tile::{compile_terrain_tile, TileKey};
 use wasm_bindgen::JsValue;
 
@@ -42,6 +42,10 @@ impl TileStream {
     pub(crate) fn height_at(&self, focus: Vec3) -> f32 {
         let sample = sample_at(f64::from(focus.x), f64::from(focus.z), &self.survey);
         sample.water_surface.unwrap_or(sample.elevation) as f32
+    }
+
+    pub(crate) fn ground_at(&self, focus: Vec3) -> f32 {
+        height_at(f64::from(focus.x), f64::from(focus.z), &self.survey) as f32
     }
 
     pub(crate) fn ensure(&mut self, center: TileKey) -> Result<(), JsValue> {

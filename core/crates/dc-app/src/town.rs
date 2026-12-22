@@ -7,8 +7,9 @@ use dc_world::survey::Survey;
 use dc_world::tile::TileKey;
 use wasm_bindgen::JsValue;
 
-use crate::content::ContentStream;
+use crate::content::{building_to_global, ContentStream};
 use crate::stream::RADIUS;
+use crate::walk::Obb;
 
 type CountyAddress = (i64, i64);
 const TILES_PER_COUNTY: i64 = (COUNTY_PITCH / TILE_SIZE) as i64;
@@ -19,6 +20,7 @@ const TOWN_REACH: f64 = 140.0;
 pub(crate) struct CountyStream {
     seed: u32,
     loaded: Vec<CachedTown>,
+    colliders: Vec<Obb>,
     checked_tile: Option<TileKey>,
 }
 
@@ -26,6 +28,7 @@ struct CachedTown {
     plan: CountyPlan,
     trees: MeshGpu,
     content: ContentStream,
+    colliders: Vec<Obb>,
 }
 
 impl CountyStream {
@@ -33,6 +36,7 @@ impl CountyStream {
         Self {
             seed,
             loaded: Vec::with_capacity(MAX_TOWNS),
+            colliders: Vec::new(),
             checked_tile: None,
         }
     }
@@ -50,20 +54,23 @@ impl CountyStream {
         let wanted = nearby_counties(survey, tile);
         self.checked_tile = None;
         // Drop evicted towns before uploading so the GPU cache stays bounded.
+        let old_count = self.loaded.len();
         self.loaded
             .retain(|town| wanted.contains(&(town.plan.column, town.plan.row)));
-        for (column, row) in wanted {
+        let retained = self.loaded.len();
+        let loaded = wanted.into_iter().try_for_each(|(column, row)| -> Result<(), JsValue> {
             if self
                 .loaded
                 .iter()
                 .any(|town| (town.plan.column, town.plan.row) == (column, row))
             {
-                continue;
+                return Ok(());
             }
             let plan = CountyPlan::build(u64::from(self.seed), survey, column, row);
             let (mesh, trees) = build_trees(self.seed, survey, &plan);
             let gpu = renderer.upload_mesh(&mesh)?;
             let content = ContentStream::new(&plan);
+            let colliders = plan.specs.iter().map(|&spec| Obb::from_building(&building_to_global(&plan.frame, spec))).collect();
             web_sys::console::log_1(&format!(
                 "[dreamcore-rust] town county=({column},{row}) planned_roads={} planned_buildings={} trees={trees} tree_verts={}",
                 plan.roads.len(), plan.specs.len(), mesh.vertex_count()
@@ -72,8 +79,20 @@ impl CountyStream {
                 plan,
                 trees: gpu,
                 content,
+                colliders,
             });
+            Ok(())
+        });
+        if retained != old_count || retained != self.loaded.len() {
+            // Include preloaded neighbors whose buildings can cross county edges.
+            self.colliders.clear();
+            self.colliders.extend(
+                self.loaded
+                    .iter()
+                    .flat_map(|town| town.colliders.iter().copied()),
+            );
         }
+        loaded?;
         for town in &mut self.loaded {
             town.content.ensure(tile, &town.plan, survey, renderer)?;
         }
@@ -89,6 +108,10 @@ impl CountyStream {
 
     pub(crate) fn county_count(&self) -> usize {
         self.loaded.len()
+    }
+
+    pub(crate) fn colliders(&self) -> &[Obb] {
+        &self.colliders
     }
 
     pub(crate) fn content_counts(&self) -> (usize, usize) {

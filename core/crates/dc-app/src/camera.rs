@@ -1,12 +1,15 @@
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use dc_math::Vec3;
+use dc_math::{Mat4, Vec2, Vec3};
 use wasm_bindgen::{prelude::Closure, JsCast, JsValue};
 use web_sys::{
     AddEventListenerOptions, Event, EventTarget, HtmlCanvasElement, KeyboardEvent, PointerEvent,
     WheelEvent, Window,
 };
+
+use crate::stream::TileStream;
+use crate::walk::{Obb, WalkRig};
 
 const TARGET_LIFT: f32 = 3.0;
 const MOVE_SPEED: f32 = 90.0;
@@ -32,6 +35,7 @@ pub(crate) struct CameraRig {
     interacted: bool,
     keys: [bool; MOVE_KEYS.len()],
     drag: Option<Drag>,
+    walk: Option<WalkRig>,
 }
 
 struct Drag {
@@ -50,16 +54,34 @@ impl CameraRig {
             interacted: false,
             keys: [false; MOVE_KEYS.len()],
             drag: None,
+            walk: None,
         }
     }
 
-    pub(crate) fn advance(&mut self, dt: f32) {
-        if !self.interacted {
-            self.yaw = (self.yaw + 0.06 * dt).rem_euclid(std::f32::consts::TAU);
-        }
+    fn movement(&self) -> Vec2 {
         let [w, up, s, down, a, left, d, right] = self.keys;
         let forward = (i8::from(w || up) - i8::from(s || down)) as f32;
         let strafe = (i8::from(d || right) - i8::from(a || left)) as f32;
+        Vec2::new(strafe, forward)
+    }
+
+    pub(crate) fn update(&mut self, dt: f32, terrain: &TileStream, colliders: &[Obb]) {
+        let movement = self.movement();
+        if let Some(walk) = &mut self.walk {
+            walk.advance(movement, dt, colliders, |pos| terrain.ground_at(pos));
+        } else {
+            self.advance_orbit(dt);
+            let terrain_height = terrain.height_at(self.focus);
+            self.focus.y +=
+                (terrain_height + TARGET_LIFT - self.focus.y) * (1.0 - (-8.0 * dt).exp());
+        }
+    }
+
+    fn advance_orbit(&mut self, dt: f32) {
+        if !self.interacted {
+            self.yaw = (self.yaw + 0.06 * dt).rem_euclid(std::f32::consts::TAU);
+        }
+        let [strafe, forward] = self.movement().to_array();
         let (sin, cos) = self.yaw.sin_cos();
         let travel = Vec3::new(
             -cos * forward + sin * strafe,
@@ -69,18 +91,47 @@ impl CameraRig {
         self.focus += travel.normalize_or_zero() * (MOVE_SPEED * dt);
     }
 
-    pub(crate) fn follow_height(&mut self, terrain_height: f32, dt: f32) {
-        self.focus.y += (terrain_height + TARGET_LIFT - self.focus.y) * (1.0 - (-8.0 * dt).exp());
+    fn toggle_walk(&mut self) {
+        self.interacted = true;
+        if let Some(walk) = self.walk.take() {
+            self.focus = walk.feet() + TARGET_LIFT * Vec3::Y;
+        } else {
+            self.walk = Some(WalkRig::new(self.focus - TARGET_LIFT * Vec3::Y, self.yaw));
+        }
+    }
+
+    fn drag_by(&mut self, dx: f32, dy: f32) {
+        if let Some(walk) = &mut self.walk {
+            walk.look_by(dx * ORBIT_PER_PIXEL, -dy * ORBIT_PER_PIXEL);
+        } else {
+            self.yaw = (self.yaw - dx * ORBIT_PER_PIXEL).rem_euclid(std::f32::consts::TAU);
+            self.pitch = (self.pitch + dy * ORBIT_PER_PIXEL).clamp(0.18, 1.35);
+        }
+    }
+
+    pub(crate) fn is_walking(&self) -> bool {
+        self.walk.is_some()
     }
 
     pub(crate) fn focus(&self) -> Vec3 {
-        self.focus
+        self.walk.as_ref().map_or(self.focus, WalkRig::feet)
     }
 
     pub(crate) fn eye(&self) -> Vec3 {
+        if let Some(walk) = &self.walk {
+            return walk.eye();
+        }
         let (yaw_sin, yaw_cos) = self.yaw.sin_cos();
         let (pitch_sin, pitch_cos) = self.pitch.sin_cos();
         self.focus + Vec3::new(yaw_cos * pitch_cos, pitch_sin, yaw_sin * pitch_cos) * self.distance
+    }
+
+    pub(crate) fn view(&self, eye: Vec3) -> Mat4 {
+        if let Some(walk) = &self.walk {
+            Mat4::look_to_rh(eye, walk.look_direction(), Vec3::Y)
+        } else {
+            Mat4::look_at_rh(eye, self.focus, Vec3::Y)
+        }
     }
 }
 
@@ -134,7 +185,12 @@ pub(crate) fn bind_controls(
                 return;
             }
             let code = event.code();
-            if let Some(key) = MOVE_KEYS.iter().position(|&key| key == code) {
+            if code == "KeyV" {
+                event.prevent_default();
+                if pressed && !event.repeat() {
+                    camera.borrow_mut().toggle_walk();
+                }
+            } else if let Some(key) = MOVE_KEYS.iter().position(|&key| key == code) {
                 event.prevent_default();
                 let mut rig = camera.borrow_mut();
                 rig.keys[key] = pressed;
@@ -190,8 +246,7 @@ pub(crate) fn bind_controls(
                 let dy = event.client_y() - drag.y;
                 drag.x = event.client_x();
                 drag.y = event.client_y();
-                rig.yaw = (rig.yaw - dx as f32 * ORBIT_PER_PIXEL).rem_euclid(std::f32::consts::TAU);
-                rig.pitch = (rig.pitch + dy as f32 * ORBIT_PER_PIXEL).clamp(0.18, 1.35);
+                rig.drag_by(dx as f32, dy as f32);
             }
         },
     )?);
@@ -224,7 +279,9 @@ pub(crate) fn bind_controls(
             let delta = event.delta_y() as f32 * pixels_per_unit;
             let mut rig = rig.borrow_mut();
             rig.interacted = true;
-            rig.distance = (rig.distance * (delta * 0.0015).exp()).clamp(35.0, 250.0);
+            if !rig.is_walking() {
+                rig.distance = (rig.distance * (delta * 0.0015).exp()).clamp(35.0, 250.0);
+            }
         },
     )?);
 
@@ -242,7 +299,7 @@ mod tests {
         rig.interacted = true;
         rig.keys[0] = true;
         rig.keys[1] = true;
-        rig.advance(1.0);
+        rig.advance_orbit(1.0);
         assert!(rig
             .focus
             .abs_diff_eq(Vec3::new(153.0, 8.0, 224.0 - MOVE_SPEED), 1e-5));
@@ -250,7 +307,7 @@ mod tests {
         rig.keys[1] = false;
         rig.keys[6] = true;
         let before = rig.focus;
-        rig.advance(1.0);
+        rig.advance_orbit(1.0);
         let diagonal = MOVE_SPEED * std::f32::consts::FRAC_1_SQRT_2;
         assert!((rig.focus - before).abs_diff_eq(Vec3::new(diagonal, 0.0, -diagonal), 1e-5));
     }
