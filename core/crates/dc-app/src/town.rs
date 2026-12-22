@@ -224,6 +224,43 @@ fn plan_trees(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> Vec<TreeSpec
     for tree in &mut mapped_trees {
         (tree.x, tree.z) = county_point(&frame, tree.x, tree.z);
     }
+    // Remove trees whose canopy would intersect a building façade. The ecology
+    // planner is intentionally building-unaware; apply the county footprint
+    // clearance here using the same global OBBs as the walk colliders.
+    let building_boxes: Vec<(dc_math::Vec3, dc_math::Vec3)> = plan
+        .specs
+        .iter()
+        .map(|spec| {
+            let global = building_to_global(&frame, *spec);
+            Obb::from_building(&global).aabb()
+        })
+        .collect();
+    mapped_trees.retain(|tree| {
+        let canopy_r = (tree.height as f32 * 0.20).max(1.1);
+        let px = tree.x as f32;
+        let pz = tree.z as f32;
+        for (min, max) in &building_boxes {
+            // Distance from the tree centre to the building's XZ AABB.
+            let dx = if px < min.x {
+                min.x - px
+            } else if px > max.x {
+                px - max.x
+            } else {
+                0.0
+            };
+            let dz = if pz < min.z {
+                min.z - pz
+            } else if pz > max.z {
+                pz - max.z
+            } else {
+                0.0
+            };
+            if dx.hypot(dz) < canopy_r * 0.75 + 0.35 {
+                return false;
+            }
+        }
+        true
+    });
     mapped_trees
 }
 

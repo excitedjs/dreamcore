@@ -30,7 +30,7 @@ fn bounds(mesh: &Mesh) -> (Vec3, Vec3) {
 #[test]
 fn tree_meshes_are_seeded_and_have_outward_winding_and_ground_contact() {
     for species in Species::ALL {
-        for seed in [0, 19, 42, 8128] {
+        for seed in (0..32).chain([42, 8128]) {
             let tree = spec(species, seed);
             let mesh = build_tree(tree);
             let repeat = build_tree(tree);
@@ -40,8 +40,12 @@ fn tree_meshes_are_seeded_and_have_outward_winding_and_ground_contact() {
                 mesh.vertex_bytes(),
                 build_tree(spec(species, seed + 1)).vertex_bytes()
             );
-            assert!((400..=1200).contains(&mesh.vertex_count()));
+            assert!((1700..=2500).contains(&mesh.vertex_count()));
             assert_eq!(mesh.index_count() % 3, 0);
+            assert!(mesh
+                .indices
+                .iter()
+                .all(|&i| (i as usize) < mesh.vertex_count()));
             let (lo, hi) = bounds(&mesh);
             assert!(((tree.y - 0.16)..tree.y).contains(&f64::from(lo.y)));
             assert!((f64::from(hi.y) - (tree.y + tree.height)).abs() < 1e-5);
@@ -62,9 +66,12 @@ fn tree_meshes_are_seeded_and_have_outward_winding_and_ground_contact() {
                 let u = Vec3::from_array(b.pos) - Vec3::from_array(a.pos);
                 let v = Vec3::from_array(c.pos) - Vec3::from_array(a.pos);
                 let face = u.cross(v);
-                assert!([a, b, c]
-                    .iter()
-                    .all(|p| face.dot(Vec3::from_array(p.normal)) > 0.0));
+                assert!(
+                    [a, b, c]
+                        .iter()
+                        .all(|p| face.dot(Vec3::from_array(p.normal)) > 0.0),
+                    "{species:?}, seed {seed}, triangle {triangle:?}"
+                );
             }
         }
     }
@@ -72,12 +79,23 @@ fn tree_meshes_are_seeded_and_have_outward_winding_and_ground_contact() {
 
 #[test]
 fn species_have_distinct_silhouettes() {
-    let width = |species| {
-        let (lo, hi) = bounds(&build_tree(spec(species, 42)));
-        (hi.x - lo.x).max(hi.z - lo.z)
-    };
-    assert!(width(Species::Poplar) < 0.65 * width(Species::Plane));
-    assert!(width(Species::Pagoda) > width(Species::Camphor));
+    for seed in [0, 19, 42, 8128] {
+        let width = |species| {
+            let (lo, hi) = bounds(&build_tree(spec(species, seed)));
+            (hi.x - lo.x).max(hi.z - lo.z)
+        };
+        let skirt = |species| {
+            build_tree(spec(species, seed))
+                .vertices
+                .iter()
+                .filter(|v| v.color[1] > v.color[0] + 0.05)
+                .map(|v| v.pos[1])
+                .fold(f32::INFINITY, f32::min)
+        };
+        assert!(width(Species::Poplar) < 0.60 * width(Species::Plane));
+        assert!(width(Species::Pagoda) > width(Species::Camphor));
+        assert!(skirt(Species::Willow) + 0.9 < skirt(Species::Pagoda));
+    }
     assert!(Species::Poplar.height_range()[0] > Species::Pagoda.height_range()[1]);
 }
 
