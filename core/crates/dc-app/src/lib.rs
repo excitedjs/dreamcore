@@ -12,7 +12,6 @@ use std::rc::Rc;
 use dc_geo::{Mesh, Vertex};
 use dc_math::{Mat4, Vec3};
 use dc_render::{MeshGpu, Renderer};
-use dc_world::alignment::{Alignment, GradeLimit};
 use dc_world::frame::Frame;
 use dc_world::limits::{from_q, to_q};
 use dc_world::roads::{RibbonOptions, RoadRibbon};
@@ -170,69 +169,39 @@ fn transform_survey_mesh_to_display(m: &mut Mesh, frame: &Frame) {
     }
 }
 
-/// Build the central road grid around the county seat and append ribbons.
-/// Returns the successfully fitted `(alignment, half_width)` in trunk-first
-/// order, for frontage zoning.
-fn append_road_network(
-    mesh: &mut Mesh,
+/// Build the fixed town content for one county in its display frame.
+fn build_town(
+    seed_u32: u32,
     survey: &Survey,
-    frame: &dc_world::frame::Frame,
-    seat: dc_world::survey::SurveyPoint,
-) -> Vec<(Alignment, f64)> {
-    let cx = seat.x;
-    let cz = seat.z;
-    let mut built: Vec<(Alignment, f64)> = Vec::new();
-
-    // (plan points in survey metres, half width, grade limit, extra lift)
-    let roads: Vec<(Vec<[f64; 2]>, f64, GradeLimit, f32)> = vec![
-        // Primary east-west and north-south trunk through the seat.
-        (vec![[cx - 96.0, cz], [cx + 96.0, cz]], 4.6, GradeLimit::Trunk, 0.0),
-        (vec![[cx, cz - 96.0], [cx, cz + 96.0]], 4.6, GradeLimit::Trunk, 0.03),
-        // Parallel lanes.
-        (vec![[cx - 88.0, cz - 34.0], [cx + 88.0, cz - 34.0]], 3.1, GradeLimit::Lane, 0.0),
-        (vec![[cx - 88.0, cz + 34.0], [cx + 88.0, cz + 34.0]], 3.1, GradeLimit::Lane, 0.0),
-        (vec![[cx - 34.0, cz - 88.0], [cx - 34.0, cz + 88.0]], 3.1, GradeLimit::Lane, 0.03),
-        (vec![[cx + 34.0, cz - 88.0], [cx + 34.0, cz + 88.0]], 3.1, GradeLimit::Lane, 0.03),
-    ];
-
-    for (points, half_width, limit, lift) in roads {
-        let alignment = match Alignment::from_plan(&points, 18.0) {
-            Ok(a) => a,
-            Err(_) => continue,
-        };
-        let options = RibbonOptions {
-            half_width,
-            spacing: 2.5,
-            crossfall: 0.02,
-            grade_limit: limit,
-        };
-        let ribbon = match RoadRibbon::from_survey(&alignment, options, survey) {
-            Ok(r) => r,
-            Err(_) => continue,
-        };
-        // Slightly different asphalt tone for trunks vs lanes.
-        let color = if half_width > 4.0 { [0.235, 0.235, 0.245] } else { [0.285, 0.285, 0.295] };
-        append_ribbon(mesh, &ribbon, frame, color, lift);
-        built.push((alignment, half_width));
-    }
-    built
-}
-
-/// Build the fixed town content in the home county's display frame.
-fn build_town(seed_u32: u32, survey: &Survey, county: &County) -> (Mesh, usize, usize, usize) {
+    county: &County,
+) -> (Mesh, usize, usize, usize) {
     let frame = county.frame;
     let mut mesh = Mesh::new();
 
-    // --- Real frontage town: road-aligned lots + grounded building shells ----
-    let roads = append_road_network(&mut mesh, survey, &frame, county.seat);
-    let frontage: Vec<dc_world::zoning::FrontageRoad<'_>> = roads
-        .iter()
-        .map(|(alignment, half_width)| dc_world::zoning::FrontageRoad {
-            alignment,
-            half_width: *half_width,
-        })
-        .collect();
-    let mut specs = dc_world::zoning::plan_town_with_widths(seed_u32 as u64, survey, &frontage);
+    // The deterministic macro plan owns the road grid + frontage specs for this
+    // county (generalized from the former hard-coded county-(0,0) layout).
+    let plan = dc_world::county::CountyPlan::build(seed_u32 as u64, survey, county.column, county.row);
+
+    // --- Road ribbons fitted to the survey terrain --------------------------
+    for road in &plan.roads {
+        let options = RibbonOptions {
+            half_width: road.half_width,
+            spacing: 2.5,
+            crossfall: 0.02,
+            grade_limit: road.grade_limit,
+        };
+        if let Ok(ribbon) = RoadRibbon::from_survey(&road.alignment, options, survey) {
+            let color = if road.half_width > 4.0 {
+                [0.235, 0.235, 0.245]
+            } else {
+                [0.285, 0.285, 0.295]
+            };
+            append_ribbon(&mut mesh, &ribbon, &frame, color, road.extra_lift);
+        }
+    }
+
+    // --- Frontage building shells (frame-mapped, yaw corrected) --------------
+    let mut specs = plan.specs;
     let turn = frame.turn as f64 * std::f64::consts::FRAC_PI_2;
     for spec in &mut specs {
         let (dxq, dzq) = frame.point_to_display(to_q(spec.center[0]), to_q(spec.center[2]));
@@ -244,26 +213,23 @@ fn build_town(seed_u32: u32, survey: &Survey, county: &County) -> (Mesh, usize, 
     append_mesh(&mut mesh, &town);
     let buildings = specs.len();
 
-    // --- Street trees along the same successful road alignments --------------
-    let mut polylines: Vec<Vec<[f64; 2]>> = Vec::with_capacity(roads.len());
-    for (alignment, _) in &roads {
-        let pts = alignment
+    // --- Street trees along the same road alignments -------------------------
+    let mut polylines: Vec<Vec<[f64; 2]>> = Vec::with_capacity(plan.roads.len());
+    for road in &plan.roads {
+        let pts = road
+            .alignment
             .sample(2.5)
-            .map(|poses| {
-                poses
-                    .iter()
-                    .map(|p| [p.position[0], p.position[2]])
-                    .collect()
-            })
+            .map(|poses| poses.iter().map(|p| [p.position[0], p.position[2]]).collect())
             .unwrap_or_default();
         polylines.push(pts);
     }
-    let centers: Vec<dc_ecology::RoadCenterline<'_>> = roads
+    let centers: Vec<dc_ecology::RoadCenterline<'_>> = plan
+        .roads
         .iter()
         .zip(polylines.iter())
-        .map(|((_, half_width), points)| dc_ecology::RoadCenterline {
+        .map(|(road, points)| dc_ecology::RoadCenterline {
             points,
-            half_width: *half_width,
+            half_width: road.half_width,
         })
         .collect();
     let tree_specs = dc_ecology::plan_street_trees(seed_u32 as u64 ^ 0x7ee5, survey, &centers);
@@ -283,7 +249,7 @@ fn build_town(seed_u32: u32, survey: &Survey, county: &County) -> (Mesh, usize, 
     append_mesh(&mut mesh, &forest);
     let trees = mapped_trees.len();
 
-    (mesh, roads.len(), buildings, trees)
+    (mesh, plan.roads.len(), buildings, trees)
 }
 
 /// Boot the Rust engine onto the given canvas and start the render loop.
