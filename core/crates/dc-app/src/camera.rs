@@ -9,7 +9,7 @@ use web_sys::{
 };
 
 use crate::stream::TileStream;
-use crate::walk::{Obb, WalkRig};
+use crate::walk::{Collider, WalkRig};
 
 const TARGET_LIFT: f32 = 3.0;
 const MOVE_SPEED: f32 = 90.0;
@@ -65,7 +65,7 @@ impl CameraRig {
         Vec2::new(strafe, forward)
     }
 
-    pub(crate) fn update(&mut self, dt: f32, terrain: &TileStream, colliders: &[Obb]) {
+    pub(crate) fn update(&mut self, dt: f32, terrain: &TileStream, colliders: &[Collider]) {
         let movement = self.movement();
         if let Some(walk) = &mut self.walk {
             walk.advance(movement, dt, colliders, |pos| terrain.ground_at(pos));

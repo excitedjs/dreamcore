@@ -1,7 +1,8 @@
-//! First-person motion and building footprint collision in global metres.
+//! First-person motion and footprint collision in global metres.
 
-use dc_math::{Vec2, Vec3};
-use dc_world::limits::{WALKER_EYE, WALKER_RADIUS, WALKER_SUBSTEP};
+use dc_ecology::{Species, TreeSpec};
+use dc_math::{Rng, Vec2, Vec3};
+use dc_world::limits::{WALKER_EYE, WALKER_RADIUS, WALKER_STEP_UP, WALKER_SUBSTEP};
 use dc_world::zoning::BuildingSpec;
 
 const WALK_SPEED: f32 = 3.6;
@@ -77,9 +78,59 @@ impl Obb {
     }
 }
 
-/// Depenetrate a horizontal circle against the supplied boxes. Y is preserved.
+/// A full-height blocker in global XZ.
+#[derive(Clone, Copy, Debug)]
+pub enum Collider {
+    Building(Obb),
+    Circle { center: Vec2, radius: f32 },
+}
+
+impl Collider {
+    /// Use the flared base of the trunk from an already global tree spec.
+    pub fn from_tree(spec: &TreeSpec) -> Self {
+        // Match the species proportions and first seeded draw in dc-ecology's
+        // tree mesh. The base ring is 1.35 times the nominal trunk radius.
+        let proportion = match spec.species {
+            Species::Plane => 0.026,
+            Species::Poplar => 0.017,
+            Species::Pagoda => 0.024,
+            Species::Camphor => 0.025,
+            Species::Willow => 0.023,
+        };
+        let radius =
+            1.35 * (spec.height as f32 * proportion * Rng::new(spec.seed).range_f32(0.88, 1.12));
+        Self::Circle {
+            center: Vec2::new(spec.x as f32, spec.z as f32),
+            radius,
+        }
+    }
+
+    fn push_out(&self, position: Vec3, reach: f32) -> Vec3 {
+        match self {
+            Self::Building(building) => building.push_out(position, reach),
+            Self::Circle { center, radius } => {
+                let reach = reach + radius;
+                let offset = Vec2::new(position.x, position.z) - *center;
+                let distance_squared = offset.length_squared();
+                if distance_squared >= reach * reach {
+                    return Vec3::ZERO;
+                }
+                let push = if distance_squared > 0.0 {
+                    let distance = distance_squared.sqrt();
+                    offset * ((reach - distance) / distance)
+                } else {
+                    // An exact center hit has no normal. Use a fixed direction.
+                    Vec2::X * reach
+                };
+                Vec3::new(push.x, 0.0, push.y)
+            }
+        }
+    }
+}
+
+/// Depenetrate a horizontal circle against the supplied footprints. Y is preserved.
 /// Process colliders in slice order so the result is deterministic.
-pub fn resolve_collision(mut pos: Vec3, radius: f32, colliders: &[Obb]) -> Vec3 {
+pub fn resolve_collision(mut pos: Vec3, radius: f32, colliders: &[Collider]) -> Vec3 {
     let reach = radius.max(0.0) + COLLISION_SKIN;
     for _ in 0..COLLISION_PASSES {
         let before = pos;
@@ -109,14 +160,14 @@ impl WalkRig {
         }
     }
 
-    /// Move by view-relative input `(strafe, forward)`, then sample the ground.
-    /// Each horizontal substep is short enough to keep thin walls blocking.
+    /// Move by view-relative input `(strafe, forward)`. Resolve horizontal
+    /// contact, then accept each substep whose ground rise is reachable.
     pub fn advance(
         &mut self,
         input: Vec2,
         dt: f32,
-        colliders: &[Obb],
-        ground_height: impl FnOnce(Vec3) -> f32,
+        colliders: &[Collider],
+        mut ground_height: impl FnMut(Vec3) -> f32,
     ) {
         let (sin, cos) = self.yaw.sin_cos();
         let input = input.clamp_length_max(1.0);
@@ -129,10 +180,18 @@ impl WalkRig {
         let steps = ((travel.length() / WALKER_SUBSTEP).ceil() as u32).max(1);
         let step = travel / steps as f32;
         self.feet = resolve_collision(self.feet, WALKER_RADIUS, colliders);
-        for _ in 0..steps {
-            self.feet = resolve_collision(self.feet + step, WALKER_RADIUS, colliders);
-        }
         self.feet.y = ground_height(self.feet);
+        for _ in 0..steps {
+            let mut next = resolve_collision(self.feet + step, WALKER_RADIUS, colliders);
+            if next == self.feet {
+                break;
+            }
+            next.y = ground_height(next);
+            if next.y > self.feet.y + WALKER_STEP_UP {
+                break;
+            }
+            self.feet = next;
+        }
     }
 
     /// Change the look angles by radians. Positive yaw turns right.
@@ -163,7 +222,7 @@ mod tests {
 
     #[test]
     fn axis_aligned_footprint_pushes_outside_and_preserves_y() {
-        let wall = Obb::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 2.0), 0.0);
+        let wall = Collider::Building(Obb::new(Vec3::ZERO, Vec3::new(1.0, 2.0, 2.0), 0.0));
         for x in [0.5, 1.1] {
             let pos = resolve_collision(Vec3::new(x, 12.0, 0.25), WALKER_RADIUS, &[wall]);
             assert!(pos.x >= 1.0 + WALKER_RADIUS);
@@ -181,7 +240,11 @@ mod tests {
         let wall = Obb::new(center, Vec3::new(1.0, 2.0, 3.0), FRAC_PI_4);
         let (sin, cos) = FRAC_PI_4.sin_cos();
         let local_positive_x = Vec3::new(cos, 0.0, -sin);
-        let pos = resolve_collision(center + local_positive_x * 1.1, WALKER_RADIUS, &[wall]);
+        let pos = resolve_collision(
+            center + local_positive_x * 1.1,
+            WALKER_RADIUS,
+            &[Collider::Building(wall)],
+        );
         let expected = center + local_positive_x * (1.0 + WALKER_RADIUS + COLLISION_SKIN);
         assert!(pos.abs_diff_eq(expected, 0.00003));
         assert!(wall.local_xz(pos).x >= 1.0 + WALKER_RADIUS);
@@ -189,7 +252,11 @@ mod tests {
 
     #[test]
     fn walk_substeps_block_tunneling_and_slide_along_the_contact() {
-        let wall = [Obb::new(Vec3::ZERO, Vec3::new(0.025, 2.0, 4.0), 0.0)];
+        let wall = [Collider::Building(Obb::new(
+            Vec3::ZERO,
+            Vec3::new(0.025, 2.0, 4.0),
+            0.0,
+        ))];
         let mut walk = WalkRig::new(Vec3::new(-1.0, 0.0, 0.0), PI);
         walk.advance(Vec2::Y, 1.0, &wall, |_| 0.0);
         assert!(walk.feet().x <= -0.025 - WALKER_RADIUS);
@@ -202,8 +269,8 @@ mod tests {
     #[test]
     fn repeated_resolution_is_bit_identical() {
         let walls = [
-            Obb::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 2.0), 0.0),
-            Obb::new(Vec3::new(3.0, 0.0, 1.0), Vec3::ONE, FRAC_PI_4),
+            Collider::Building(Obb::new(Vec3::ZERO, Vec3::new(1.0, 1.0, 2.0), 0.0)),
+            Collider::Building(Obb::new(Vec3::new(3.0, 0.0, 1.0), Vec3::ONE, FRAC_PI_4)),
         ];
         let start = Vec3::new(0.9, 3.0, 0.25);
         let expected = resolve_collision(start, WALKER_RADIUS, &walls)
@@ -231,5 +298,86 @@ mod tests {
             .eye()
             .abs_diff_eq(expected + WALKER_EYE * Vec3::Y, 1e-5));
         assert!(walk.look_direction().y > 0.0);
+    }
+
+    #[test]
+    fn circle_pushes_out_radially_even_at_its_center() {
+        let center = Vec2::new(2.0, -1.0);
+        let radius = 0.3;
+        let trunk = [Collider::Circle { center, radius }];
+        let clearance = radius + WALKER_RADIUS;
+        let centered = resolve_collision(Vec3::new(center.x, 4.0, center.y), WALKER_RADIUS, &trunk);
+        assert!(centered.x - center.x >= clearance);
+        assert_eq!((centered.y, centered.z), (4.0, center.y));
+
+        let radial = Vec2::ONE.normalize();
+        let start = center + radial * 0.4;
+        let pos = resolve_collision(Vec3::new(start.x, 4.0, start.y), WALKER_RADIUS, &trunk);
+        let offset = Vec2::new(pos.x, pos.z) - center;
+        assert!(offset.length() >= clearance);
+        assert!(offset.normalize().abs_diff_eq(radial, 1e-5));
+    }
+
+    #[test]
+    fn a_single_position_resolves_against_both_a_box_and_a_circle() {
+        let wall_edge = 0.5;
+        let trunk_center = Vec2::new(0.0, wall_edge - WALKER_RADIUS - COLLISION_SKIN);
+        let trunk_radius = 0.3;
+        let colliders = [
+            Collider::Building(Obb::new(Vec3::Z, Vec3::new(2.0, 1.0, 0.5), 0.0)),
+            Collider::Circle {
+                center: trunk_center,
+                radius: trunk_radius,
+            },
+        ];
+        let start = Vec3::new(0.1, 0.0, 0.45);
+        let end = resolve_collision(start, WALKER_RADIUS, &colliders);
+        assert!(end.z <= wall_edge - WALKER_RADIUS);
+        assert!((Vec2::new(end.x, end.z) - trunk_center).length() >= trunk_radius + WALKER_RADIUS);
+    }
+
+    #[test]
+    fn walking_into_a_tree_stops_at_the_combined_radii() {
+        let tree = TreeSpec {
+            x: 0.0,
+            y: 4.0,
+            z: 0.0,
+            seed: 32,
+            species: Species::Plane,
+            height: 11.0,
+        };
+        let trunk = Collider::from_tree(&tree);
+        let Collider::Circle { radius, .. } = trunk else {
+            unreachable!()
+        };
+        assert!((0.3..0.45).contains(&radius));
+        let clearance = radius + WALKER_RADIUS;
+        let mut walk = WalkRig::new(Vec3::new(2.0, 4.0, 0.0), 0.0);
+        walk.advance(Vec2::Y, 1.0, &[trunk], |_| tree.y as f32);
+        assert!(walk
+            .feet()
+            .abs_diff_eq(Vec3::new(clearance + COLLISION_SKIN, 4.0, 0.0), 1e-5));
+        walk.advance(Vec2::ONE, 0.15, &[trunk], |_| tree.y as f32);
+        let feet = walk.feet();
+        assert!(feet.z < -0.2);
+        assert!(Vec2::new(feet.x, feet.z).length() >= clearance);
+    }
+
+    #[test]
+    fn walk_steps_onto_a_reachable_ledge_and_stops_at_the_next_rise() {
+        let mut walk = WalkRig::new(Vec3::new(-0.25, 2.0, 0.0), PI);
+        let ledge = 2.0 + WALKER_STEP_UP;
+        walk.advance(Vec2::Y, 1.0, &[], |pos| {
+            if pos.x < 0.0 {
+                2.0
+            } else if pos.x < 0.6 {
+                ledge
+            } else {
+                ledge + WALKER_STEP_UP + 0.02
+            }
+        });
+        assert!((0.6 - WALKER_SUBSTEP..0.6).contains(&walk.feet().x));
+        assert_eq!(walk.feet().y, ledge);
+        assert_eq!(walk.eye().y, ledge + WALKER_EYE);
     }
 }

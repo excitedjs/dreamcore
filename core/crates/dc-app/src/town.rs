@@ -1,4 +1,4 @@
-use dc_geo::Mesh;
+use dc_ecology::TreeSpec;
 use dc_render::{MeshGpu, Renderer};
 use dc_world::county::CountyPlan;
 use dc_world::frame::Frame;
@@ -9,7 +9,7 @@ use wasm_bindgen::JsValue;
 
 use crate::content::{building_to_global, ContentStream};
 use crate::stream::RADIUS;
-use crate::walk::Obb;
+use crate::walk::{Collider, Obb};
 
 type CountyAddress = (i64, i64);
 const TILES_PER_COUNTY: i64 = (COUNTY_PITCH / TILE_SIZE) as i64;
@@ -20,15 +20,16 @@ const TOWN_REACH: f64 = 140.0;
 pub(crate) struct CountyStream {
     seed: u32,
     loaded: Vec<CachedTown>,
-    colliders: Vec<Obb>,
+    colliders: Vec<Collider>,
     checked_tile: Option<TileKey>,
 }
 
 struct CachedTown {
     plan: CountyPlan,
     trees: MeshGpu,
+    tree_specs: Vec<TreeSpec>,
     content: ContentStream,
-    colliders: Vec<Obb>,
+    buildings: Vec<Obb>,
 }
 
 impl CountyStream {
@@ -67,30 +68,34 @@ impl CountyStream {
                 return Ok(());
             }
             let plan = CountyPlan::build(u64::from(self.seed), survey, column, row);
-            let (mesh, trees) = build_trees(self.seed, survey, &plan);
+            let tree_specs = plan_trees(self.seed, survey, &plan);
+            let mesh = dc_ecology::build_forest(&tree_specs);
             let gpu = renderer.upload_mesh(&mesh)?;
             let content = ContentStream::new(&plan);
-            let colliders = plan.specs.iter().map(|&spec| Obb::from_building(&building_to_global(&plan.frame, spec))).collect();
+            let buildings = plan.specs.iter().map(|&spec| Obb::from_building(&building_to_global(&plan.frame, spec))).collect();
             web_sys::console::log_1(&format!(
-                "[dreamcore-rust] town county=({column},{row}) planned_roads={} planned_buildings={} trees={trees} tree_verts={}",
-                plan.roads.len(), plan.specs.len(), mesh.vertex_count()
+                "[dreamcore-rust] town county=({column},{row}) planned_roads={} planned_buildings={} trees={} tree_verts={}",
+                plan.roads.len(), plan.specs.len(), tree_specs.len(), mesh.vertex_count()
             ).into());
             self.loaded.push(CachedTown {
                 plan,
                 trees: gpu,
+                tree_specs,
                 content,
-                colliders,
+                buildings,
             });
             Ok(())
         });
         if retained != old_count || retained != self.loaded.len() {
-            // Include preloaded neighbors whose buildings can cross county edges.
+            // Include preloaded neighbors whose buildings or trees can cross county edges.
             self.colliders.clear();
-            self.colliders.extend(
-                self.loaded
+            self.colliders.extend(self.loaded.iter().flat_map(|town| {
+                town.buildings
                     .iter()
-                    .flat_map(|town| town.colliders.iter().copied()),
-            );
+                    .copied()
+                    .map(Collider::Building)
+                    .chain(town.tree_specs.iter().map(Collider::from_tree))
+            }));
         }
         loaded?;
         for town in &mut self.loaded {
@@ -110,7 +115,7 @@ impl CountyStream {
         self.loaded.len()
     }
 
-    pub(crate) fn colliders(&self) -> &[Obb] {
+    pub(crate) fn colliders(&self) -> &[Collider] {
         &self.colliders
     }
 
@@ -163,8 +168,8 @@ pub(crate) fn county_point(frame: &Frame, x: f64, z: f64) -> (f64, f64) {
     (from_q(frame.u0_q + x), from_q(frame.v0_q + z))
 }
 
-/// The cached county-wide street-tree mesh in the global survey axes.
-fn build_trees(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> (Mesh, usize) {
+/// County-wide street-tree specs in the global survey axes.
+fn plan_trees(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> Vec<TreeSpec> {
     let frame = plan.frame;
     // --- Street trees along the same road alignments -------------------------
     let mut polylines: Vec<Vec<[f64; 2]>> = Vec::with_capacity(plan.roads.len());
@@ -191,19 +196,11 @@ fn build_trees(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> (Mesh, usiz
         })
         .collect();
     let tree_specs = dc_ecology::plan_street_trees(seed_u32 as u64 ^ 0x7ee5, survey, &centers);
-    let mut mapped_trees: Vec<dc_ecology::TreeSpec> = Vec::with_capacity(tree_specs.len());
-    for t in &tree_specs {
-        let (x, z) = county_point(&frame, t.x, t.z);
-        mapped_trees.push(dc_ecology::TreeSpec {
-            x,
-            y: t.y,
-            z,
-            seed: t.seed,
-            species: t.species,
-            height: t.height,
-        });
+    let mut mapped_trees = tree_specs;
+    for tree in &mut mapped_trees {
+        (tree.x, tree.z) = county_point(&frame, tree.x, tree.z);
     }
-    (dc_ecology::build_forest(&mapped_trees), mapped_trees.len())
+    mapped_trees
 }
 
 #[cfg(test)]
