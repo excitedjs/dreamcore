@@ -150,6 +150,13 @@ run(wb, ['--target', 'web', '--out-dir', pkgDir, wasmPath])
 copyFileSync(join(coreDir, 'web', 'index.html'), join(outDir, 'index.html'))
 copyFileSync(join(coreDir, 'web', 'bootstrap.js'), join(outDir, 'bootstrap.js'))
 
+// Ship the original art/lighting assets (texture atlas, glyph outlines,
+// contact/irradiance data) so the Rust renderer can reuse the real art.
+const assetsSrc = join(root, 'assets')
+if (existsSync(assetsSrc)) {
+  copyDir(assetsSrc, join(outDir, 'assets'))
+}
+
 let bytes = 0
 for (const f of readdirSync(pkgDir)) bytes += statSync(join(pkgDir, f)).size
 log(`staged at ${outDir} (pkg ${(bytes / 1024 / 1024).toFixed(2)} MiB)`)
