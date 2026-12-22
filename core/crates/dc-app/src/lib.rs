@@ -84,6 +84,9 @@ impl FrameState {
             }
         }
 
+        // Feed shader time for animated rain (seamless 16 s phase inside).
+        self.renderer.set_time((now_ms / 1000.0) as f32);
+
         // Drive the shadow-casting light from the simulated sun/moon.
         let light_dir = self.atmo.light_direction();
         let intensity = 0.10 + 0.95 * self.atmo.daylight();
