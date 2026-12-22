@@ -41,9 +41,9 @@ struct Drag {
 }
 
 impl CameraRig {
-    pub(crate) fn new(seat_height: f32) -> Self {
+    pub(crate) fn new(seat: Vec3) -> Self {
         Self {
-            focus: Vec3::new(0.0, seat_height + TARGET_LIFT, 0.0),
+            focus: seat + TARGET_LIFT * Vec3::Y,
             yaw: 0.7,
             pitch: 0.49,
             distance: 233.0,
@@ -237,7 +237,7 @@ mod tests {
 
     #[test]
     fn movement_is_yaw_relative_and_combines_aliases_without_speedup() {
-        let mut rig = CameraRig::new(5.0);
+        let mut rig = CameraRig::new(Vec3::new(153.0, 5.0, 224.0));
         rig.yaw = std::f32::consts::FRAC_PI_2;
         rig.interacted = true;
         rig.keys[0] = true;
@@ -245,7 +245,7 @@ mod tests {
         rig.advance(1.0);
         assert!(rig
             .focus
-            .abs_diff_eq(Vec3::new(0.0, 8.0, -MOVE_SPEED), 1e-5));
+            .abs_diff_eq(Vec3::new(153.0, 8.0, 224.0 - MOVE_SPEED), 1e-5));
 
         rig.keys[1] = false;
         rig.keys[6] = true;
