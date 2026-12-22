@@ -9,7 +9,7 @@ mod town;
 pub mod walk;
 
 use std::cell::RefCell;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 use dc_geo::Mesh;
 use dc_math::{Mat4, Vec3};
@@ -25,7 +25,7 @@ use stream::TileStream;
 use town::{county_at_tile, CountyStream};
 
 struct FrameState {
-    renderer: Renderer,
+    renderer: Rc<Renderer>,
     towns: CountyStream,
     terrain: TileStream,
     camera: Rc<RefCell<CameraRig>>,
@@ -35,6 +35,12 @@ struct FrameState {
     clock_el: Option<web_sys::Element>,
     hud_accum: f32,
     ray_accum: f32,
+}
+
+thread_local! {
+    // The frame loop owns the renderer. Asynchronous asset uploads borrow it
+    // when they finish without extending the lifetime of the frame loop.
+    static MATERIAL_RENDERER: RefCell<Weak<Renderer>> = const { RefCell::new(Weak::new()) };
 }
 
 impl FrameState {
@@ -134,6 +140,36 @@ pub fn engine_name() -> String {
     "dreamcore-rust".to_string()
 }
 
+#[wasm_bindgen]
+pub fn material_texture_indices() -> Vec<u8> {
+    dc_render::material_texture_indices().to_vec()
+}
+
+#[wasm_bindgen]
+pub fn material_texture_sizes() -> Vec<u32> {
+    dc_render::MATERIAL_TEXTURE_SIZES.to_vec()
+}
+
+/// Upload one decoded texture pair to the renderer created by `boot`.
+#[wasm_bindgen]
+pub fn upload_material(
+    index: u8,
+    albedo: &[u8],
+    surface: &[u8],
+    calibration: &[f32],
+) -> Result<(), JsValue> {
+    let calibration = calibration
+        .try_into()
+        .map_err(|_| JsValue::from_str("materials: expected three calibration channels"))?;
+    MATERIAL_RENDERER.with(|active| {
+        let renderer = active
+            .borrow()
+            .upgrade()
+            .ok_or_else(|| JsValue::from_str("materials: call boot before uploading textures"))?;
+        renderer.upload_material(index, albedo, surface, calibration)
+    })
+}
+
 /// Merge another mesh (already in the same display space) into `mesh`.
 fn append_mesh(mesh: &mut Mesh, other: &Mesh) {
     let base = mesh.vertex_count() as u32;
@@ -203,6 +239,8 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     let camera = Rc::new(RefCell::new(CameraRig::new(seat)));
     let controls = camera::bind_controls(&window, &canvas, &camera)?;
+    let renderer = Rc::new(renderer);
+    let upload_target = Rc::downgrade(&renderer);
     let mut state = FrameState {
         renderer,
         towns,
@@ -232,5 +270,6 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     if let Some(cb) = raf.borrow().as_ref() {
         window.request_animation_frame(cb.as_ref().unchecked_ref())?;
     }
+    MATERIAL_RENDERER.with(|active| active.replace(upload_target));
     Ok(())
 }

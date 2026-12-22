@@ -1,6 +1,7 @@
 //! Rust-owned WebGL2 renderer for Dreamcore.
 
 mod atmosphere;
+mod material;
 mod mesh;
 mod pipeline;
 mod program;
@@ -12,6 +13,7 @@ mod shadow;
 mod ssr;
 mod target;
 
+pub use material::{material_texture_indices, MATERIAL_TEXTURE_SIZES};
 pub use mesh::MeshGpu;
 pub use raytree::RayBox;
 
@@ -76,6 +78,21 @@ impl Renderer {
     /// to clear them. Failed validation or upload keeps the current scene.
     pub fn set_ray_scene(&self, boxes: &[RayBox]) -> Result<(), JsValue> {
         self.pipeline.set_ray_scene(boxes)
+    }
+
+    /// Upload one original material by asset index. Both slices are tightly
+    /// packed RGBA in top-first row order, with square dimensions given by
+    /// `MATERIAL_TEXTURE_SIZES`. Surface channels are normal X/Y, roughness
+    /// and height. The calibration is the corresponding materials.json entry.
+    pub fn upload_material(
+        &self,
+        index: u8,
+        albedo: &[u8],
+        surface: &[u8],
+        legacy_gain: [f32; 3],
+    ) -> Result<(), JsValue> {
+        self.pipeline
+            .upload_material(index, albedo, surface, legacy_gain)
     }
 
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {

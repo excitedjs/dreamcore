@@ -6,6 +6,7 @@ use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArr
 
 use crate::{
     atmosphere::{Atmosphere, SkyUniforms},
+    material::MaterialLibrary,
     program::Program,
     sao::{DepthProjection, DepthUniforms, Sao, SCENE_DEPTH_UNIT},
     scene_ray::RAY_SCENE_UNIT,
@@ -73,6 +74,7 @@ pub(crate) struct Pipeline {
     sao: Sao,
     ssr: Ssr,
     surface: Program,
+    materials: MaterialLibrary,
     vp: WebGlUniformLocation,
     surface_light: WebGlUniformLocation,
     surface_cam: WebGlUniformLocation,
@@ -120,6 +122,7 @@ impl Pipeline {
         let surface_light_vp = surface.uniform("uLightVP")?;
         let surface_shadow = surface.uniform("uSunShadow")?;
         let surface_sun_intensity = surface.uniform("uSunIntensity")?;
+        let materials = MaterialLibrary::new(gl, &surface)?;
         let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
         let sky_ray_basis = sky.uniform("uRayBasis")?;
         let sky_uniforms = SkyUniforms::new(&sky)?;
@@ -155,6 +158,7 @@ impl Pipeline {
             sao,
             ssr,
             surface,
+            materials,
             vp,
             surface_light,
             surface_cam,
@@ -203,6 +207,16 @@ impl Pipeline {
 
     pub(crate) fn set_ray_scene(&self, boxes: &[RayBox]) -> Result<(), JsValue> {
         self.ssr.set_ray_scene(&self.gl, boxes)
+    }
+
+    pub(crate) fn upload_material(
+        &self,
+        index: u8,
+        albedo: &[u8],
+        surface: &[u8],
+        legacy_gain: [f32; 3],
+    ) -> Result<(), JsValue> {
+        self.materials.upload(index, albedo, surface, legacy_gain)
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
@@ -299,6 +313,7 @@ impl Pipeline {
             false,
             &light_vp.to_cols_array(),
         );
+        self.materials.bind();
         gl.active_texture(Gl::TEXTURE0 + SUN_SHADOW_UNIT as u32);
         gl.bind_texture(Gl::TEXTURE_2D, self.sun_shadow.depth());
         gl.uniform1i(Some(&self.surface_shadow), SUN_SHADOW_UNIT);

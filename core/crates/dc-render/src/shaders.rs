@@ -6,6 +6,7 @@ pub(crate) const SURFACE_FRAGMENT: &str = concat!(
     "#version 300 es\nprecision highp float;\n",
     include_str!("../shaders/color-space.glsl"),
     include_str!("../shaders/procedural-material.glsl"),
+    include_str!("../shaders/material-texture.glsl"),
     include_str!("../shaders/surface.frag")
 );
 pub(crate) const SKY_FRAGMENT: &str = concat!(

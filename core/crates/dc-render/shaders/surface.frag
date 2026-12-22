@@ -49,12 +49,30 @@ void main() {
   vec3 normalChange = max(abs(dFdx(face)) / max(length(dx), 0.001), abs(dFdy(face)) / max(length(dy), 0.001));
   bool flatWall = abs(face.y) < 0.37 && dot(normalChange, normalChange) < 0.25;
   bool masonry = flatWall && isMasonry(vColor);
-  SurfaceDetail detail = proceduralMaterial(vColor, vWorld, face, masonry, water, pixel);
+  int material = -1;
+  SurfaceDetail detail = SurfaceDetail(vColor, 0.0, 0.91, 0.0);
+  if (water == 0.0) {
+    if (isRoad(vColor, face)) {
+      material = ASPHALT;
+      detail = asphaltDetail(vColor, vWorld.xz, pixel, materialReady(ASPHALT));
+    } else if ((materialReady(GRASS) || materialReady(DIRT)) && isMappedGround(vColor, face)) {
+      material = GRASS;
+      detail = groundDetail(vColor, vWorld.xz, pixel);
+    } else if (isGround(vColor, face)) {
+      detail = groundDetail(vColor, vWorld.xz, pixel);
+    } else if (masonry) {
+      material = housingMaterial(vColor);
+      detail = facadeDetail(vColor, vWorld, face, pixel, material >= 0 && materialReady(material));
+    }
+  }
   vec3 n = reliefNormal(face, dx, dy, dFdx(detail.relief), dFdy(detail.relief));
   vec3 albedo = srgbToLinear(detail.color);
 
   vec3 toEye = uCamPos - vWorld;
   float dist = length(toEye);
+  if (material >= 0 && (materialReady(material) || (material == GRASS && materialReady(DIRT)))) {
+    textureMaterial(material, masonry, vWorld, dx, dy, face, pixel, dist, albedo, n, detail.roughness);
+  }
   vec3 view = toEye / max(dist, 1e-4);
   vec3 light = normalize(uLightDir);
   float hemi = 0.5 + 0.5 * n.y;

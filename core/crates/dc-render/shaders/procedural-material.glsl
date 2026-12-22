@@ -49,19 +49,20 @@ float asphaltCrack(vec2 p, float pixel, float width) {
   return coverage * min(1.0, 1.4 * width / aa) * (1.0 - smoothstep(0.025, 0.075, pixel));
 }
 
-SurfaceDetail asphaltDetail(vec3 color, vec2 p, float pixel) {
+SurfaceDetail asphaltDetail(vec3 color, vec2 p, float pixel, bool mapped) {
   float age = surfaceNoise(p, 0.32, pixel);
   float stain = surfaceNoise(p + vec2(11.7, 4.3), 1.15, pixel);
+  vec3 binder = mix(vec3(0.354, 0.353, 0.348), vec3(0.475, 0.451, 0.420), age);
+  binder += 0.52 * (color - vec3(0.235, 0.235, 0.245));
+  float repairs = smoothstep(0.55, 0.77, 0.58 * stain + 0.42 * age);
+  if (mapped) return SurfaceDetail(binder * (1.0 - 0.13 * repairs), 0.0, 0.89, 0.029);
+
   float aggregate = surfaceNoise(p, 8.4, pixel);
   float grit = surfaceNoise(p + 1.07, 33.0, pixel);
   vec2 irregular = vec2(stain - 0.5, age - 0.5) * 0.38;
   irregular += 0.09 * (vec2(aggregate, surfaceNoise(p.yx + 2.1, 7.6, pixel)) - 0.5);
   float cracking = asphaltCrack(p + irregular, pixel, 0.0022 + 0.0044 * aggregate);
   cracking *= smoothstep(0.39, 0.70, age * 0.55 + stain * 0.45);
-  float repairs = smoothstep(0.55, 0.77, 0.58 * stain + 0.42 * age);
-
-  vec3 binder = mix(vec3(0.354, 0.353, 0.348), vec3(0.475, 0.451, 0.420), age);
-  binder += 0.52 * (color - vec3(0.235, 0.235, 0.245));
   binder *= 1.0 + 0.28 * (aggregate - 0.5) + 0.22 * (grit - 0.5) - 0.18 * repairs - 0.31 * cracking;
   float relief = 0.0025 * (aggregate - 0.5) + 0.0020 * (grit - 0.5) - 0.0021 * cracking;
   return SurfaceDetail(binder, relief, 0.89, 0.029);
@@ -79,10 +80,10 @@ SurfaceDetail groundDetail(vec3 color, vec2 p, float pixel) {
   return SurfaceDetail(weathered, 0.007 * (patches - 0.5) + 0.004 * (grit - 0.5), 0.96, 0.014);
 }
 
-SurfaceDetail facadeDetail(vec3 color, vec3 p, vec3 normal, float pixel) {
+SurfaceDetail facadeDetail(vec3 color, vec3 p, vec3 normal, float pixel, bool mapped) {
   vec2 uv = vec2(dot(p.xz, normalize(vec2(normal.z, -normal.x))), p.y);
   float plaster = surfaceNoise(uv, 1.25, pixel);
-  float pores = surfaceNoise(uv + 7.35, 34.0, pixel);
+  float pores = mapped ? 0.5 : surfaceNoise(uv + 7.35, 34.0, pixel);
   float finish = 0.94 + 0.20 * (plaster - 0.5) + 0.18 * (pores - 0.5);
   float relief = 0.0036 * (pores - 0.5);
 
@@ -92,7 +93,8 @@ SurfaceDetail facadeDetail(vec3 color, vec3 p, vec3 normal, float pixel) {
   finish -= 0.045 * band + 0.12 * band * runoff + 0.08 * smoothstep(0.50, 0.82, runoff);
 
   // Mid-value shell colors carry locally staggered masonry; pale walls keep a plaster finish.
-  float masonry = (1.0 - smoothstep(0.66, 0.75, color.r)) * (1.0 - smoothstep(0.030, 0.080, pixel));
+  float masonry = mapped ? 0.0 :
+    (1.0 - smoothstep(0.66, 0.75, color.r)) * (1.0 - smoothstep(0.030, 0.080, pixel));
   if (masonry > 0.0) {
     vec2 brick = uv / vec2(0.245, 0.074);
     brick.x += 0.5 * mod(floor(brick.y), 2.0);
@@ -118,18 +120,14 @@ bool isDarkGlazing(vec3 color) {
   return high > 0.125 && high < 0.178 && high - low < 0.072;
 }
 
-SurfaceDetail proceduralMaterial(vec3 color, vec3 p, vec3 normal, bool masonry, float water, float pixel) {
+bool isRoad(vec3 color, vec3 face) {
   const vec3 roadMain = vec3(0.235, 0.235, 0.245);
   const vec3 roadLocal = vec3(0.285, 0.285, 0.295);
-  if (water == 0.0) {
-    if (normal.y > 0.45 && min(length(color - roadMain), length(color - roadLocal)) < 0.005) {
-      return asphaltDetail(color, p.xz, pixel);
-    }
-    bool earth = color.r < 0.51 && color.g - color.b > 0.065 && color.r - color.b > 0.025;
-    if (normal.y > 0.48 && earth) return groundDetail(color, p.xz, pixel);
-    if (masonry) return facadeDetail(color, p, normal, pixel);
-  }
-  return SurfaceDetail(color, 0.0, 0.91, 0.0);
+  return face.y > 0.45 && min(length(color - roadMain), length(color - roadLocal)) < 0.005;
+}
+
+bool isGround(vec3 color, vec3 face) {
+  return face.y > 0.48 && color.r < 0.51 && color.g - color.b > 0.065 && color.r - color.b > 0.025;
 }
 
 vec3 reliefNormal(vec3 normal, vec3 dx, vec3 dy, float heightDx, float heightDy) {
