@@ -64,6 +64,11 @@ impl Renderer {
         self.pipeline.set_atmosphere(day, cloud, rain, mist, wet);
     }
 
+    /// Set elapsed animation time in seconds before drawing. Defaults to zero.
+    pub fn set_time(&self, seconds: f32) {
+        self.pipeline.set_time(seconds);
+    }
+
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {
         MeshGpu::upload(&self.gl, mesh)
     }

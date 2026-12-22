@@ -20,6 +20,8 @@ const SUN_SHADOW_UNIT: i32 = 1;
 const AMBIENT_UNIT: i32 = 1;
 const OCCLUSION_UNIT: i32 = 2;
 const REFLECTION_UNIT: i32 = 4;
+// The rain shader's hashed rows repeat over the same period.
+const RAIN_LOOP_SECONDS: f32 = 16.0;
 
 #[derive(Clone, Copy)]
 enum Pass {
@@ -83,6 +85,7 @@ pub(crate) struct Pipeline {
     sun_dir: Cell<[f32; 3]>,
     sun_intensity: Cell<f32>,
     atmosphere: Cell<Atmosphere>,
+    time: Cell<f32>,
     sky: Program,
     sky_ray_basis: WebGlUniformLocation,
     sky_uniforms: SkyUniforms,
@@ -92,6 +95,8 @@ pub(crate) struct Pipeline {
     occlusion_sampler: WebGlUniformLocation,
     reflection_sampler: WebGlUniformLocation,
     present_fog: WebGlUniformLocation,
+    present_rain: WebGlUniformLocation,
+    present_time: WebGlUniformLocation,
     present_depth: DepthUniforms,
     fullscreen: WebGlVertexArrayObject,
 }
@@ -128,6 +133,8 @@ impl Pipeline {
         let occlusion_sampler = present.uniform("uOcclusion")?;
         let reflection_sampler = present.uniform("uReflection")?;
         let present_fog = present.uniform("uFogColor")?;
+        let present_rain = present.uniform("uRain")?;
+        let present_time = present.uniform("uTime")?;
         let present_depth = DepthUniforms::new(&present)?;
 
         let scene = RenderTarget::new(gl, width, height)?;
@@ -160,6 +167,7 @@ impl Pipeline {
             sun_dir: Cell::new(LIGHT_DIRECTION),
             sun_intensity: Cell::new(1.0),
             atmosphere: Cell::new(Atmosphere::default()),
+            time: Cell::new(0.0),
             sky,
             sky_ray_basis,
             sky_uniforms,
@@ -169,6 +177,8 @@ impl Pipeline {
             occlusion_sampler,
             reflection_sampler,
             present_fog,
+            present_rain,
+            present_time,
             present_depth,
             fullscreen,
         })
@@ -184,6 +194,10 @@ impl Pipeline {
     pub(crate) fn set_atmosphere(&self, day: f32, cloud: f32, rain: f32, mist: f32, wet: f32) {
         self.atmosphere
             .set(Atmosphere::from_weather(day, cloud, rain, mist, wet));
+    }
+
+    pub(crate) fn set_time(&self, seconds: f32) {
+        self.time.set(rain_phase(seconds));
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
@@ -352,6 +366,8 @@ impl Pipeline {
         gl.uniform1i(Some(&self.reflection_sampler), REFLECTION_UNIT);
         let [r, g, b] = atmosphere.fog_color();
         gl.uniform3f(Some(&self.present_fog), r, g, b);
+        gl.uniform1f(Some(&self.present_rain), atmosphere.rain);
+        gl.uniform1f(Some(&self.present_time), self.time.get());
         self.present_depth
             .bind(gl, self.scene.depth(), camera_depth);
         self.draw_fullscreen();
@@ -381,6 +397,14 @@ impl Drop for Pipeline {
     }
 }
 
+fn rain_phase(seconds: f32) -> f32 {
+    if seconds.is_finite() && seconds >= 0.0 {
+        seconds % RAIN_LOOP_SECONDS
+    } else {
+        0.0
+    }
+}
+
 fn sky_ray_basis(vp: &Mat4) -> Mat3 {
     let inverse = vp.inverse();
     let z = inverse.z_axis;
@@ -398,6 +422,17 @@ fn sky_ray_basis(vp: &Mat4) -> Mat3 {
 mod tests {
     use super::*;
     use dc_math::Vec3;
+
+    #[test]
+    fn rain_animation_wraps_elapsed_seconds_and_accepts_only_finite_time() {
+        assert_eq!(rain_phase(0.0), 0.0);
+        assert_eq!(rain_phase(6.25), 6.25);
+        assert_eq!(rain_phase(16.0), 0.0);
+        assert_eq!(rain_phase(3606.25), 6.25);
+        assert_eq!(rain_phase(-1.0), 0.0);
+        assert_eq!(rain_phase(f32::NAN), 0.0);
+        assert_eq!(rain_phase(f32::INFINITY), 0.0);
+    }
 
     #[test]
     fn perspective_sky_rays_follow_rotation_and_ignore_translation() {

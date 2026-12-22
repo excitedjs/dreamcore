@@ -51,5 +51,11 @@ void main() {
     vec3 fogged = mix(uFogColor, reflection.rgb, ambient.a);
     scene.rgb = mix(scene.rgb, fogged, scene.a * reflection.a);
   }
+  if (uRain > 0.0) {
+    float pixelScale = 720.0 / float(textureSize(uScene, 0).y);
+    float alpha = rainOpacity(gl_FragCoord.xy * pixelScale);
+    vec3 rainTint = mix(vec3(0.72, 0.80, 0.88), uFogColor, 0.32);
+    scene.rgb = mix(scene.rgb, max(scene.rgb, rainTint), alpha);
+  }
   outColor = vec4(scene.rgb, 1.0);
 }

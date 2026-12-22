@@ -11,6 +11,7 @@ pub(crate) struct Atmosphere {
     pub(crate) fog_range: Vec2,
     pub(crate) ambient_scale: f32,
     pub(crate) wet: f32,
+    pub(crate) rain: f32,
 }
 
 impl Default for Atmosphere {
@@ -60,6 +61,7 @@ impl Atmosphere {
             fog_range: Vec2::new(210.0, 480.0).lerp(Vec2::new(72.0, 250.0), density),
             ambient_scale: 0.78 + 0.22 * day,
             wet: unit(wet, 0.0),
+            rain,
         }
     }
 
@@ -117,6 +119,7 @@ mod tests {
         assert_eq!(clear.sky_glow, 1.0);
         assert_eq!(clear.ambient_scale, 1.0);
         assert_eq!(clear.wet, 0.0);
+        assert_eq!(clear.rain, 0.0);
     }
 
     #[test]
@@ -163,5 +166,8 @@ mod tests {
         );
         assert_eq!(atmosphere.ambient_scale, 0.78);
         assert_eq!(atmosphere.wet, 1.0);
+        assert_eq!(atmosphere.rain, 0.0);
+        assert_eq!(Atmosphere::from_weather(1.0, 0.0, 0.4, 0.0, 0.0).rain, 0.4);
+        assert_eq!(Atmosphere::from_weather(1.0, 0.0, 3.0, 0.0, 0.0).rain, 1.0);
     }
 }

@@ -24,6 +24,7 @@ pub(crate) const REFLECTION_FRAGMENT: &str = concat!(
 pub(crate) const PRESENT_FRAGMENT: &str = concat!(
     "#version 300 es\n",
     include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/rain.glsl"),
     include_str!("../shaders/present.frag")
 );
 
