@@ -16,5 +16,5 @@ dc-sim.workspace = true
 dc-ecology.workspace = true
 wasm-bindgen.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["AddEventListenerOptions", "KeyboardEvent", "PointerEvent", "WheelEvent", "Location"] }
+web-sys = { workspace = true, features = ["AddEventListenerOptions", "KeyboardEvent", "MouseEvent", "PointerEvent", "WheelEvent", "Location"] }
 console_error_panic_hook.workspace = true

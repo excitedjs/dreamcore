@@ -9,6 +9,15 @@
     :root { color-scheme: dark; }
     html, body { margin: 0; height: 100%; overflow: hidden; background: #0b0f14; }
     #gl { display: block; width: 100vw; height: 100vh; touch-action: none; }
+    #crosshair {
+      position: fixed; left: 50%; top: 50%; z-index: 2;
+      width: 11px; height: 11px; transform: translate(-50%, -50%);
+      color: rgba(233, 240, 248, .8); pointer-events: none;
+      background:
+        linear-gradient(currentColor, currentColor) center / 1px 11px no-repeat,
+        linear-gradient(currentColor, currentColor) center / 11px 1px no-repeat;
+      filter: drop-shadow(0 0 1px rgba(0, 0, 0, .8));
+    }
     #hud {
       position: fixed; left: 16px; top: 14px; z-index: 2;
       padding: 8px 12px; border-radius: 10px;
@@ -44,6 +53,7 @@
 </head>
 <body>
   <canvas id="gl"></canvas>
+  <div id="crosshair" hidden aria-hidden="true"></div>
   <div id="hud">Dreamcore · Rust/WASM 引擎 · 初始化中…</div>
   <div id="clock"></div>
   <div id="hint">WASD / 方向键移动 · 拖拽环视 · 滚轮缩放 · V 切换行走</div>

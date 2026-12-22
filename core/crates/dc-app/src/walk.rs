@@ -6,6 +6,7 @@ use dc_world::limits::{WALKER_EYE, WALKER_RADIUS, WALKER_STEP_UP, WALKER_SUBSTEP
 use dc_world::zoning::BuildingSpec;
 
 const WALK_SPEED: f32 = 3.6;
+const MAX_LOOK_PITCH: f32 = 89.0 * std::f32::consts::PI / 180.0;
 const COLLISION_SKIN: f32 = 0.0001;
 const COLLISION_PASSES: usize = 4;
 
@@ -197,7 +198,7 @@ impl WalkRig {
     /// Change the look angles by radians. Positive yaw turns right.
     pub fn look_by(&mut self, yaw: f32, pitch: f32) {
         self.yaw = (self.yaw + yaw).rem_euclid(std::f32::consts::TAU);
-        self.pitch = (self.pitch + pitch).clamp(-1.5, 1.5);
+        self.pitch = (self.pitch + pitch).clamp(-MAX_LOOK_PITCH, MAX_LOOK_PITCH);
     }
 
     pub fn feet(&self) -> Vec3 {
@@ -298,6 +299,23 @@ mod tests {
             .eye()
             .abs_diff_eq(expected + WALKER_EYE * Vec3::Y, 1e-5));
         assert!(walk.look_direction().y > 0.0);
+    }
+
+    #[test]
+    fn mouse_look_wraps_yaw_and_clamps_both_pitch_limits() {
+        let mut walk = WalkRig::new(Vec3::ZERO, 0.0);
+        walk.look_by(std::f32::consts::TAU + FRAC_PI_2, 10.0);
+        assert!((walk.yaw - FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(walk.pitch, MAX_LOOK_PITCH);
+        assert!(walk.look_direction().y > 0.99);
+
+        walk.look_by(-PI, -10.0);
+        assert!((walk.yaw - 3.0 * FRAC_PI_2).abs() < 1e-6);
+        assert_eq!(walk.pitch, -MAX_LOOK_PITCH);
+        let direction = walk.look_direction();
+        assert!(direction.z > 0.01);
+        assert!(direction.y < -0.99);
+        assert!((direction.length() - 1.0).abs() < 1e-6);
     }
 
     #[test]
