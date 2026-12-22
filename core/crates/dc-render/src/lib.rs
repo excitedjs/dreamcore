@@ -55,8 +55,14 @@ impl Renderer {
     }
 
     pub fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3) {
+        self.draw_world(&[mesh], vp, eye, Vec3::ZERO);
+    }
+
+    /// Render the given meshes in one frame, with the sun shadow region centered
+    /// horizontally on `focus` in the meshes' coordinate space.
+    pub fn draw_world(&self, meshes: &[&MeshGpu], vp: &Mat4, eye: Vec3, focus: Vec3) {
         if self.size.0 != 0 && self.size.1 != 0 {
-            self.pipeline.draw(mesh, vp, eye, self.size);
+            self.pipeline.draw(meshes, vp, eye, focus, self.size);
         }
     }
 }

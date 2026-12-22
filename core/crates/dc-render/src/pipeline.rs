@@ -148,16 +148,28 @@ impl Pipeline {
         Ok(())
     }
 
-    pub(crate) fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, size: (u32, u32)) {
+    pub(crate) fn draw(
+        &self,
+        meshes: &[&MeshGpu],
+        vp: &Mat4,
+        eye: Vec3,
+        focus: Vec3,
+        size: (u32, u32),
+    ) {
+        let bounds = meshes
+            .iter()
+            .map(|mesh| mesh.bounds())
+            .reduce(|(min, max), (next_min, next_max)| (min.min(next_min), max.max(next_max)))
+            .unwrap_or((Vec3::ZERO, Vec3::ZERO));
         let light_vp =
-            shadow::light_view_projection(Vec3::from_array(LIGHT_DIRECTION), mesh.bounds());
+            shadow::light_view_projection(Vec3::from_array(LIGHT_DIRECTION), bounds, focus);
         let camera_depth = DepthProjection::new(vp, eye);
         for pass in FRAME_PASSES {
             match pass {
-                Pass::SunShadows => self.sun_shadow.draw(&self.gl, mesh, &light_vp),
+                Pass::SunShadows => self.sun_shadow.draw(&self.gl, meshes, &light_vp),
                 Pass::ClearScene => self.clear_scene(),
                 Pass::Sky => self.draw_sky(vp),
-                Pass::Surface => self.draw_surface(mesh, vp, eye, &light_vp),
+                Pass::Surface => self.draw_surface(meshes, vp, eye, &light_vp),
                 Pass::Sao => self.draw_sao(&camera_depth),
                 Pass::Finish => self.present(size, &camera_depth),
                 // The remaining passes will run once their inputs and targets are available.
@@ -185,7 +197,7 @@ impl Pipeline {
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 1, &[0.0; 4]);
     }
 
-    fn draw_surface(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3, light_vp: &Mat4) {
+    fn draw_surface(&self, meshes: &[&MeshGpu], vp: &Mat4, eye: Vec3, light_vp: &Mat4) {
         let gl = &self.gl;
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -204,7 +216,9 @@ impl Pipeline {
         gl.active_texture(Gl::TEXTURE0 + SUN_SHADOW_UNIT as u32);
         gl.bind_texture(Gl::TEXTURE_2D, self.sun_shadow.depth());
         gl.uniform1i(Some(&self.surface_shadow), SUN_SHADOW_UNIT);
-        mesh.draw(gl);
+        for mesh in meshes {
+            mesh.draw(gl);
+        }
         gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 

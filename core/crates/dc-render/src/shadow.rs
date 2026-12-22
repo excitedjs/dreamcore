@@ -31,7 +31,7 @@ impl SunShadow {
         })
     }
 
-    pub(crate) fn draw(&self, gl: &Gl, mesh: &MeshGpu, light_vp: &Mat4) {
+    pub(crate) fn draw(&self, gl: &Gl, meshes: &[&MeshGpu], light_vp: &Mat4) {
         self.target.bind_for_draw();
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LESS);
@@ -44,7 +44,9 @@ impl SunShadow {
         gl.polygon_offset(2.0, 2.0);
         self.program.bind();
         gl.uniform_matrix4fv_with_f32_array(Some(&self.light_vp), false, &light_vp.to_cols_array());
-        mesh.draw(gl);
+        for mesh in meshes {
+            mesh.draw(gl);
+        }
         gl.disable(Gl::POLYGON_OFFSET_FILL);
     }
 
@@ -53,13 +55,17 @@ impl SunShadow {
     }
 }
 
-/// Fit the shelf around the display origin in light-space XY. Use the whole
-/// mesh depth range to include uphill casters that can shade the shelf.
-pub(crate) fn light_view_projection(sun_direction: Vec3, (min, max): (Vec3, Vec3)) -> Mat4 {
+/// Fit the area around the focus in light-space XY. Use the whole scene depth
+/// range to include uphill casters that can shade that area.
+pub(crate) fn light_view_projection(
+    sun_direction: Vec3,
+    (min, max): (Vec3, Vec3),
+    focus: Vec3,
+) -> Mat4 {
     let sun_direction = sun_direction.normalize();
     let mesh_center = (min + max) * 0.5;
     let mesh_half = (max - min) * 0.5;
-    let shelf_center = Vec3::new(0.0, mesh_center.y, 0.0);
+    let shelf_center = Vec3::new(focus.x, mesh_center.y, focus.z);
     let shelf_half = Vec3::new(SHELF_HALF_EXTENT, mesh_half.y, SHELF_HALF_EXTENT);
 
     let up = if sun_direction.y.abs() > 0.98 {
@@ -92,7 +98,7 @@ mod tests {
     fn light_volume_contains_the_shelf_and_all_caster_depths() {
         let min = Vec3::new(-250.0, 22.0, -250.0);
         let max = Vec3::new(250.0, 143.0, 250.0);
-        let vp = light_view_projection(Vec3::new(0.45, 0.82, 0.36), (min, max));
+        let vp = light_view_projection(Vec3::new(0.45, 0.82, 0.36), (min, max), Vec3::ZERO);
 
         for y in [min.y, max.y] {
             for x in [-SHELF_HALF_EXTENT, SHELF_HALF_EXTENT] {
@@ -117,7 +123,7 @@ mod tests {
             Vec3::new(250.0, 143.0, 250.0),
         );
         for sun in [Vec3::new(0.45, 0.82, 0.36).normalize(), Vec3::Y] {
-            let vp = light_view_projection(sun, bounds);
+            let vp = light_view_projection(sun, bounds, Vec3::ZERO);
             let receiver = Vec3::new(10.0, 28.0, 12.0);
             let caster_clip = vp.transform_point3(receiver + sun * 10.0);
             let receiver_clip = vp.transform_point3(receiver);
@@ -125,5 +131,23 @@ mod tests {
             assert!((caster_clip.y - receiver_clip.y).abs() < 1e-6);
             assert!(caster_clip.z < receiver_clip.z);
         }
+    }
+
+    #[test]
+    fn shadow_volume_follows_focus_and_still_contains_all_caster_depths() {
+        let min = Vec3::new(-100.0, 22.0, -100.0);
+        let max = Vec3::new(750.0, 143.0, 640.0);
+        let focus = Vec3::new(520.0, 29.0, 470.0);
+        let vp = light_view_projection(Vec3::new(0.45, 0.82, 0.36), (min, max), focus);
+        for y in [min.y, max.y] {
+            for x in [focus.x - SHELF_HALF_EXTENT, focus.x + SHELF_HALF_EXTENT] {
+                for z in [focus.z - SHELF_HALF_EXTENT, focus.z + SHELF_HALF_EXTENT] {
+                    let clip = vp.transform_point3(Vec3::new(x, y, z));
+                    assert!(clip.x.abs() < 1.0 && clip.y.abs() < 1.0, "{clip:?}");
+                }
+            }
+        }
+        assert!(vp.transform_point3(min).z.abs() < 1.0);
+        assert!(vp.transform_point3(max).z.abs() < 1.0);
     }
 }

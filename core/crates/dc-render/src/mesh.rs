@@ -15,19 +15,7 @@ pub struct MeshGpu {
 
 impl MeshGpu {
     pub(crate) fn upload(gl: &Gl, mesh: &Mesh) -> Result<Self, JsValue> {
-        let index_count = i32::try_from(mesh.index_count())
-            .map_err(|_| JsValue::from_str("mesh upload: index count exceeds WebGL draw range"))?;
-        let first = mesh
-            .vertices
-            .first()
-            .map_or(Vec3::ZERO, |vertex| Vec3::from_array(vertex.pos));
-        let bounds = mesh
-            .vertices
-            .iter()
-            .fold((first, first), |(min, max), vertex| {
-                let point = Vec3::from_array(vertex.pos);
-                (min.min(point), max.max(point))
-            });
+        let (index_count, bounds) = mesh_metadata(mesh)?;
         let vao = gl
             .create_vertex_array()
             .ok_or_else(|| JsValue::from_str("mesh upload: could not create vertex array"))?;
@@ -79,6 +67,26 @@ impl MeshGpu {
         })
     }
 
+    /// Upload new contents into this mesh's existing vertex and index buffers.
+    pub fn replace(&mut self, mesh: &Mesh) -> Result<(), JsValue> {
+        let (index_count, bounds) = mesh_metadata(mesh)?;
+        let gl = &self.gl;
+        gl.bind_vertex_array(Some(&self.vao));
+        gl.bind_buffer(Gl::ARRAY_BUFFER, Some(&self.vbo));
+        gl.buffer_data_with_u8_array(Gl::ARRAY_BUFFER, mesh.vertex_bytes(), Gl::DYNAMIC_DRAW);
+        gl.bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(&self.ibo));
+        gl.buffer_data_with_u8_array(
+            Gl::ELEMENT_ARRAY_BUFFER,
+            mesh.index_bytes(),
+            Gl::DYNAMIC_DRAW,
+        );
+        gl.bind_vertex_array(None);
+        gl.bind_buffer(Gl::ARRAY_BUFFER, None);
+        self.index_count = index_count;
+        self.bounds = bounds;
+        Ok(())
+    }
+
     pub(crate) fn bounds(&self) -> (Vec3, Vec3) {
         self.bounds
     }
@@ -88,6 +96,20 @@ impl MeshGpu {
         gl.draw_elements_with_i32(Gl::TRIANGLES, self.index_count, Gl::UNSIGNED_INT, 0);
         gl.bind_vertex_array(None);
     }
+}
+
+fn mesh_metadata(mesh: &Mesh) -> Result<(i32, (Vec3, Vec3)), JsValue> {
+    let index_count = i32::try_from(mesh.index_count())
+        .map_err(|_| JsValue::from_str("mesh upload: index count exceeds WebGL draw range"))?;
+    let mut points = mesh
+        .vertices
+        .iter()
+        .map(|vertex| Vec3::from_array(vertex.pos));
+    let first = points.next().unwrap_or(Vec3::ZERO);
+    let bounds = points.fold((first, first), |(min, max), point| {
+        (min.min(point), max.max(point))
+    });
+    Ok((index_count, bounds))
 }
 
 impl Drop for MeshGpu {

@@ -1,9 +1,10 @@
 //! dc-app: WASM entry point and the Rust-owned frame loop.
 //!
-//! Integration milestone: the real deterministic `dc_world::Survey` terrain is
-//! sampled through the county survey->display frame and uploaded through the
-//! Rust WebGL2 pipeline. A temporary seeded building cluster sits on the dry
-//! town shelf until the roads/zoning programs land.
+//! The camera streams terrain through the county's display frame. The county's
+//! roads, buildings and trees are generated once at boot.
+
+mod camera;
+mod stream;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -12,24 +13,82 @@ use dc_geo::{Mesh, Vertex};
 use dc_math::{Mat4, Vec3};
 use dc_render::{MeshGpu, Renderer};
 use dc_world::alignment::{Alignment, GradeLimit};
+use dc_world::frame::Frame;
 use dc_world::limits::{from_q, to_q};
-use dc_world::roads::{RoadRibbon, RibbonOptions};
+use dc_world::roads::{RibbonOptions, RoadRibbon};
 use dc_world::seed::Seed;
-use dc_world::survey::Survey;
-use dc_world::tile::{compile_terrain_tile, TileKey};
+use dc_world::survey::{County, Survey};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
 
+use camera::{CameraRig, Listener};
+use stream::TileStream;
+
 struct FrameState {
     renderer: Renderer,
-    mesh: MeshGpu,
-    target_y: f32,
-    angle: f32,
+    town: MeshGpu,
+    terrain: TileStream,
+    camera: Rc<RefCell<CameraRig>>,
+    _controls: Vec<Listener>,
     last_ms: f64,
     atmo: dc_sim::Atmosphere,
     clock_el: Option<web_sys::Element>,
     hud_accum: f32,
+}
+
+impl FrameState {
+    fn draw_frame(&mut self, now_ms: f64) {
+        let dt = if self.last_ms > 0.0 {
+            ((now_ms - self.last_ms) / 1000.0) as f32
+        } else {
+            0.016
+        };
+        self.last_ms = now_ms;
+
+        let (focus, eye) = {
+            let mut camera = self.camera.borrow_mut();
+            let camera_dt = dt.clamp(0.0, 0.1);
+            camera.advance(camera_dt);
+            let height = self.terrain.height_at(camera.focus());
+            camera.follow_height(height, camera_dt);
+            (camera.focus(), camera.eye())
+        };
+        if let Err(error) = self.terrain.ensure(self.terrain.center_at(focus)) {
+            web_sys::console::warn_1(&error);
+        }
+
+        self.atmo.update(f64::from(dt));
+        self.hud_accum += dt;
+        if self.hud_accum >= 0.25 {
+            self.hud_accum = 0.0;
+            if let Some(el) = &self.clock_el {
+                let center = self.terrain.center();
+                let text = format!(
+                    "{} · {} · tile ({}, {}) · {} tiles · focus ({:.0}, {:.0}) m",
+                    self.atmo.clock_text(),
+                    self.atmo.weather().label(),
+                    center.i,
+                    center.j,
+                    self.terrain.loaded_tiles(),
+                    focus.x,
+                    focus.z,
+                );
+                el.set_text_content(Some(&text));
+            }
+        }
+
+        let (width, height) = self.renderer.size();
+        let aspect = width as f32 / (height as f32).max(1.0);
+        let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
+        let proj = Mat4::perspective_rh(48.0_f32.to_radians(), aspect, 0.5, 900.0);
+        self.renderer.draw_world(
+            &[self.terrain.mesh(), &self.town],
+            &(proj * view),
+            eye,
+            focus,
+        );
+    }
 }
 
 #[wasm_bindgen]
@@ -94,7 +153,7 @@ fn append_mesh(mesh: &mut Mesh, other: &Mesh) {
 }
 
 /// Rotate/translate a survey-space mesh into the county display frame.
-fn transform_survey_mesh_to_display(m: &mut Mesh, frame: &dc_world::frame::Frame) {
+fn transform_survey_mesh_to_display(m: &mut Mesh, frame: &Frame) {
     for v in &mut m.vertices {
         let (xq, zq) = frame.point_to_display(to_q(v.pos[0] as f64), to_q(v.pos[2] as f64));
         v.pos[0] = from_q(xq) as f32;
@@ -102,26 +161,6 @@ fn transform_survey_mesh_to_display(m: &mut Mesh, frame: &dc_world::frame::Frame
         let (nxq, nzq) = frame.vec_to_display(to_q(v.normal[0] as f64), to_q(v.normal[2] as f64));
         let n = Vec3::new(from_q(nxq) as f32, v.normal[1], from_q(nzq) as f32).normalize();
         v.normal = n.to_array();
-    }
-}
-
-/// Compile a radius (in tiles) ring of terrain tiles around the county seat's
-/// tile and merge them in display space.
-fn append_tile_terrain(
-    mesh: &mut Mesh,
-    survey: &Survey,
-    frame: &dc_world::frame::Frame,
-    seat: dc_world::survey::SurveyPoint,
-) {
-    const RADIUS: i32 = 7; // 15x15 tiles = 540 m
-    let center_i = (seat.x / dc_world::limits::TILE_SIZE).floor() as i32;
-    let center_j = (seat.z / dc_world::limits::TILE_SIZE).floor() as i32;
-    for j in center_j - RADIUS..=center_j + RADIUS {
-        for i in center_i - RADIUS..=center_i + RADIUS {
-            let mut packet = compile_terrain_tile(survey, TileKey { i, j });
-            transform_survey_mesh_to_display(&mut packet.mesh, frame);
-            append_mesh(mesh, &packet.mesh);
-        }
     }
 }
 
@@ -173,28 +212,21 @@ fn append_road_network(
     built
 }
 
-/// Build the display-space mesh for the home county: a framed terrain patch
-/// plus a temporary seeded town cluster on the dry shelf.
-fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize, usize) {
-    let survey = Survey::new(Seed::world(seed_u32));
-    let county = survey.county(0, 0);
+/// Build the fixed town content in the home county's display frame.
+fn build_town(seed_u32: u32, survey: &Survey, county: &County) -> (Mesh, usize, usize, usize) {
     let frame = county.frame;
-    let target_y = county.seat_elevation as f32;
-
     let mut mesh = Mesh::new();
 
-    // --- Terrain from compiled 36 m tiles (shared-edge seamless) -------------
-    append_tile_terrain(&mut mesh, &survey, &frame, county.seat);
-    let terrain_verts = mesh.vertex_count();
-    let terrain_indices = mesh.index_count();
-
     // --- Real frontage town: road-aligned lots + grounded building shells ----
-    let roads = append_road_network(&mut mesh, &survey, &frame, county.seat);
+    let roads = append_road_network(&mut mesh, survey, &frame, county.seat);
     let frontage: Vec<dc_world::zoning::FrontageRoad<'_>> = roads
         .iter()
-        .map(|(alignment, half_width)| dc_world::zoning::FrontageRoad { alignment, half_width: *half_width })
+        .map(|(alignment, half_width)| dc_world::zoning::FrontageRoad {
+            alignment,
+            half_width: *half_width,
+        })
         .collect();
-    let mut specs = dc_world::zoning::plan_town_with_widths(seed_u32 as u64, &survey, &frontage);
+    let mut specs = dc_world::zoning::plan_town_with_widths(seed_u32 as u64, survey, &frontage);
     let turn = frame.turn as f64 * std::f64::consts::FRAC_PI_2;
     for spec in &mut specs {
         let (dxq, dzq) = frame.point_to_display(to_q(spec.center[0]), to_q(spec.center[2]));
@@ -211,16 +243,24 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize, usize) 
     for (alignment, _) in &roads {
         let pts = alignment
             .sample(2.5)
-            .map(|poses| poses.iter().map(|p| [p.position[0], p.position[2]]).collect())
+            .map(|poses| {
+                poses
+                    .iter()
+                    .map(|p| [p.position[0], p.position[2]])
+                    .collect()
+            })
             .unwrap_or_default();
         polylines.push(pts);
     }
     let centers: Vec<dc_ecology::RoadCenterline<'_>> = roads
         .iter()
         .zip(polylines.iter())
-        .map(|((_, half_width), points)| dc_ecology::RoadCenterline { points, half_width: *half_width })
+        .map(|((_, half_width), points)| dc_ecology::RoadCenterline {
+            points,
+            half_width: *half_width,
+        })
         .collect();
-    let tree_specs = dc_ecology::plan_street_trees(seed_u32 as u64 ^ 0x7ee5, &survey, &centers);
+    let tree_specs = dc_ecology::plan_street_trees(seed_u32 as u64 ^ 0x7ee5, survey, &centers);
     let mut mapped_trees: Vec<dc_ecology::TreeSpec> = Vec::with_capacity(tree_specs.len());
     for t in &tree_specs {
         let (dxq, dzq) = frame.point_to_display(to_q(t.x), to_q(t.z));
@@ -237,7 +277,7 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize, usize) 
     append_mesh(&mut mesh, &forest);
     let trees = mapped_trees.len();
 
-    (mesh, target_y, terrain_verts, terrain_indices, roads.len(), buildings, trees)
+    (mesh, roads.len(), buildings, trees)
 }
 
 /// Boot the Rust engine onto the given canvas and start the render loop.
@@ -253,69 +293,46 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     canvas.set_height((h * dpr) as u32);
 
     let seed_u32 = seed.unwrap_or(20261221) as u32;
-    let (world, target_y, terrain_verts, terrain_indices, roads, buildings, trees) = build_world(seed_u32);
+    let survey = Survey::new(Seed::world(seed_u32));
+    let county = survey.county(0, 0);
+    let target_y = county.seat_elevation as f32;
+    let (town_mesh, roads, buildings, trees) = build_town(seed_u32, &survey, &county);
 
     let mut renderer = Renderer::new(&canvas)?;
-    let mesh = renderer.upload_mesh(&world)?;
+    let town = renderer.upload_mesh(&town_mesh)?;
+    let center = stream::tile_at(&county.frame, Vec3::ZERO);
+    let terrain = TileStream::new(survey, county.frame, stream::RADIUS, center, &renderer)?;
     renderer.resize(canvas.width(), canvas.height());
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] survey seed={seed_u32} terrain_verts={terrain_verts} terrain_idx={terrain_indices} roads={roads} buildings={buildings} trees={trees} total_verts={} total_idx={} target_y={target_y:.2} canvas={}x{}",
-            world.vertex_count(), world.index_count(), canvas.width(), canvas.height()
+            "[dreamcore-rust] survey seed={seed_u32} tile=({}, {}) tiles={} roads={roads} buildings={buildings} trees={trees} town_verts={} town_idx={} target_y={target_y:.2} canvas={}x{}",
+            center.i, center.j, terrain.loaded_tiles(), town_mesh.vertex_count(), town_mesh.index_count(), canvas.width(), canvas.height()
         )
         .into(),
     );
 
-    let clock_el = window
-        .document()
-        .and_then(|d| d.get_element_by_id("clock"));
+    let clock_el = window.document().and_then(|d| d.get_element_by_id("clock"));
     let atmo = dc_sim::Atmosphere::with_seed((seed_u32 as u64) ^ 0x0a7);
 
-    let state = Rc::new(RefCell::new(FrameState {
+    let camera = Rc::new(RefCell::new(CameraRig::new(target_y)));
+    let controls = camera::bind_controls(&window, &canvas, &camera)?;
+    let mut state = FrameState {
         renderer,
-        mesh,
-        target_y,
-        angle: 0.7,
+        town,
+        terrain,
+        camera,
+        _controls: controls,
         last_ms: 0.0,
         atmo,
         clock_el,
-        hud_accum: 0.0,
-    }));
+        hud_accum: 0.25,
+    };
     let raf: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
 
-    let state_cb = state.clone();
     let raf_cb = raf.clone();
     *raf.borrow_mut() = Some(Closure::wrap(Box::new(move |now_ms: f64| {
-        let mut s = state_cb.borrow_mut();
-        let dt = if s.last_ms > 0.0 { ((now_ms - s.last_ms) / 1000.0) as f32 } else { 0.016 };
-        s.last_ms = now_ms;
-        s.angle += dt * 0.06;
-
-        // Advance the deterministic clock/weather and refresh the HUD at ~4 Hz.
-        s.atmo.update(dt as f64);
-        s.hud_accum += dt;
-        if s.hud_accum >= 0.25 {
-            s.hud_accum = 0.0;
-            if let Some(el) = &s.clock_el {
-                let text = format!("{} · {}", s.atmo.clock_text(), s.atmo.weather().label());
-                el.set_text_content(Some(&text));
-            }
-        }
-
-        let aspect = (s.renderer.size().0 as f32) / (s.renderer.size().1 as f32).max(1.0);
-        let radius = 205.0;
-        let eye = Vec3::new(
-            s.angle.cos() * radius,
-            s.target_y + 108.0 + (s.angle.sin() * 8.0),
-            s.angle.sin() * radius,
-        );
-        let target = Vec3::new(0.0, s.target_y + 3.0, 0.0);
-        let view = Mat4::look_at_rh(eye, target, Vec3::Y);
-        let proj = Mat4::perspective_rh(48.0_f32.to_radians(), aspect, 0.5, 900.0);
-        let vp = proj * view;
-        s.renderer.draw(&s.mesh, &vp, eye);
-        drop(s);
+        state.draw_frame(now_ms);
 
         let pending = raf_cb.borrow();
         if let Some(cb) = pending.as_ref() {
@@ -328,6 +345,5 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     if let Some(cb) = raf.borrow().as_ref() {
         window.request_animation_frame(cb.as_ref().unchecked_ref())?;
     }
-    std::mem::forget(raf);
     Ok(())
 }
