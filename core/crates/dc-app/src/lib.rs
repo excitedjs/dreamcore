@@ -78,6 +78,12 @@ impl FrameState {
             }
         }
 
+        // Drive the shadow-casting light from the simulated sun/moon.
+        let light_dir = self.atmo.light_direction();
+        let intensity = 0.10 + 0.95 * self.atmo.daylight();
+        self.renderer
+            .set_sun(light_dir.to_array(), intensity);
+
         let (width, height) = self.renderer.size();
         let aspect = width as f32 / (height as f32).max(1.0);
         let view = Mat4::look_at_rh(eye, focus, Vec3::Y);

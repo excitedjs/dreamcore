@@ -1,3 +1,5 @@
+use std::cell::Cell;
+
 use dc_math::{Mat3, Mat4, Vec3, Vec4};
 use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArrayObject};
@@ -69,6 +71,9 @@ pub(crate) struct Pipeline {
     surface_fog: WebGlUniformLocation,
     surface_light_vp: WebGlUniformLocation,
     surface_shadow: WebGlUniformLocation,
+    surface_sun_intensity: WebGlUniformLocation,
+    sun_dir: Cell<[f32; 3]>,
+    sun_intensity: Cell<f32>,
     sky: Program,
     sky_ray_basis: WebGlUniformLocation,
     sky_light: WebGlUniformLocation,
@@ -94,6 +99,7 @@ impl Pipeline {
         let surface_fog = surface.uniform("uFogColor")?;
         let surface_light_vp = surface.uniform("uLightVP")?;
         let surface_shadow = surface.uniform("uSunShadow")?;
+        let surface_sun_intensity = surface.uniform("uSunIntensity")?;
         let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
         let sky_ray_basis = sky.uniform("uRayBasis")?;
         let sky_light = sky.uniform("uLightDir")?;
@@ -127,6 +133,9 @@ impl Pipeline {
             surface_fog,
             surface_light_vp,
             surface_shadow,
+            surface_sun_intensity,
+            sun_dir: Cell::new(LIGHT_DIRECTION),
+            sun_intensity: Cell::new(1.0),
             sky,
             sky_ray_basis,
             sky_light,
@@ -137,6 +146,13 @@ impl Pipeline {
             present_depth,
             fullscreen,
         })
+    }
+
+    /// Update the per-frame shadow-casting light direction (toward the light)
+    /// and direct-sun intensity (0..~1). Safe to call each frame.
+    pub(crate) fn set_sun(&self, dir: [f32; 3], intensity: f32) {
+        self.sun_dir.set(dir);
+        self.sun_intensity.set(intensity.clamp(0.0, 1.2));
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
@@ -161,8 +177,9 @@ impl Pipeline {
             .map(|mesh| mesh.bounds())
             .reduce(|(min, max), (next_min, next_max)| (min.min(next_min), max.max(next_max)))
             .unwrap_or((Vec3::ZERO, Vec3::ZERO));
+        let sun = self.sun_dir.get();
         let light_vp =
-            shadow::light_view_projection(Vec3::from_array(LIGHT_DIRECTION), bounds, focus);
+            shadow::light_view_projection(Vec3::from_array(sun), bounds, focus);
         let camera_depth = DepthProjection::new(vp, eye);
         for pass in FRAME_PASSES {
             match pass {
@@ -203,8 +220,9 @@ impl Pipeline {
         gl.depth_func(Gl::LEQUAL);
         gl.depth_mask(true);
         self.surface.bind();
-        let [x, y, z] = LIGHT_DIRECTION;
+        let [x, y, z] = self.sun_dir.get();
         gl.uniform3f(Some(&self.surface_light), x, y, z);
+        gl.uniform1f(Some(&self.surface_sun_intensity), self.sun_intensity.get());
         gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
         gl.uniform3f(Some(&self.surface_fog), 0.60, 0.69, 0.80);
         gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
@@ -228,7 +246,7 @@ impl Pipeline {
         gl.disable(Gl::DEPTH_TEST);
         gl.depth_mask(false);
         self.sky.bind();
-        let [x, y, z] = LIGHT_DIRECTION;
+        let [x, y, z] = self.sun_dir.get();
         gl.uniform3f(Some(&self.sky_light), x, y, z);
         gl.uniform_matrix3fv_with_f32_array(
             Some(&self.sky_ray_basis),

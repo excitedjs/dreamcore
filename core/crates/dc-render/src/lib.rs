@@ -50,6 +50,12 @@ impl Renderer {
         self.size
     }
 
+    /// Set the per-frame shadow-casting light direction (toward the light) and
+    /// direct intensity, e.g. from the simulated sun/moon.
+    pub fn set_sun(&self, dir: [f32; 3], intensity: f32) {
+        self.pipeline.set_sun(dir, intensity);
+    }
+
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {
         MeshGpu::upload(&self.gl, mesh)
     }
