@@ -6,6 +6,7 @@ uniform vec4 uMaterialParams[15];
 uniform vec3 uMaterialRepeat[15];
 
 const int ASPHALT = 0;
+const int PAVERS = 2;
 const int GRASS = 8;
 const int DIRT = 9;
 const int WHITE_TILE = 14;

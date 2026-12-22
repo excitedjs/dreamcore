@@ -6,6 +6,7 @@ use std::ops::RangeInclusive;
 use crate::alignment::{Alignment, GradeLimit};
 use crate::frame::Frame;
 use crate::limits::TILE_SIZE;
+use crate::roads::{CURB_W, SIDEWALK_W};
 use crate::survey::{Survey, SurveyPoint};
 use crate::tile::TileKey;
 use crate::zoning::{plan_town_with_widths, BuildingSpec, FrontageRoad};
@@ -81,8 +82,8 @@ impl CountyPlan {
         }
     }
 
-    /// Find candidate roads by their buffered centerline samples. A road may
-    /// intersect several tiles. Returned alignments are whole roads.
+    /// Find candidate roads and sidewalks by their buffered centerline samples.
+    /// A road may intersect several tiles. Returned alignments are whole roads.
     pub fn roads_intersecting_tile(&self, key: TileKey) -> Vec<&PlannedRoad> {
         let i = i64::from(key.i);
         let j = i64::from(key.j);
@@ -138,7 +139,7 @@ fn road_tile_ranges(
 ) -> impl Iterator<Item = (RangeInclusive<i64>, RangeInclusive<i64>)> {
     // Every point of the alignment is at most half a sample interval from
     // one of the samples. Include that margin to avoid missing corner clips.
-    let reach = road.half_width + ROAD_SAMPLE_SPACING * 0.5;
+    let reach = road.half_width + CURB_W + SIDEWALK_W + ROAD_SAMPLE_SPACING * 0.5;
     road.alignment
         .sample(ROAD_SAMPLE_SPACING)
         .unwrap_or_default()

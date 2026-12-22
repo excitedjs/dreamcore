@@ -80,6 +80,18 @@ SurfaceDetail groundDetail(vec3 color, vec2 p, float pixel) {
   return SurfaceDetail(weathered, 0.007 * (patches - 0.5) + 0.004 * (grit - 0.5), 0.96, 0.014);
 }
 
+SurfaceDetail paverDetail(vec3 color, vec2 p, float pixel, bool mapped) {
+  float wear = 0.94 + 0.12 * surfaceNoise(p, 0.7, pixel);
+  if (mapped) return SurfaceDetail(color * wear, 0.0, 0.87, 0.022);
+
+  vec2 grid = p / 0.30;
+  vec2 edge = (0.5 - abs(fract(grid) - 0.5)) * 0.30;
+  float aa = max(0.001, 0.5 * pixel);
+  float seam = (1.0 - smoothstep(0.002, 0.006 + aa, min(edge.x, edge.y))) * min(1.0, 0.008 / aa);
+  float mottling = (materialHash(floor(grid)).x - 0.5) * (1.0 - smoothstep(0.05, 0.15, pixel));
+  return SurfaceDetail(color * wear * (1.0 + 0.16 * mottling - 0.30 * seam), -0.003 * seam, 0.87, 0.022);
+}
+
 SurfaceDetail facadeDetail(vec3 color, vec3 p, vec3 normal, float pixel, bool mapped) {
   vec2 uv = vec2(dot(p.xz, normalize(vec2(normal.z, -normal.x))), p.y);
   float plaster = surfaceNoise(uv, 1.25, pixel);

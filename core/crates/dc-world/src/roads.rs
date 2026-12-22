@@ -7,8 +7,12 @@ use crate::limits::CROSSFALL_MAX;
 pub const ROAD_LIFT: f64 = 0.055;
 /// Sidewalk height above the same roadbed, in metres.
 pub const WALK_LIFT: f64 = ROAD_LIFT + 0.06;
-/// Sidewalk width beyond each asphalt edge, in metres.
+/// Paved sidewalk width beyond the curb, in metres.
 pub const SIDEWALK_W: f64 = 1.25;
+/// Concrete curb width between the asphalt and the paved sidewalk.
+pub const CURB_W: f64 = 0.14;
+/// Curb cap height above the same roadbed, in metres.
+pub const CURB_LIFT: f64 = 0.135;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RibbonOptions {

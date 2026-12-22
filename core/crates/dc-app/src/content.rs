@@ -7,17 +7,19 @@ use dc_world::county::{CountyPlan, PlannedRoad};
 use dc_world::frame::Frame;
 use dc_world::limits::TILE_SIZE;
 use dc_world::programs::build_town_mesh;
-use dc_world::roads::{RibbonOptions, RoadRibbon};
+use dc_world::roads::{RibbonOptions, RoadRibbon, CURB_W, SIDEWALK_W};
 use dc_world::survey::Survey;
+use dc_world::terrain::height_at;
 use dc_world::tile::{TileBounds, TileKey};
 use dc_world::zoning::BuildingSpec;
 use wasm_bindgen::JsValue;
 
 use crate::append_mesh;
+use crate::sidewalk::{append_sidewalks, WalkSurface};
 use crate::stream::{ring_keys, RADIUS};
 use crate::town::county_point;
 
-const ROAD_SPACING: f64 = 2.5;
+pub(crate) const ROAD_SPACING: f64 = 2.5;
 
 #[derive(Default)]
 struct TileContent {
@@ -31,6 +33,7 @@ pub(crate) struct ContentStream {
     tiles: HashMap<TileKey, TileContent>,
     visible: VisibleContent,
     mesh: Option<MeshGpu>,
+    walk_surfaces: Vec<WalkSurface>,
     drawn_roads: usize,
 }
 
@@ -46,6 +49,7 @@ impl ContentStream {
             tiles: index_tiles(plan),
             visible: VisibleContent::default(),
             mesh: None,
+            walk_surfaces: Vec::new(),
             drawn_roads: 0,
         }
     }
@@ -63,6 +67,7 @@ impl ContentStream {
         }
 
         let mut mesh = Mesh::new();
+        let mut walk_surfaces = Vec::new();
         let mut drawn_roads = 0;
         for &index in &visible.roads {
             let road = &plan.roads[index];
@@ -72,13 +77,26 @@ impl ContentStream {
                 crossfall: 0.02,
                 grade_limit: road.grade_limit,
             };
-            if let Ok(ribbon) = RoadRibbon::from_survey(&road.alignment, options, survey) {
+            if let Ok(ribbon) = RoadRibbon::from_terrain(&road.alignment, options, |x, z| {
+                // The county geometry is rotated about the seat. Fit against
+                // the terrain at its final location in the global tile stream.
+                let (x, z) = county_point(&plan.frame, x, z);
+                height_at(x, z, survey)
+            }) {
                 let color = if road.half_width > 4.0 {
                     [0.235, 0.235, 0.245]
                 } else {
                     [0.285, 0.285, 0.295]
                 };
                 append_ribbon(&mut mesh, &ribbon, &plan.frame, color, road.extra_lift);
+                append_sidewalks(
+                    &mut mesh,
+                    &mut walk_surfaces,
+                    &ribbon,
+                    road,
+                    &plan.roads,
+                    &plan.frame,
+                );
                 drawn_roads += 1;
             }
         }
@@ -94,6 +112,7 @@ impl ContentStream {
             self.mesh = Some(renderer.upload_mesh(&mesh)?);
         }
         self.visible = visible;
+        self.walk_surfaces = walk_surfaces;
         self.drawn_roads = drawn_roads;
         Ok(())
     }
@@ -126,6 +145,13 @@ impl ContentStream {
         self.mesh.as_ref()
     }
 
+    pub(crate) fn sidewalk_height_at(&self, position: Vec3) -> Option<f32> {
+        self.walk_surfaces
+            .iter()
+            .filter_map(|surface| surface.height_at(position))
+            .reduce(f32::max)
+    }
+
     pub(crate) fn counts(&self) -> (usize, usize) {
         let buildings = self
             .visible
@@ -144,7 +170,7 @@ fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
     let road_bounds: Vec<_> = plan
         .roads
         .iter()
-        .map(|road| ribbon_bounds(&plan.frame, road))
+        .map(|road| road_bounds(&plan.frame, road))
         .collect();
     for source in source_tiles {
         for spec in plan.specs_in_tile(source) {
@@ -169,7 +195,7 @@ fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
                 .position(|candidate| std::ptr::eq(candidate, road))
                 .unwrap();
             if let Some(road) = road_bounds[index] {
-                // Trim the rotated candidate tile to the actual ribbon extent.
+                // Trim the rotated candidate tile to the road and sidewalk extent.
                 let min_x = a.0.min(b.0).max(road.min_x);
                 let max_x = a.0.max(b.0).min(road.max_x);
                 let min_z = a.1.min(b.1).max(road.min_z);
@@ -201,9 +227,9 @@ fn touching_tiles(min: f64, max: f64) -> std::ops::RangeInclusive<i32> {
     ((min / TILE_SIZE).ceil() - 1.0) as i32..=(max / TILE_SIZE).floor() as i32
 }
 
-fn ribbon_bounds(frame: &Frame, road: &PlannedRoad) -> Option<TileBounds> {
-    // Use the same surveyed rail positions as the ribbon sampler without
-    // building the ribbon mesh until the road becomes visible.
+fn road_bounds(frame: &Frame, road: &PlannedRoad) -> Option<TileBounds> {
+    // Bound the two outer sidewalk edges before compiling the visible mesh.
+    let reach = road.half_width + CURB_W + SIDEWALK_W;
     let mut points = road
         .alignment
         .sample(ROAD_SPACING)
@@ -212,7 +238,7 @@ fn ribbon_bounds(frame: &Frame, road: &PlannedRoad) -> Option<TileBounds> {
         .flat_map(|pose| {
             let [x, _, z] = pose.position;
             let [nx, nz] = pose.normal;
-            [-road.half_width, road.half_width].map(|w| county_point(frame, x + nx * w, z + nz * w))
+            [-reach, reach].map(|w| county_point(frame, x + nx * w, z + nz * w))
         });
     let (x, z) = points.next()?;
     let first = TileBounds {
@@ -306,6 +332,29 @@ mod tests {
         assert_eq!(content.select(ring_keys(first, RADIUS), 2).roads, [0, 1]);
         assert!(content
             .select(ring_keys(TileKey { i: -30, j: 6 }, RADIUS), 2)
+            .roads
+            .is_empty());
+    }
+
+    #[test]
+    fn a_tile_touching_only_the_rotated_sidewalk_selects_its_road() {
+        let mut plan = home_plan();
+        plan.frame = Frame::new(0.0, 0.0, 1);
+        plan.specs.clear();
+        plan.roads.truncate(1);
+        let road = &mut plan.roads[0];
+        road.alignment =
+            dc_world::alignment::Alignment::from_plan(&[[-20.0, 34.0], [-10.0, 34.0]], 18.0)
+                .unwrap();
+        road.half_width = 1.0;
+
+        let content = ContentStream::new(&plan);
+        // The rotated asphalt ends at x=35, while the pavers reach x=36.39.
+        let keys = [TileKey { i: 0, j: 0 }, TileKey { i: 1, j: 0 }];
+        assert_eq!(content.select(keys[1..].iter().copied(), 1).roads, [0]);
+        assert_eq!(content.select(keys.into_iter(), 1).roads, [0]);
+        assert!(content
+            .select([TileKey { i: 2, j: 0 }].into_iter(), 1)
             .roads
             .is_empty());
     }

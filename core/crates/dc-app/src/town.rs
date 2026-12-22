@@ -119,6 +119,13 @@ impl CountyStream {
         &self.colliders
     }
 
+    pub(crate) fn sidewalk_height_at(&self, position: dc_math::Vec3) -> Option<f32> {
+        self.loaded
+            .iter()
+            .filter_map(|town| town.content.sidewalk_height_at(position))
+            .reduce(f32::max)
+    }
+
     /// World-space AABB reflection proxies for the nearest buildings to
     /// `focus`, capped to the BVH's 256-box limit.
     pub(crate) fn ray_boxes(&self, focus: dc_math::Vec3, max: usize) -> Vec<dc_render::RayBox> {

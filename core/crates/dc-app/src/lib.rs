@@ -4,6 +4,7 @@
 
 mod camera;
 mod content;
+mod sidewalk;
 mod stream;
 mod town;
 pub mod walk;
@@ -55,7 +56,7 @@ impl FrameState {
         let (focus, eye, view, walking) = {
             let mut camera = self.camera.borrow_mut();
             let camera_dt = dt.clamp(0.0, 0.1);
-            camera.update(camera_dt, &self.terrain, self.towns.colliders());
+            camera.update(camera_dt, &self.terrain, &self.towns);
             let eye = camera.eye();
             (camera.focus(), eye, camera.view(eye), camera.is_walking())
         };

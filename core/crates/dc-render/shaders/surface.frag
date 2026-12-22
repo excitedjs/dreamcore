@@ -3,6 +3,7 @@ in vec3 vColor;
 in vec3 vWorld;
 in vec3 vSunClip;
 in float vWater;
+flat in int vPaver;
 uniform vec3 uLightDir;
 uniform float uSunIntensity;
 uniform vec3 uCamPos;
@@ -48,11 +49,14 @@ void main() {
   float pixel = max(length(dx), length(dy));
   vec3 normalChange = max(abs(dFdx(face)) / max(length(dx), 0.001), abs(dFdy(face)) / max(length(dy), 0.001));
   bool flatWall = abs(face.y) < 0.37 && dot(normalChange, normalChange) < 0.25;
-  bool masonry = flatWall && isMasonry(vColor);
+  bool masonry = vPaver == 0 && flatWall && isMasonry(vColor);
   int material = -1;
   SurfaceDetail detail = SurfaceDetail(vColor, 0.0, 0.91, 0.0);
   if (water == 0.0) {
-    if (isRoad(vColor, face)) {
+    if (vPaver != 0) {
+      material = PAVERS;
+      detail = paverDetail(vColor, vWorld.xz, pixel, materialReady(PAVERS));
+    } else if (isRoad(vColor, face)) {
       material = ASPHALT;
       detail = asphaltDetail(vColor, vWorld.xz, pixel, materialReady(ASPHALT));
     } else if ((materialReady(GRASS) || materialReady(DIRT)) && isMappedGround(vColor, face)) {
