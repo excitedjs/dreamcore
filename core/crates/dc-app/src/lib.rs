@@ -9,14 +9,14 @@ use std::cell::RefCell;
 use std::rc::Rc;
 
 use dc_geo::{Mesh, Vertex};
-use dc_math::{hash2, Mat4, Vec3};
+use dc_math::{Mat4, Vec3};
 use dc_render::{MeshGpu, Renderer};
 use dc_world::alignment::{Alignment, GradeLimit};
 use dc_world::limits::{from_q, to_q};
 use dc_world::roads::{RoadRibbon, RibbonOptions};
 use dc_world::seed::Seed;
 use dc_world::survey::Survey;
-use dc_world::terrain::{sample_at, TerrainSample};
+use dc_world::tile::{compile_terrain_tile, TileKey};
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::HtmlCanvasElement;
@@ -35,37 +35,6 @@ struct FrameState {
 #[wasm_bindgen]
 pub fn engine_name() -> String {
     "dreamcore-rust".to_string()
-}
-
-/// Sample the survey field at a display-space point by inverse-mapping through
-/// the county frame. Returns the survey sample (metres).
-fn sample_display(survey: &Survey, frame: &dc_world::frame::Frame, dx: f64, dz: f64) -> TerrainSample {
-    let (uq, vq) = frame.point_to_survey(to_q(dx), to_q(dz));
-    sample_at(from_q(uq), from_q(vq), survey)
-}
-
-fn terrain_color(s: &TerrainSample, x: f32, z: f32) -> [f32; 3] {
-    if s.water_surface.is_some() {
-        // River / lake water.
-        return [0.16, 0.34, 0.50];
-    }
-    let h = s.elevation as f32;
-    let t = ((h - 3.0) / 48.0).clamp(0.0, 1.0);
-    let grass = [0.235, 0.365, 0.195];
-    let dry = [0.46, 0.43, 0.29];
-    let rock = [0.44, 0.43, 0.41];
-    let mut c = [
-        grass[0] + (dry[0] - grass[0]) * t,
-        grass[1] + (dry[1] - grass[1]) * t,
-        grass[2] + (dry[2] - grass[2]) * t,
-    ];
-    let rock_t = ((h - 34.0) / 60.0).clamp(0.0, 1.0);
-    c[0] += (rock[0] - c[0]) * rock_t;
-    c[1] += (rock[1] - c[1]) * rock_t;
-    c[2] += (rock[2] - c[2]) * rock_t;
-    // Fine deterministic tonal variation.
-    let v = 0.92 + 0.16 * hash2((x * 0.35) as i32, (z * 0.35) as i32, 0x51ee);
-    [c[0] * v, c[1] * v, c[2] * v]
 }
 
 /// Append one terrain-fitted survey ribbon to the display mesh.
@@ -122,6 +91,38 @@ fn append_mesh(mesh: &mut Mesh, other: &Mesh) {
     let base = mesh.vertex_count() as u32;
     mesh.vertices.extend(other.vertices.iter().copied());
     mesh.indices.extend(other.indices.iter().map(|i| base + i));
+}
+
+/// Rotate/translate a survey-space mesh into the county display frame.
+fn transform_survey_mesh_to_display(m: &mut Mesh, frame: &dc_world::frame::Frame) {
+    for v in &mut m.vertices {
+        let (xq, zq) = frame.point_to_display(to_q(v.pos[0] as f64), to_q(v.pos[2] as f64));
+        v.pos[0] = from_q(xq) as f32;
+        v.pos[2] = from_q(zq) as f32;
+        let (nxq, nzq) = frame.vec_to_display(to_q(v.normal[0] as f64), to_q(v.normal[2] as f64));
+        let n = Vec3::new(from_q(nxq) as f32, v.normal[1], from_q(nzq) as f32).normalize();
+        v.normal = n.to_array();
+    }
+}
+
+/// Compile a radius (in tiles) ring of terrain tiles around the county seat's
+/// tile and merge them in display space.
+fn append_tile_terrain(
+    mesh: &mut Mesh,
+    survey: &Survey,
+    frame: &dc_world::frame::Frame,
+    seat: dc_world::survey::SurveyPoint,
+) {
+    const RADIUS: i32 = 7; // 15x15 tiles = 540 m
+    let center_i = (seat.x / dc_world::limits::TILE_SIZE).floor() as i32;
+    let center_j = (seat.z / dc_world::limits::TILE_SIZE).floor() as i32;
+    for j in center_j - RADIUS..=center_j + RADIUS {
+        for i in center_i - RADIUS..=center_i + RADIUS {
+            let mut packet = compile_terrain_tile(survey, TileKey { i, j });
+            transform_survey_mesh_to_display(&mut packet.mesh, frame);
+            append_mesh(mesh, &packet.mesh);
+        }
+    }
 }
 
 /// Build the central road grid around the county seat and append ribbons.
@@ -182,51 +183,8 @@ fn build_world(seed_u32: u32) -> (Mesh, f32, usize, usize, usize, usize, usize) 
 
     let mut mesh = Mesh::new();
 
-    // --- Framed terrain heightfield -----------------------------------------
-    const HALF: f32 = 250.0;
-    const SEG: u32 = 200;
-    let row = SEG + 1;
-    let step = (HALF * 2.0) / SEG as f32;
-
-    // Precompute rendered heights (water uses its surface stage).
-    let mut heights = vec![0.0f32; (row * row) as usize];
-    let mut samples = Vec::with_capacity((row * row) as usize);
-    for iz in 0..row {
-        for ix in 0..row {
-            let dx = -HALF + ix as f32 * step;
-            let dz = -HALF + iz as f32 * step;
-            let s = sample_display(&survey, &frame, dx as f64, dz as f64);
-            let y = s.water_surface.unwrap_or(s.elevation) as f32;
-            heights[(iz * row + ix) as usize] = y;
-            samples.push((s, dx, dz, y));
-        }
-    }
-
-    for iz in 0..row {
-        for ix in 0..row {
-            let i = iz * row + ix;
-            let (s, dx, dz, y) = samples[i as usize];
-            // Central-difference normal in display space.
-            let hl = heights[(iz * row + ix.saturating_sub(1)) as usize];
-            let hr = heights[(iz * row + (ix + 1).min(SEG)) as usize];
-            let hd = heights[(iz.saturating_sub(1) * row + ix) as usize];
-            let hu = heights[((iz + 1).min(SEG) * row + ix) as usize];
-            let dhdx = (hr - hl) / (2.0 * step);
-            let dhdz = (hu - hd) / (2.0 * step);
-            let n = Vec3::new(-dhdx, 1.0, -dhdz).normalize();
-            let color = terrain_color(&s, dx, dz);
-            mesh.vertices.push(Vertex::new(Vec3::new(dx, y, dz), n, color));
-        }
-    }
-    for iz in 0..SEG {
-        for ix in 0..SEG {
-            let a = iz * row + ix;
-            let b = a + 1;
-            let c = a + row;
-            let d = c + 1;
-            mesh.indices.extend_from_slice(&[a, c, b, b, c, d]);
-        }
-    }
+    // --- Terrain from compiled 36 m tiles (shared-edge seamless) -------------
+    append_tile_terrain(&mut mesh, &survey, &frame, county.seat);
     let terrain_verts = mesh.vertex_count();
     let terrain_indices = mesh.index_count();
 
