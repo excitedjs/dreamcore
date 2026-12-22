@@ -252,6 +252,21 @@ fn build_town(
     (mesh, plan.roads.len(), buildings, trees)
 }
 
+/// Parse `?county=i,j` from the page URL (defaults to county (0,0)).
+fn read_county_param(window: &web_sys::Window) -> (i64, i64) {
+    let Ok(search) = window.location().search() else { return (0, 0) };
+    for pair in search.trim_start_matches('?').split('&') {
+        let Some(value) = pair.strip_prefix("county=") else { continue };
+        let mut parts = value.split(',');
+        let col = parts.next().and_then(|s| s.parse::<i64>().ok());
+        let row = parts.next().and_then(|s| s.parse::<i64>().ok());
+        if let (Some(c), Some(r)) = (col, row) {
+            return (c, r);
+        }
+    }
+    (0, 0)
+}
+
 /// Boot the Rust engine onto the given canvas and start the render loop.
 #[wasm_bindgen]
 pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue> {
@@ -266,7 +281,8 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     let seed_u32 = seed.unwrap_or(20261221) as u32;
     let survey = Survey::new(Seed::world(seed_u32));
-    let county = survey.county(0, 0);
+    let (county_col, county_row) = read_county_param(&window);
+    let county = survey.county(county_col, county_row);
     let target_y = county.seat_elevation as f32;
     let (town_mesh, roads, buildings, trees) = build_town(seed_u32, &survey, &county);
 
@@ -278,7 +294,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] survey seed={seed_u32} tile=({}, {}) tiles={} roads={roads} buildings={buildings} trees={trees} town_verts={} town_idx={} target_y={target_y:.2} canvas={}x{}",
+            "[dreamcore-rust] seed={seed_u32} county=({county_col},{county_row}) tile=({}, {}) tiles={} roads={roads} buildings={buildings} trees={trees} town_verts={} town_idx={} target_y={target_y:.2} canvas={}x{}",
             center.i, center.j, terrain.loaded_tiles(), town_mesh.vertex_count(), town_mesh.index_count(), canvas.width(), canvas.height()
         )
         .into(),
