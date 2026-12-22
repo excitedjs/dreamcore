@@ -5,7 +5,9 @@ use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation};
 use crate::{
     atmosphere::{Atmosphere, SkyUniforms},
     program::Program,
+    raytree::{Bvh, RayBox},
     sao::{DepthProjection, DepthUniforms},
+    scene_ray::{RayScene, RAY_SCENE_UNIT},
     shaders,
     target::RenderTarget,
 };
@@ -20,6 +22,9 @@ pub(crate) struct Ssr {
     camera_vp: WebGlUniformLocation,
     eye: WebGlUniformLocation,
     sky: SkyUniforms,
+    ray_scene: RefCell<Option<RayScene>>,
+    ray_tree: WebGlUniformLocation,
+    ray_nodes: WebGlUniformLocation,
 }
 
 impl Ssr {
@@ -42,8 +47,22 @@ impl Ssr {
             camera_vp: program.uniform("uCameraVP")?,
             eye: program.uniform("uEye")?,
             sky: SkyUniforms::new(&program)?,
+            ray_scene: RefCell::new(None),
+            ray_tree: program.uniform("uRayTree")?,
+            ray_nodes: program.uniform("uRayNodeCount")?,
             program,
         })
+    }
+
+    pub(crate) fn set_ray_scene(&self, gl: &Gl, boxes: &[RayBox]) -> Result<(), JsValue> {
+        let replacement = if boxes.is_empty() {
+            None
+        } else {
+            let tree = Bvh::build(boxes).map_err(|err| JsValue::from_str(&err.to_string()))?;
+            Some(RayScene::upload(gl, tree.pack())?)
+        };
+        self.ray_scene.replace(replacement);
+        Ok(())
     }
 
     pub(crate) fn bind_for_draw(
@@ -61,6 +80,16 @@ impl Ssr {
         gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, scene.color());
         gl.uniform1i(Some(&self.scene), 0);
+        if let Some(ray_scene) = self.ray_scene.borrow().as_ref() {
+            gl.active_texture(Gl::TEXTURE0 + RAY_SCENE_UNIT as u32);
+            gl.bind_texture(Gl::TEXTURE_2D, Some(&ray_scene.texture));
+            gl.uniform1i(Some(&self.ray_tree), RAY_SCENE_UNIT);
+            gl.uniform1i(Some(&self.ray_nodes), ray_scene.nodes);
+        } else {
+            // A complete sampler even on an empty scene. The node count skips all reads.
+            gl.uniform1i(Some(&self.ray_tree), 0);
+            gl.uniform1i(Some(&self.ray_nodes), 0);
+        }
         self.depth.bind(gl, scene.depth(), camera);
         gl.uniform_matrix4fv_with_f32_array(
             Some(&self.camera_vp),
@@ -71,3 +100,4 @@ impl Ssr {
         self.sky.bind(gl, atmosphere, sun);
     }
 }
+use std::cell::RefCell;

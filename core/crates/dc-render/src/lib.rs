@@ -4,13 +4,16 @@ mod atmosphere;
 mod mesh;
 mod pipeline;
 mod program;
+pub mod raytree;
 mod sao;
+mod scene_ray;
 pub mod shaders;
 mod shadow;
 mod ssr;
 mod target;
 
 pub use mesh::MeshGpu;
+pub use raytree::RayBox;
 
 use dc_geo::Mesh;
 use dc_math::{Mat4, Vec3};
@@ -67,6 +70,12 @@ impl Renderer {
     /// Set elapsed animation time in seconds before drawing. Defaults to zero.
     pub fn set_time(&self, seconds: f32) {
         self.pipeline.set_time(seconds);
+    }
+
+    /// Replace the reflection proxies in mesh world space. Pass an empty slice
+    /// to clear them. Failed validation or upload keeps the current scene.
+    pub fn set_ray_scene(&self, boxes: &[RayBox]) -> Result<(), JsValue> {
+        self.pipeline.set_ray_scene(boxes)
     }
 
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {

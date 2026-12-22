@@ -8,11 +8,12 @@ use crate::{
     atmosphere::{Atmosphere, SkyUniforms},
     program::Program,
     sao::{DepthProjection, DepthUniforms, Sao, SCENE_DEPTH_UNIT},
+    scene_ray::RAY_SCENE_UNIT,
     shaders,
     shadow::{self, SunShadow},
     ssr::Ssr,
     target::RenderTarget,
-    MeshGpu,
+    MeshGpu, RayBox,
 };
 
 const LIGHT_DIRECTION: [f32; 3] = [0.45, 0.82, 0.36];
@@ -200,6 +201,10 @@ impl Pipeline {
         self.time.set(rain_phase(seconds));
     }
 
+    pub(crate) fn set_ray_scene(&self, boxes: &[RayBox]) -> Result<(), JsValue> {
+        self.ssr.set_ray_scene(&self.gl, boxes)
+    }
+
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         if self.scene.size() != (width, height) {
             let scene = RenderTarget::new(&self.gl, width, height)?;
@@ -336,9 +341,10 @@ impl Pipeline {
         self.ssr
             .bind_for_draw(gl, &self.scene, camera, eye, sun, atmosphere);
         self.draw_fullscreen();
-        gl.bind_texture(Gl::TEXTURE_2D, None);
-        gl.active_texture(Gl::TEXTURE0);
-        gl.bind_texture(Gl::TEXTURE_2D, None);
+        for unit in [SCENE_DEPTH_UNIT, RAY_SCENE_UNIT, 0] {
+            gl.active_texture(Gl::TEXTURE0 + unit as u32);
+            gl.bind_texture(Gl::TEXTURE_2D, None);
+        }
     }
 
     fn present(

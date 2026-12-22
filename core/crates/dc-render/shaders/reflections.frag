@@ -82,8 +82,17 @@ void main() {
   vec2 ripples = vec2(sin(dot(xz, vec2(1.48, 0.86))), sin(dot(xz, vec2(-0.79, 1.18))));
   vec3 normal = normalize(vec3(0.016 * ripples.x, 1.0, 0.016 * ripples.y));
   vec3 ray = reflect(incident, normal);
-  vec4 hit = traceReflection(surface + vec3(0.0, 0.12, 0.0), ray, size);
-  vec3 reflected = mix(skyColor(ray), hit.rgb, hit.a);
+  vec3 origin = surface + vec3(0.0, 0.12, 0.0);
+  vec4 hit = traceReflection(origin, ray, size);
+  vec3 fallback = skyColor(ray);
+  if (uRayNodeCount > 0 && hit.a < 1.0) {
+    SceneRayHit sceneHit = raytrace_scene(origin + uEye, ray);
+    if (sceneHit.boxId >= 0) {
+      float visibility = 1.0 - smoothstep(0.72 * SCENE_RAY_DISTANCE, SCENE_RAY_DISTANCE, sceneHit.t);
+      fallback = mix(fallback, shadeSceneRay(sceneHit), visibility);
+    }
+  }
+  vec3 reflected = mix(fallback, hit.rgb, hit.a);
   float cosTheta = clamp(dot(-incident, normal), 0.0, 1.0);
   float fresnel = 0.075 + 0.85 * pow(1.0 - cosTheta, 5.0);
   outColor = vec4(reflected, fresnel);
