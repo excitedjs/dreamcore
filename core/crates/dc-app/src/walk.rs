@@ -41,6 +41,17 @@ impl Obb {
         )
     }
 
+    /// Axis-aligned bounding box of the rotated footprint (conservative).
+    pub(crate) fn aabb(&self) -> (Vec3, Vec3) {
+        let hx = self.half_extents.x;
+        let hy = self.half_extents.y;
+        let hz = self.half_extents.z;
+        let ex = self.cos_yaw.abs() * hx + self.sin_yaw.abs() * hz;
+        let ez = self.sin_yaw.abs() * hx + self.cos_yaw.abs() * hz;
+        let half = Vec3::new(ex, hy, ez);
+        (self.center - half, self.center + half)
+    }
+
     fn local_xz(&self, position: Vec3) -> Vec2 {
         let offset = position - self.center;
         Vec2::new(

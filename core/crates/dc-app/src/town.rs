@@ -119,6 +119,23 @@ impl CountyStream {
         &self.colliders
     }
 
+    /// World-space AABB reflection proxies for the nearest buildings to
+    /// `focus`, capped to the BVH's 256-box limit.
+    pub(crate) fn ray_boxes(&self, focus: dc_math::Vec3, max: usize) -> Vec<dc_render::RayBox> {
+        let mut boxes: Vec<(f32, dc_render::RayBox)> = self
+            .loaded
+            .iter()
+            .flat_map(|town| town.buildings.iter().map(|obb| {
+                let (min, max) = obb.aabb();
+                let center = (min + max) * 0.5;
+                let dist = (center.x - focus.x).hypot(center.z - focus.z);
+                (dist, dc_render::RayBox { min, max })
+            }))
+            .collect();
+        boxes.sort_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+        boxes.into_iter().take(max).map(|(_, rb)| rb).collect()
+    }
+
     pub(crate) fn content_counts(&self) -> (usize, usize) {
         self.loaded.iter().fold((0, 0), |(roads, buildings), town| {
             let (town_roads, town_buildings) = town.content.counts();

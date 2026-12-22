@@ -34,6 +34,7 @@ struct FrameState {
     atmo: dc_sim::Atmosphere,
     clock_el: Option<web_sys::Element>,
     hud_accum: f32,
+    ray_accum: f32,
 }
 
 impl FrameState {
@@ -101,6 +102,17 @@ impl FrameState {
             w.mist as f32,
             w.wet as f32,
         );
+
+        // Feed the BVH reflection proxies (nearest building boxes) a few times
+        // per second; the set only changes when the cached county set moves.
+        self.ray_accum += dt;
+        if self.ray_accum >= 0.5 {
+            self.ray_accum = 0.0;
+            let boxes = self.towns.ray_boxes(focus, 256);
+            if let Err(error) = self.renderer.set_ray_scene(&boxes) {
+                web_sys::console::warn_1(&error);
+            }
+        }
 
         let (width, height) = self.renderer.size();
         let aspect = width as f32 / (height as f32).max(1.0);
@@ -201,6 +213,7 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
         atmo,
         clock_el,
         hud_accum: 0.25,
+        ray_accum: 1.0,
     };
     let raf: Rc<RefCell<Option<Closure<dyn FnMut(f64)>>>> = Rc::new(RefCell::new(None));
 
