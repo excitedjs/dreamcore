@@ -75,7 +75,7 @@ pub(crate) fn tile_at(focus: Vec3) -> TileKey {
     }
 }
 
-fn ring_keys(center: TileKey, radius: i32) -> impl Iterator<Item = TileKey> {
+pub(crate) fn ring_keys(center: TileKey, radius: i32) -> impl Iterator<Item = TileKey> {
     (center.j - radius..=center.j + radius)
         .flat_map(move |j| (center.i - radius..=center.i + radius).map(move |i| TileKey { i, j }))
 }

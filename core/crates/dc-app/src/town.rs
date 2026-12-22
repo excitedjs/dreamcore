@@ -1,15 +1,13 @@
-use dc_geo::{Mesh, Vertex};
-use dc_math::Vec3;
+use dc_geo::Mesh;
 use dc_render::{MeshGpu, Renderer};
 use dc_world::county::CountyPlan;
 use dc_world::frame::Frame;
 use dc_world::limits::{from_q, to_q, COUNTY_PITCH, TILE_SIZE};
-use dc_world::roads::{RibbonOptions, RoadRibbon};
 use dc_world::survey::Survey;
 use dc_world::tile::TileKey;
 use wasm_bindgen::JsValue;
 
-use crate::append_mesh;
+use crate::content::ContentStream;
 use crate::stream::RADIUS;
 
 type CountyAddress = (i64, i64);
@@ -26,7 +24,8 @@ pub(crate) struct CountyStream {
 
 struct CachedTown {
     plan: CountyPlan,
-    mesh: MeshGpu,
+    trees: MeshGpu,
+    content: ContentStream,
 }
 
 impl CountyStream {
@@ -62,20 +61,41 @@ impl CountyStream {
                 continue;
             }
             let plan = CountyPlan::build(u64::from(self.seed), survey, column, row);
-            let (mesh, trees) = build_town(self.seed, survey, &plan);
+            let (mesh, trees) = build_trees(self.seed, survey, &plan);
             let gpu = renderer.upload_mesh(&mesh)?;
+            let content = ContentStream::new(&plan);
             web_sys::console::log_1(&format!(
-                "[dreamcore-rust] town county=({column},{row}) roads={} buildings={} trees={trees} town_verts={} town_idx={}",
-                plan.roads.len(), plan.specs.len(), mesh.vertex_count(), mesh.index_count()
+                "[dreamcore-rust] town county=({column},{row}) planned_roads={} planned_buildings={} trees={trees} tree_verts={}",
+                plan.roads.len(), plan.specs.len(), mesh.vertex_count()
             ).into());
-            self.loaded.push(CachedTown { plan, mesh: gpu });
+            self.loaded.push(CachedTown {
+                plan,
+                trees: gpu,
+                content,
+            });
+        }
+        for town in &mut self.loaded {
+            town.content.ensure(tile, &town.plan, survey, renderer)?;
         }
         self.checked_tile = Some(tile);
         Ok(())
     }
 
-    pub(crate) fn meshes(&self) -> impl ExactSizeIterator<Item = &MeshGpu> {
-        self.loaded.iter().map(|town| &town.mesh)
+    pub(crate) fn meshes(&self) -> impl Iterator<Item = &MeshGpu> {
+        self.loaded
+            .iter()
+            .flat_map(|town| std::iter::once(&town.trees).chain(town.content.mesh()))
+    }
+
+    pub(crate) fn county_count(&self) -> usize {
+        self.loaded.len()
+    }
+
+    pub(crate) fn content_counts(&self) -> (usize, usize) {
+        self.loaded.iter().fold((0, 0), |(roads, buildings), town| {
+            let (town_roads, town_buildings) = town.content.counts();
+            (roads + town_roads, buildings + town_buildings)
+        })
     }
 }
 
@@ -115,92 +135,14 @@ fn nearby_counties(survey: &Survey, tile: TileKey) -> Vec<CountyAddress> {
 }
 
 /// Rotate about the county seat while keeping the result in global space.
-fn county_point(frame: &Frame, x: f64, z: f64) -> (f64, f64) {
+pub(crate) fn county_point(frame: &Frame, x: f64, z: f64) -> (f64, f64) {
     let (x, z) = frame.point_to_display(to_q(x), to_q(z));
     (from_q(frame.u0_q + x), from_q(frame.v0_q + z))
 }
 
-/// Append one terrain-fitted survey ribbon to the global mesh.
-fn append_ribbon(
-    mesh: &mut Mesh,
-    ribbon: &RoadRibbon,
-    frame: &Frame,
-    color: [f32; 3],
-    extra_lift: f32,
-) {
-    let base = mesh.vertex_count() as u32;
-    let n = ribbon.vertices.len();
-
-    let mut display = Vec::with_capacity(n);
-    for v in &ribbon.vertices {
-        let (x, z) = county_point(frame, v[0], v[2]);
-        display.push(Vec3::new(x as f32, v[1] as f32 + extra_lift, z as f32));
-    }
-
-    // Accumulate smooth face normals in display space.
-    let mut normals = vec![Vec3::ZERO; n];
-    for tri in ribbon.indices.chunks(3) {
-        if tri.len() != 3 {
-            continue;
-        }
-        let a = display[tri[0] as usize];
-        let b = display[tri[1] as usize];
-        let c = display[tri[2] as usize];
-        let mut face = (b - a).cross(c - a);
-        if face.y < 0.0 {
-            face = -face;
-        }
-        for &idx in tri {
-            normals[idx as usize] += face;
-        }
-    }
-    for (i, p) in display.into_iter().enumerate() {
-        let nrm = normals[i];
-        let nrm = if nrm.length_squared() > 1e-12 {
-            nrm.normalize()
-        } else {
-            Vec3::Y
-        };
-        mesh.vertices.push(Vertex::new(p, nrm, color));
-    }
-    for idx in &ribbon.indices {
-        mesh.indices.push(base + idx);
-    }
-}
-
-/// Build a county's town mesh in the shared global survey axes.
-fn build_town(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> (Mesh, usize) {
+/// The cached county-wide street-tree mesh in the global survey axes.
+fn build_trees(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> (Mesh, usize) {
     let frame = plan.frame;
-    let mut mesh = Mesh::new();
-
-    // --- Road ribbons fitted to the survey terrain --------------------------
-    for road in &plan.roads {
-        let options = RibbonOptions {
-            half_width: road.half_width,
-            spacing: 2.5,
-            crossfall: 0.02,
-            grade_limit: road.grade_limit,
-        };
-        if let Ok(ribbon) = RoadRibbon::from_survey(&road.alignment, options, survey) {
-            let color = if road.half_width > 4.0 {
-                [0.235, 0.235, 0.245]
-            } else {
-                [0.285, 0.285, 0.295]
-            };
-            append_ribbon(&mut mesh, &ribbon, &frame, color, road.extra_lift);
-        }
-    }
-
-    // --- Frontage building shells (frame-mapped, yaw corrected) --------------
-    let mut specs = plan.specs.clone();
-    let turn = frame.turn as f64 * std::f64::consts::FRAC_PI_2;
-    for spec in &mut specs {
-        (spec.center[0], spec.center[2]) = county_point(&frame, spec.center[0], spec.center[2]);
-        spec.rotation_y += turn;
-    }
-    let town = dc_world::programs::build_town_mesh(&specs);
-    append_mesh(&mut mesh, &town);
-
     // --- Street trees along the same road alignments -------------------------
     let mut polylines: Vec<Vec<[f64; 2]>> = Vec::with_capacity(plan.roads.len());
     for road in &plan.roads {
@@ -238,11 +180,7 @@ fn build_town(seed_u32: u32, survey: &Survey, plan: &CountyPlan) -> (Mesh, usize
             height: t.height,
         });
     }
-    let forest = dc_ecology::build_forest(&mapped_trees);
-    append_mesh(&mut mesh, &forest);
-    let trees = mapped_trees.len();
-
-    (mesh, trees)
+    (dc_ecology::build_forest(&mapped_trees), mapped_trees.len())
 }
 
 #[cfg(test)]

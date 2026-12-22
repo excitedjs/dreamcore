@@ -1,0 +1,363 @@
+use std::collections::HashMap;
+
+use dc_geo::{Mesh, Vertex};
+use dc_math::Vec3;
+use dc_render::{MeshGpu, Renderer};
+use dc_world::county::{CountyPlan, PlannedRoad};
+use dc_world::frame::Frame;
+use dc_world::limits::TILE_SIZE;
+use dc_world::programs::build_town_mesh;
+use dc_world::roads::{RibbonOptions, RoadRibbon};
+use dc_world::survey::Survey;
+use dc_world::tile::{TileBounds, TileKey};
+use dc_world::zoning::BuildingSpec;
+use wasm_bindgen::JsValue;
+
+use crate::append_mesh;
+use crate::stream::{ring_keys, RADIUS};
+use crate::town::county_point;
+
+const ROAD_SPACING: f64 = 2.5;
+
+#[derive(Default)]
+struct TileContent {
+    buildings: Vec<BuildingSpec>,
+    roads: Vec<usize>,
+}
+
+/// Index a county's visible content by global tile. Keep one combined GPU
+/// mesh for the current selection and release it when the selection is empty.
+pub(crate) struct ContentStream {
+    tiles: HashMap<TileKey, TileContent>,
+    visible: VisibleContent,
+    mesh: Option<MeshGpu>,
+    drawn_roads: usize,
+}
+
+#[derive(Default, PartialEq, Eq)]
+struct VisibleContent {
+    building_tiles: Vec<TileKey>,
+    roads: Vec<usize>,
+}
+
+impl ContentStream {
+    pub(crate) fn new(plan: &CountyPlan) -> Self {
+        Self {
+            tiles: index_tiles(plan),
+            visible: VisibleContent::default(),
+            mesh: None,
+            drawn_roads: 0,
+        }
+    }
+
+    pub(crate) fn ensure(
+        &mut self,
+        center: TileKey,
+        plan: &CountyPlan,
+        survey: &Survey,
+        renderer: &Renderer,
+    ) -> Result<(), JsValue> {
+        let visible = self.select(ring_keys(center, RADIUS), plan.roads.len());
+        if visible == self.visible {
+            return Ok(());
+        }
+
+        let mut mesh = Mesh::new();
+        let mut drawn_roads = 0;
+        for &index in &visible.roads {
+            let road = &plan.roads[index];
+            let options = RibbonOptions {
+                half_width: road.half_width,
+                spacing: ROAD_SPACING,
+                crossfall: 0.02,
+                grade_limit: road.grade_limit,
+            };
+            if let Ok(ribbon) = RoadRibbon::from_survey(&road.alignment, options, survey) {
+                let color = if road.half_width > 4.0 {
+                    [0.235, 0.235, 0.245]
+                } else {
+                    [0.285, 0.285, 0.295]
+                };
+                append_ribbon(&mut mesh, &ribbon, &plan.frame, color, road.extra_lift);
+                drawn_roads += 1;
+            }
+        }
+        for key in &visible.building_tiles {
+            append_mesh(&mut mesh, &build_town_mesh(&self.tiles[key].buildings));
+        }
+
+        if mesh.indices.is_empty() {
+            self.mesh = None;
+        } else if let Some(gpu) = &mut self.mesh {
+            gpu.replace(&mesh)?;
+        } else {
+            self.mesh = Some(renderer.upload_mesh(&mesh)?);
+        }
+        self.visible = visible;
+        self.drawn_roads = drawn_roads;
+        Ok(())
+    }
+
+    fn select(&self, keys: impl Iterator<Item = TileKey>, road_count: usize) -> VisibleContent {
+        let mut building_tiles = Vec::new();
+        let mut referenced_roads = vec![false; road_count];
+        for key in keys {
+            if let Some(tile) = self.tiles.get(&key) {
+                if !tile.buildings.is_empty() {
+                    building_tiles.push(key);
+                }
+                for &road in &tile.roads {
+                    referenced_roads[road] = true;
+                }
+            }
+        }
+        let roads = referenced_roads
+            .into_iter()
+            .enumerate()
+            .filter_map(|(index, referenced)| referenced.then_some(index))
+            .collect();
+        VisibleContent {
+            building_tiles,
+            roads,
+        }
+    }
+
+    pub(crate) fn mesh(&self) -> Option<&MeshGpu> {
+        self.mesh.as_ref()
+    }
+
+    pub(crate) fn counts(&self) -> (usize, usize) {
+        let buildings = self
+            .visible
+            .building_tiles
+            .iter()
+            .map(|key| self.tiles[key].buildings.len())
+            .sum();
+        (self.drawn_roads, buildings)
+    }
+}
+
+fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
+    let mut tiles = HashMap::<TileKey, TileContent>::new();
+    let mut source_tiles: Vec<_> = plan.content_tiles().into_iter().collect();
+    source_tiles.sort_by_key(|key| (key.j, key.i));
+    let road_bounds: Vec<_> = plan
+        .roads
+        .iter()
+        .map(|road| ribbon_bounds(&plan.frame, road))
+        .collect();
+    let turn = plan.frame.turn as f64 * std::f64::consts::FRAC_PI_2;
+
+    for source in source_tiles {
+        for spec in plan.specs_in_tile(source) {
+            let mut spec = *spec;
+            let (x, z) = county_point(&plan.frame, spec.center[0], spec.center[2]);
+            spec.center[0] = x;
+            spec.center[2] = z;
+            spec.rotation_y += turn;
+            // The rotated source lattice can straddle global tile edges. Assign
+            // each transformed center to exactly one global tile.
+            let key = TileKey {
+                i: (x / TILE_SIZE).floor() as i32,
+                j: (z / TILE_SIZE).floor() as i32,
+            };
+            tiles.entry(key).or_default().buildings.push(spec);
+        }
+
+        let bounds = source.bounds();
+        let a = county_point(&plan.frame, bounds.min_x, bounds.min_z);
+        let b = county_point(&plan.frame, bounds.max_x, bounds.max_z);
+        for road in plan.roads_intersecting_tile(source) {
+            let index = plan
+                .roads
+                .iter()
+                .position(|candidate| std::ptr::eq(candidate, road))
+                .unwrap();
+            if let Some(road) = road_bounds[index] {
+                // Trim the rotated candidate tile to the actual ribbon extent.
+                let min_x = a.0.min(b.0).max(road.min_x);
+                let max_x = a.0.max(b.0).min(road.max_x);
+                let min_z = a.1.min(b.1).max(road.min_z);
+                let max_z = a.1.max(b.1).min(road.max_z);
+                if min_x <= max_x && min_z <= max_z {
+                    for j in touching_tiles(min_z, max_z) {
+                        for i in touching_tiles(min_x, max_x) {
+                            let roads = &mut tiles.entry(TileKey { i, j }).or_default().roads;
+                            if !roads.contains(&index) {
+                                roads.push(index);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    tiles
+}
+
+fn touching_tiles(min: f64, max: f64) -> std::ops::RangeInclusive<i32> {
+    // A ribbon touching an edge may be selected by either adjoining tile.
+    ((min / TILE_SIZE).ceil() - 1.0) as i32..=(max / TILE_SIZE).floor() as i32
+}
+
+fn ribbon_bounds(frame: &Frame, road: &PlannedRoad) -> Option<TileBounds> {
+    // Use the same surveyed rail positions as the ribbon sampler without
+    // building the ribbon mesh until the road becomes visible.
+    let mut points = road
+        .alignment
+        .sample(ROAD_SPACING)
+        .ok()?
+        .into_iter()
+        .flat_map(|pose| {
+            let [x, _, z] = pose.position;
+            let [nx, nz] = pose.normal;
+            [-road.half_width, road.half_width].map(|w| county_point(frame, x + nx * w, z + nz * w))
+        });
+    let (x, z) = points.next()?;
+    let first = TileBounds {
+        min_x: x,
+        max_x: x,
+        min_z: z,
+        max_z: z,
+    };
+    Some(points.fold(first, |mut bounds, (x, z)| {
+        bounds.min_x = bounds.min_x.min(x);
+        bounds.max_x = bounds.max_x.max(x);
+        bounds.min_z = bounds.min_z.min(z);
+        bounds.max_z = bounds.max_z.max(z);
+        bounds
+    }))
+}
+
+/// Append one terrain-fitted survey ribbon to the global mesh.
+fn append_ribbon(
+    mesh: &mut Mesh,
+    ribbon: &RoadRibbon,
+    frame: &Frame,
+    color: [f32; 3],
+    extra_lift: f32,
+) {
+    let base = mesh.vertex_count() as u32;
+    let n = ribbon.vertices.len();
+
+    let mut display = Vec::with_capacity(n);
+    for v in &ribbon.vertices {
+        let (x, z) = county_point(frame, v[0], v[2]);
+        display.push(Vec3::new(x as f32, v[1] as f32 + extra_lift, z as f32));
+    }
+
+    // Accumulate smooth face normals in display space.
+    let mut normals = vec![Vec3::ZERO; n];
+    for tri in ribbon.indices.chunks(3) {
+        if tri.len() != 3 {
+            continue;
+        }
+        let a = display[tri[0] as usize];
+        let b = display[tri[1] as usize];
+        let c = display[tri[2] as usize];
+        let mut face = (b - a).cross(c - a);
+        if face.y < 0.0 {
+            face = -face;
+        }
+        for &idx in tri {
+            normals[idx as usize] += face;
+        }
+    }
+    for (i, p) in display.into_iter().enumerate() {
+        let nrm = normals[i];
+        let nrm = if nrm.length_squared() > 1e-12 {
+            nrm.normalize()
+        } else {
+            Vec3::Y
+        };
+        mesh.vertices.push(Vertex::new(p, nrm, color));
+    }
+    for idx in &ribbon.indices {
+        mesh.indices.push(base + idx);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use dc_world::seed::Seed;
+
+    const APP_SEED: u32 = 20261221;
+
+    fn home_plan() -> CountyPlan {
+        let survey = Survey::new(Seed::world(APP_SEED));
+        CountyPlan::build(u64::from(APP_SEED), &survey, 0, 0)
+    }
+
+    #[test]
+    fn overlapping_tile_references_emit_each_road_identity_once() {
+        let mut plan = home_plan();
+        plan.roads.truncate(1);
+        plan.roads.push(plan.roads[0].clone());
+        plan.specs.clear();
+        let content = ContentStream::new(&plan);
+        let first = TileKey { i: 4, j: 6 };
+        let tiles: Vec<_> = content.tiles.keys().copied().collect();
+        assert!(tiles.len() > 1);
+        for &tile in &tiles {
+            assert_eq!(content.select(std::iter::once(tile), 2).roads, [0, 1]);
+        }
+        assert_eq!(content.select(ring_keys(first, RADIUS), 2).roads, [0, 1]);
+        assert!(content
+            .select(ring_keys(TileKey { i: -30, j: 6 }, RADIUS), 2)
+            .roads
+            .is_empty());
+    }
+
+    #[test]
+    fn transformed_buildings_partition_by_global_pad_center() {
+        let plan = home_plan();
+        let content = ContentStream::new(&plan);
+        assert_eq!(
+            content
+                .tiles
+                .values()
+                .map(|tile| tile.buildings.len())
+                .sum::<usize>(),
+            plan.specs.len()
+        );
+
+        for original in &plan.specs {
+            let (x, z) = county_point(&plan.frame, original.center[0], original.center[2]);
+            let center = [x, original.center[1], z];
+            let owner = TileKey {
+                i: (x / TILE_SIZE).floor() as i32,
+                j: (z / TILE_SIZE).floor() as i32,
+            };
+            assert_eq!(
+                content.tiles[&owner]
+                    .buildings
+                    .iter()
+                    .filter(|spec| spec.center == center)
+                    .count(),
+                1
+            );
+        }
+    }
+
+    #[test]
+    fn a_rotated_building_on_a_global_seam_has_one_owner() {
+        let mut plan = home_plan();
+        plan.frame = Frame::new(10.0, 20.0, 1);
+        plan.roads.clear();
+        plan.specs.truncate(1);
+        plan.specs[0].center = [-6.0, 8.0, 46.0];
+        let content = ContentStream::new(&plan);
+        assert_eq!(content.tiles.len(), 1);
+        let owner = TileKey { i: 1, j: 1 };
+        assert_eq!(content.tiles[&owner].buildings[0].center, [36.0, 8.0, 36.0]);
+        assert_eq!(
+            content.select(ring_keys(owner, 0), 0).building_tiles,
+            [owner]
+        );
+        assert!(content
+            .select(ring_keys(TileKey { i: 0, j: 1 }, 0), 0)
+            .building_tiles
+            .is_empty());
+    }
+}

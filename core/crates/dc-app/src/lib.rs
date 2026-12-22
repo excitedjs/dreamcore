@@ -3,6 +3,7 @@
 //! Terrain and nearby county towns stream in one global survey space.
 
 mod camera;
+mod content;
 mod stream;
 mod town;
 
@@ -55,9 +56,9 @@ impl FrameState {
         if let Err(error) = self.terrain.ensure(center) {
             web_sys::console::warn_1(&error);
         }
-        if let Err(error) = self
-            .towns
-            .ensure(self.terrain.survey(), center, &self.renderer)
+        if let Err(error) =
+            self.towns
+                .ensure(self.terrain.survey(), self.terrain.center(), &self.renderer)
         {
             web_sys::console::warn_1(&error);
         }
@@ -69,14 +70,14 @@ impl FrameState {
             if let Some(el) = &self.clock_el {
                 let (column, row) = county_at_tile(center);
                 let center = self.terrain.center();
+                let (roads, buildings) = self.towns.content_counts();
                 let text = format!(
-                    "{} · {} · county ({column}, {row}) · tile ({}, {}) · {} tiles · {} towns · focus ({:.0}, {:.0}) m",
+                    "{} · {} · county ({column}, {row}) · tile ({}, {}) · {} terrain · {roads} roads / {buildings} buildings · focus ({:.0}, {:.0}) m",
                     self.atmo.clock_text(),
                     self.atmo.weather().label(),
                     center.i,
                     center.j,
                     self.terrain.loaded_tiles(),
-                    self.towns.meshes().len(),
                     focus.x,
                     focus.z,
                 );
@@ -93,11 +94,11 @@ impl FrameState {
         let aspect = width as f32 / (height as f32).max(1.0);
         let view = Mat4::look_at_rh(eye, focus, Vec3::Y);
         let proj = Mat4::perspective_rh(48.0_f32.to_radians(), aspect, 0.5, 900.0);
-        let mut meshes = [self.terrain.mesh(); town::MAX_TOWNS + 1];
-        let towns = self.towns.meshes();
-        let mesh_count = 1 + towns.len();
-        for (slot, town) in meshes[1..].iter_mut().zip(towns) {
-            *slot = town;
+        let mut meshes = [self.terrain.mesh(); 2 * town::MAX_TOWNS + 1];
+        let mut mesh_count = 1;
+        for mesh in self.towns.meshes() {
+            meshes[mesh_count] = mesh;
+            mesh_count += 1;
         }
         self.renderer
             .draw_world(&meshes[..mesh_count], &(proj * view), eye, focus);
@@ -163,11 +164,12 @@ pub fn boot(canvas: HtmlCanvasElement, seed: Option<u64>) -> Result<(), JsValue>
     let mut towns = CountyStream::new(seed_u32);
     towns.ensure(terrain.survey(), center, &renderer)?;
     renderer.resize(canvas.width(), canvas.height());
+    let (roads, buildings) = towns.content_counts();
 
     web_sys::console::log_1(
         &format!(
-            "[dreamcore-rust] seed={seed_u32} county=({county_col},{county_row}) tile=({}, {}) tiles={} towns={} canvas={}x{}",
-            center.i, center.j, terrain.loaded_tiles(), towns.meshes().len(), canvas.width(), canvas.height()
+            "[dreamcore-rust] seed={seed_u32} county=({county_col},{county_row}) tile=({}, {}) tiles={} towns={} roads={roads} buildings={buildings} canvas={}x{}",
+            center.i, center.j, terrain.loaded_tiles(), towns.county_count(), canvas.width(), canvas.height()
         )
         .into(),
     );
