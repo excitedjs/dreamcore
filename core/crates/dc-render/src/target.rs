@@ -38,11 +38,20 @@ impl RenderTarget {
     }
 
     fn create(gl: &Gl, (width, height): (u32, u32), layout: Layout) -> Result<Self, JsValue> {
+        // Color attachments contain linear radiance. Floating-point storage maintains
+        // precision in shaded materials and headroom for the filmic shoulder.
+        let radiance_format = if matches!(layout, Layout::Scene | Layout::Reflection)
+            && gl.get_extension("EXT_color_buffer_float")?.is_some()
+        {
+            Gl::RGBA16F
+        } else {
+            Gl::RGBA8
+        };
         let (label, color_format, write_ambient, write_depth) = match layout {
-            Layout::Scene => ("scene target", Some(Gl::RGBA8), true, true),
+            Layout::Scene => ("scene target", Some(radiance_format), true, true),
             Layout::Shadow => ("sun shadow target", None, false, true),
             Layout::Occlusion => ("AO target", Some(Gl::R8), false, false),
-            Layout::Reflection => ("reflection target", Some(Gl::RGBA8), false, false),
+            Layout::Reflection => ("reflection target", Some(radiance_format), false, false),
         };
         let limit = gl
             .get_parameter(Gl::MAX_TEXTURE_SIZE)?
@@ -59,11 +68,23 @@ impl RenderTarget {
             .map(|format| Attachment::new(gl, label, "color", format, width, height))
             .transpose()?;
         let ambient = write_ambient
-            .then(|| Attachment::new(gl, label, "ambient", Gl::RGBA8, width, height))
+            .then(|| Attachment::new(gl, label, "ambient", radiance_format, width, height))
             .transpose()?;
         let depth = write_depth
             .then(|| Attachment::new(gl, label, "depth", Gl::DEPTH_COMPONENT24, width, height))
             .transpose()?;
+        if let (Layout::Shadow, Some(depth)) = (layout, depth.as_ref()) {
+            gl.bind_texture(Gl::TEXTURE_2D, Some(&depth.texture));
+            gl.tex_parameteri(
+                Gl::TEXTURE_2D,
+                Gl::TEXTURE_COMPARE_MODE,
+                Gl::COMPARE_REF_TO_TEXTURE as i32,
+            );
+            gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_COMPARE_FUNC, Gl::LEQUAL as i32);
+            gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MIN_FILTER, Gl::LINEAR as i32);
+            gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_MAG_FILTER, Gl::LINEAR as i32);
+            gl.bind_texture(Gl::TEXTURE_2D, None);
+        }
         let target = Self {
             gl: gl.clone(),
             framebuffer: gl.create_framebuffer().ok_or_else(|| {

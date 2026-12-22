@@ -68,6 +68,18 @@ impl Atmosphere {
     pub(crate) fn fog_color(&self) -> [f32; 3] {
         self.sky_palette.x_axis.to_array()
     }
+
+    pub(crate) fn fog_radiance(&self) -> [f32; 3] {
+        self.fog_color().map(srgb_channel_to_linear)
+    }
+}
+
+fn srgb_channel_to_linear(c: f32) -> f32 {
+    if c <= 0.04045 {
+        c / 12.92
+    } else {
+        ((c + 0.055) / 1.055).powf(2.4)
+    }
 }
 
 fn unit(value: f32, default: f32) -> f32 {
@@ -95,11 +107,11 @@ impl SkyUniforms {
     }
 
     pub(crate) fn bind(&self, gl: &Gl, atmosphere: &Atmosphere, [x, y, z]: [f32; 3]) {
-        gl.uniform_matrix3fv_with_f32_array(
-            Some(&self.palette),
-            false,
-            &atmosphere.sky_palette.to_cols_array(),
-        );
+        let palette = atmosphere
+            .sky_palette
+            .to_cols_array()
+            .map(srgb_channel_to_linear);
+        gl.uniform_matrix3fv_with_f32_array(Some(&self.palette), false, &palette);
         gl.uniform1f(Some(&self.glow), atmosphere.sky_glow);
         gl.uniform3f(Some(&self.light), x, y, z);
     }
@@ -120,6 +132,14 @@ mod tests {
         assert_eq!(clear.ambient_scale, 1.0);
         assert_eq!(clear.wet, 0.0);
         assert_eq!(clear.rain, 0.0);
+    }
+
+    #[test]
+    fn fog_radiance_decodes_the_authored_srgb_horizon() {
+        let clear = Vec3::from_array(Atmosphere::default().fog_radiance());
+        assert!(clear.abs_diff_eq(Vec3::new(0.31855, 0.43388, 0.60383), 0.00002));
+        assert_eq!(srgb_channel_to_linear(0.0), 0.0);
+        assert_eq!(srgb_channel_to_linear(1.0), 1.0);
     }
 
     #[test]

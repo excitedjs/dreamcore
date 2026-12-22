@@ -66,7 +66,7 @@ SceneRayHit raytrace_scene(vec3 origin, vec3 dir) {
 
 vec3 shadeSceneRay(SceneRayHit hit) {
   float tint = float((hit.boxId * 13) % 7) / 6.0;
-  vec3 albedo = mix(vec3(0.69, 0.46, 0.31), vec3(0.36, 0.48, 0.59), tint);
+  vec3 albedo = srgbToLinear(mix(vec3(0.69, 0.46, 0.31), vec3(0.36, 0.48, 0.59), tint));
   float direct = max(dot(hit.normal, normalize(uLightDir)), 0.0) * uSkyGlow;
   vec3 ambient = vec3(0.36) + 0.30 * skyColor(hit.normal);
   return albedo * (ambient + 0.40 * direct);

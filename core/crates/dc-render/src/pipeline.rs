@@ -262,7 +262,7 @@ impl Pipeline {
         gl.depth_mask(true);
         gl.clear_depth(1.0);
         gl.clear(Gl::DEPTH_BUFFER_BIT);
-        let [r, g, b] = atmosphere.fog_color();
+        let [r, g, b] = atmosphere.fog_radiance();
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 0, &[r, g, b, 0.0]);
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 1, &[0.0; 4]);
     }
@@ -284,7 +284,7 @@ impl Pipeline {
         gl.uniform3f(Some(&self.surface_light), x, y, z);
         gl.uniform1f(Some(&self.surface_sun_intensity), self.sun_intensity.get());
         gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
-        let [r, g, b] = atmosphere.fog_color();
+        let [r, g, b] = atmosphere.fog_radiance();
         gl.uniform3f(Some(&self.surface_fog), r, g, b);
         gl.uniform2f(
             Some(&self.surface_fog_range),
@@ -370,7 +370,7 @@ impl Pipeline {
         gl.active_texture(Gl::TEXTURE0 + REFLECTION_UNIT as u32);
         gl.bind_texture(Gl::TEXTURE_2D, self.reflection.color());
         gl.uniform1i(Some(&self.reflection_sampler), REFLECTION_UNIT);
-        let [r, g, b] = atmosphere.fog_color();
+        let [r, g, b] = atmosphere.fog_radiance();
         gl.uniform3f(Some(&self.present_fog), r, g, b);
         gl.uniform1f(Some(&self.present_rain), atmosphere.rain);
         gl.uniform1f(Some(&self.present_time), self.time.get());

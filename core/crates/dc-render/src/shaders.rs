@@ -2,7 +2,12 @@
 
 pub(crate) const FULLSCREEN_VERTEX: &str = include_str!("../shaders/fullscreen.vert");
 pub(crate) const SURFACE_VERTEX: &str = include_str!("../shaders/surface.vert");
-pub(crate) const SURFACE_FRAGMENT: &str = include_str!("../shaders/surface.frag");
+pub(crate) const SURFACE_FRAGMENT: &str = concat!(
+    "#version 300 es\nprecision highp float;\n",
+    include_str!("../shaders/color-space.glsl"),
+    include_str!("../shaders/procedural-material.glsl"),
+    include_str!("../shaders/surface.frag")
+);
 pub(crate) const SKY_FRAGMENT: &str = concat!(
     "#version 300 es\nprecision highp float;\n",
     include_str!("../shaders/sky-color.glsl"),
@@ -18,6 +23,7 @@ pub(crate) const SAO_FRAGMENT: &str = concat!(
 pub(crate) const REFLECTION_FRAGMENT: &str = concat!(
     "#version 300 es\n",
     include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/color-space.glsl"),
     include_str!("../shaders/sky-color.glsl"),
     include_str!("../shaders/scene-ray.glsl"),
     include_str!("../shaders/reflections.frag")
@@ -25,6 +31,8 @@ pub(crate) const REFLECTION_FRAGMENT: &str = concat!(
 pub(crate) const PRESENT_FRAGMENT: &str = concat!(
     "#version 300 es\n",
     include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/color-space.glsl"),
+    include_str!("../shaders/grade.glsl"),
     include_str!("../shaders/rain.glsl"),
     include_str!("../shaders/present.frag")
 );
