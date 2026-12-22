@@ -6,9 +6,12 @@ use web_sys::{WebGl2RenderingContext as Gl, WebGlTexture, WebGlUniformLocation};
 use crate::{atmosphere::srgb_channel_to_linear, program::Program};
 
 pub const MATERIAL_TEXTURE_SIZES: [u32; 2] = [768, 512];
+pub const SIGN_TEXTURE_SIZE: [u32; 2] = [512, 128];
+pub const SIGN_TEXTURE_COUNT: u8 = 5;
 const MATERIAL_ID_COUNT: usize = 15;
 const ALBEDO_UNIT: i32 = 6;
 const SURFACE_UNIT: i32 = 7;
+const SIGN_UNIT: i32 = 8;
 const ARRAY: u32 = Gl::TEXTURE_2D_ARRAY;
 
 struct Material {
@@ -77,6 +80,10 @@ pub(crate) struct MaterialLibrary {
     params: RefCell<[f32; MATERIAL_ID_COUNT * 4]>,
     dirty: Cell<bool>,
     params_uniform: WebGlUniformLocation,
+    signs: TextureArray,
+    sign_layers: Cell<i32>,
+    signs_dirty: Cell<bool>,
+    sign_layers_uniform: WebGlUniformLocation,
 }
 
 impl MaterialLibrary {
@@ -85,9 +92,19 @@ impl MaterialLibrary {
         let repeat_uniform = program.uniform("uMaterialRepeat[0]")?;
         let albedo_uniform = program.uniform("uMaterialAlbedo")?;
         let surface_uniform = program.uniform("uMaterialSurface")?;
+        let signs_uniform = program.uniform("uShopSigns")?;
+        let sign_layers_uniform = program.uniform("uSignLayers")?;
         let [color_size, surface_size] = MATERIAL_TEXTURE_SIZES;
-        let albedo = TextureArray::new(gl, Gl::SRGB8_ALPHA8, color_size)?;
-        let surface = TextureArray::new(gl, Gl::RGBA8, surface_size)?;
+        let layers = MATERIALS.len() as i32;
+        let albedo = TextureArray::new(gl, Gl::SRGB8_ALPHA8, [color_size; 2], layers, Gl::REPEAT)?;
+        let surface = TextureArray::new(gl, Gl::RGBA8, [surface_size; 2], layers, Gl::REPEAT)?;
+        let signs = TextureArray::new(
+            gl,
+            Gl::SRGB8_ALPHA8,
+            SIGN_TEXTURE_SIZE,
+            i32::from(SIGN_TEXTURE_COUNT),
+            Gl::CLAMP_TO_EDGE,
+        )?;
 
         let mut repeat = [0.0; MATERIAL_ID_COUNT * 3];
         for material in &MATERIALS {
@@ -102,6 +119,7 @@ impl MaterialLibrary {
         gl.uniform3fv_with_f32_array(Some(&repeat_uniform), &repeat);
         gl.uniform1i(Some(&albedo_uniform), ALBEDO_UNIT);
         gl.uniform1i(Some(&surface_uniform), SURFACE_UNIT);
+        gl.uniform1i(Some(&signs_uniform), SIGN_UNIT);
 
         Ok(Self {
             gl: gl.clone(),
@@ -110,6 +128,10 @@ impl MaterialLibrary {
             params: RefCell::new([0.0; MATERIAL_ID_COUNT * 4]),
             dirty: Cell::new(false),
             params_uniform,
+            signs,
+            sign_layers: Cell::new(0),
+            signs_dirty: Cell::new(false),
+            sign_layers_uniform,
         })
     }
 
@@ -138,6 +160,17 @@ impl MaterialLibrary {
         Ok(())
     }
 
+    pub(crate) fn upload_sign(&self, id: u8, rgba: &[u8], size: [u32; 2]) -> Result<(), JsValue> {
+        let layer = sign_layer(id, rgba.len(), size).map_err(JsValue::from_str)?;
+        self.gl.active_texture(Gl::TEXTURE0 + SIGN_UNIT as u32);
+        let result = self.signs.upload(layer, rgba);
+        self.gl.active_texture(Gl::TEXTURE0);
+        result?;
+        self.sign_layers.set(self.sign_layers.get() | (1 << layer));
+        self.signs_dirty.set(true);
+        Ok(())
+    }
+
     pub(crate) fn bind(&self) {
         let dirty = self.dirty.replace(false);
         for (unit, array) in [(ALBEDO_UNIT, &self.albedo), (SURFACE_UNIT, &self.surface)] {
@@ -151,7 +184,25 @@ impl MaterialLibrary {
             self.gl
                 .uniform4fv_with_f32_array(Some(&self.params_uniform), &*self.params.borrow());
         }
+        self.gl.active_texture(Gl::TEXTURE0 + SIGN_UNIT as u32);
+        self.gl.bind_texture(ARRAY, Some(&self.signs.handle));
+        if self.signs_dirty.replace(false) {
+            self.gl.generate_mipmap(ARRAY);
+            self.gl
+                .uniform1i(Some(&self.sign_layers_uniform), self.sign_layers.get());
+        }
     }
+}
+
+fn sign_layer(id: u8, len: usize, size: [u32; 2]) -> Result<i32, &'static str> {
+    let [width, height] = SIGN_TEXTURE_SIZE;
+    if id >= SIGN_TEXTURE_COUNT {
+        return Err("shop signs: invalid texture ID");
+    }
+    if size != SIGN_TEXTURE_SIZE || len != (width * height * 4) as usize {
+        return Err("shop signs: unexpected texture dimensions or RGBA byte length");
+    }
+    Ok(i32::from(id))
 }
 
 fn upload_params(
@@ -178,25 +229,25 @@ fn upload_params(
 struct TextureArray {
     gl: Gl,
     handle: WebGlTexture,
-    size: i32,
+    size: [i32; 2],
 }
 
 impl TextureArray {
-    fn new(gl: &Gl, format: u32, size: u32) -> Result<Self, JsValue> {
+    fn new(gl: &Gl, format: u32, size: [u32; 2], layers: i32, wrap: u32) -> Result<Self, JsValue> {
         let handle = gl
             .create_texture()
             .ok_or_else(|| JsValue::from_str("materials: could not create array texture"))?;
-        let levels = size.ilog2() as i32 + 1;
-        let size = size as i32;
+        let levels = size[0].max(size[1]).ilog2() as i32 + 1;
+        let [width, height] = size.map(|extent| extent as i32);
         let array = Self {
             gl: gl.clone(),
             handle,
-            size,
+            size: [width, height],
         };
         gl.bind_texture(ARRAY, Some(&array.handle));
-        gl.tex_storage_3d(ARRAY, levels, format, size, size, MATERIALS.len() as i32);
-        gl.tex_parameteri(ARRAY, Gl::TEXTURE_WRAP_S, Gl::REPEAT as i32);
-        gl.tex_parameteri(ARRAY, Gl::TEXTURE_WRAP_T, Gl::REPEAT as i32);
+        gl.tex_storage_3d(ARRAY, levels, format, width, height, layers);
+        gl.tex_parameteri(ARRAY, Gl::TEXTURE_WRAP_S, wrap as i32);
+        gl.tex_parameteri(ARRAY, Gl::TEXTURE_WRAP_T, wrap as i32);
         gl.tex_parameteri(
             ARRAY,
             Gl::TEXTURE_MIN_FILTER,
@@ -227,8 +278,8 @@ impl TextureArray {
             0,
             0,
             layer,
-            self.size,
-            self.size,
+            self.size[0],
+            self.size[1],
             1,
             Gl::RGBA,
             Gl::UNSIGNED_BYTE,
@@ -262,6 +313,16 @@ mod tests {
     use super::*;
 
     const LENGTHS: [usize; 2] = [768 * 768 * 4, 512 * 512 * 4];
+
+    #[test]
+    fn sign_upload_requires_a_valid_layer_and_tightly_packed_rgba() {
+        let size = SIGN_TEXTURE_SIZE;
+        let byte_count = (size[0] * size[1] * 4) as usize;
+        assert_eq!(sign_layer(4, byte_count, size), Ok(4));
+        assert!(sign_layer(5, byte_count, size).is_err());
+        assert!(sign_layer(4, byte_count - 1, size).is_err());
+        assert!(sign_layer(4, byte_count, [size[1], size[0]]).is_err());
+    }
 
     #[test]
     fn sparse_asset_indices_map_to_contiguous_layers_and_linear_gain() {

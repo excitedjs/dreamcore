@@ -13,7 +13,9 @@ mod shadow;
 mod ssr;
 mod target;
 
-pub use material::{material_texture_indices, MATERIAL_TEXTURE_SIZES};
+pub use material::{
+    material_texture_indices, MATERIAL_TEXTURE_SIZES, SIGN_TEXTURE_COUNT, SIGN_TEXTURE_SIZE,
+};
 pub use mesh::MeshGpu;
 pub use raytree::RayBox;
 
@@ -97,6 +99,11 @@ impl Renderer {
 
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {
         MeshGpu::upload(&self.gl, mesh)
+    }
+
+    /// Set one shop sign's tightly packed, top-first RGBA pixels.
+    pub fn upload_sign(&self, id: u8, rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
+        self.pipeline.upload_sign(id, rgba, [width, height])
     }
 
     pub fn draw(&self, mesh: &MeshGpu, vp: &Mat4, eye: Vec3) {

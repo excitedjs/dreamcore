@@ -4,6 +4,7 @@
 
 mod camera;
 mod content;
+mod shop;
 mod sidewalk;
 mod stream;
 mod town;
@@ -168,6 +169,23 @@ pub fn upload_material(
             .upgrade()
             .ok_or_else(|| JsValue::from_str("materials: call boot before uploading textures"))?;
         renderer.upload_material(index, albedo, surface, calibration)
+    })
+}
+
+#[wasm_bindgen]
+pub fn sign_texture_size() -> Vec<u32> {
+    dc_render::SIGN_TEXTURE_SIZE.to_vec()
+}
+
+/// Upload decoded shop signage to the renderer created by `boot`.
+#[wasm_bindgen]
+pub fn upload_sign(id: u8, rgba: &[u8], width: u32, height: u32) -> Result<(), JsValue> {
+    MATERIAL_RENDERER.with(|active| {
+        let renderer = active
+            .borrow()
+            .upgrade()
+            .ok_or_else(|| JsValue::from_str("shop signs: call boot before uploading textures"))?;
+        renderer.upload_sign(id, rgba, width, height)
     })
 }
 

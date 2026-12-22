@@ -6,7 +6,7 @@ use dc_render::{MeshGpu, Renderer};
 use dc_world::county::{CountyPlan, PlannedRoad};
 use dc_world::frame::Frame;
 use dc_world::limits::TILE_SIZE;
-use dc_world::programs::build_town_mesh;
+use dc_world::programs::build_town_mesh_with_shops;
 use dc_world::roads::{RibbonOptions, RoadRibbon, CURB_W, SIDEWALK_W};
 use dc_world::survey::Survey;
 use dc_world::terrain::height_at;
@@ -15,6 +15,7 @@ use dc_world::zoning::BuildingSpec;
 use wasm_bindgen::JsValue;
 
 use crate::append_mesh;
+use crate::shop::{plan_shops, Shop};
 use crate::sidewalk::{append_sidewalks, WalkSurface};
 use crate::stream::{ring_keys, RADIUS};
 use crate::town::county_point;
@@ -25,6 +26,7 @@ pub(crate) const ROAD_SPACING: f64 = 2.5;
 struct TileContent {
     buildings: Vec<BuildingSpec>,
     roads: Vec<usize>,
+    shops: Vec<Shop>,
 }
 
 /// Index a county's visible content by global tile. Keep one combined GPU
@@ -45,8 +47,16 @@ struct VisibleContent {
 
 impl ContentStream {
     pub(crate) fn new(plan: &CountyPlan) -> Self {
+        let mut tiles = index_tiles(plan);
+        for shop in plan_shops(plan) {
+            tiles
+                .entry(building_tile(shop.building))
+                .or_default()
+                .shops
+                .push(shop);
+        }
         Self {
-            tiles: index_tiles(plan),
+            tiles,
             visible: VisibleContent::default(),
             mesh: None,
             walk_surfaces: Vec::new(),
@@ -101,7 +111,16 @@ impl ContentStream {
             }
         }
         for key in &visible.building_tiles {
-            append_mesh(&mut mesh, &build_town_mesh(&self.tiles[key].buildings));
+            let tile = &self.tiles[key];
+            append_mesh(
+                &mut mesh,
+                &build_town_mesh_with_shops(&tile.buildings, |spec| {
+                    tile.shops.iter().any(|shop| shop.building == *spec)
+                }),
+            );
+            for shop in &tile.shops {
+                shop.append(&mut mesh, |pos| sidewalk_height_at(&walk_surfaces, pos));
+            }
         }
 
         if mesh.indices.is_empty() {
@@ -146,10 +165,7 @@ impl ContentStream {
     }
 
     pub(crate) fn sidewalk_height_at(&self, position: Vec3) -> Option<f32> {
-        self.walk_surfaces
-            .iter()
-            .filter_map(|surface| surface.height_at(position))
-            .reduce(f32::max)
+        sidewalk_height_at(&self.walk_surfaces, position)
     }
 
     pub(crate) fn counts(&self) -> (usize, usize) {
@@ -160,6 +176,21 @@ impl ContentStream {
             .map(|key| self.tiles[key].buildings.len())
             .sum();
         (self.drawn_roads, buildings)
+    }
+}
+
+fn sidewalk_height_at(surfaces: &[WalkSurface], position: Vec3) -> Option<f32> {
+    surfaces
+        .iter()
+        .filter_map(|surface| surface.height_at(position))
+        .reduce(f32::max)
+}
+
+fn building_tile(spec: BuildingSpec) -> TileKey {
+    let [x, _, z] = spec.center;
+    TileKey {
+        i: (x / TILE_SIZE).floor() as i32,
+        j: (z / TILE_SIZE).floor() as i32,
     }
 }
 
@@ -175,13 +206,9 @@ fn index_tiles(plan: &CountyPlan) -> HashMap<TileKey, TileContent> {
     for source in source_tiles {
         for spec in plan.specs_in_tile(source) {
             let spec = building_to_global(&plan.frame, *spec);
-            let [x, _, z] = spec.center;
             // The rotated source lattice can straddle global tile edges. Assign
             // each transformed center to exactly one global tile.
-            let key = TileKey {
-                i: (x / TILE_SIZE).floor() as i32,
-                j: (z / TILE_SIZE).floor() as i32,
-            };
+            let key = building_tile(spec);
             tiles.entry(key).or_default().buildings.push(spec);
         }
 

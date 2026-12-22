@@ -204,6 +204,14 @@ fn shade(color: [f32; 3], factor: f32) -> [f32; 3] {
 /// Build a mesh in the coordinate space of `specs` (survey metres for the
 /// output of `plan_town`). The body extends below the pad to meet the terrain.
 pub fn build_town_mesh(specs: &[BuildingSpec]) -> Mesh {
+    build_town_mesh_with_shops(specs, |_| false)
+}
+
+/// Reserve space above selected street entrances for shop fascia and signs.
+pub fn build_town_mesh_with_shops(
+    specs: &[BuildingSpec],
+    has_shop: impl Fn(&BuildingSpec) -> bool,
+) -> Mesh {
     let mut mesh = Mesh::with_capacity(
         specs.len() * SHELL_VERTEX_BUDGET,
         specs.len() * SHELL_INDEX_BUDGET,
@@ -254,7 +262,14 @@ pub fn build_town_mesh(specs: &[BuildingSpec]) -> Mesh {
             trim,
         );
         append_roof(&mut building, &facades, spec, pattern, eaves);
-        append_facades(&mut building, &facades, spec, pattern, wall_top);
+        append_facades(
+            &mut building,
+            &facades,
+            spec,
+            pattern,
+            wall_top,
+            has_shop(spec),
+        );
     }
     mesh
 }
@@ -348,6 +363,7 @@ fn append_facades(
     spec: &BuildingSpec,
     pattern: &HousingPattern,
     wall_top: f64,
+    has_shop: bool,
 ) {
     // Tone retains the lot's seeded finish after the app moves it to display
     // space. Use it for small changes to the standard drawing and balcony row.
@@ -362,6 +378,11 @@ fn append_facades(
     let floors = spec.floors.min(MAX_DETAIL_FLOORS);
     let pitch = wall_top / f64::from(floors.max(1));
     let balcony_floor = rng.range_i32(1, (floors as i32 - 1).max(1)) as u32;
+    let balcony_floor = if has_shop {
+        balcony_floor.max(2)
+    } else {
+        balcony_floor
+    };
     let preferred_edge = rng.range_i32(0, 1) as usize;
     let trim = rgb(pattern.trim);
     let frame_color = rgb(pattern.frame).map(|channel| channel * 0.82 + 0.13);

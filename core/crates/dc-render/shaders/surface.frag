@@ -4,6 +4,7 @@ in vec3 vWorld;
 in vec3 vSunClip;
 in float vWater;
 flat in int vPaver;
+flat in int vSign;
 uniform vec3 uLightDir;
 uniform float uSunIntensity;
 uniform vec3 uCamPos;
@@ -12,6 +13,8 @@ uniform vec2 uFogRange;
 uniform float uAmbientScale;
 uniform float uWet;
 uniform highp sampler2DShadow uSunShadow;
+uniform highp sampler2DArray uShopSigns;
+uniform int uSignLayers;
 layout(location = 0) out vec4 outColor;
 layout(location = 1) out vec4 outAmbient;
 
@@ -41,6 +44,19 @@ float sunVisibility(vec3 dx, vec3 dy) {
 }
 
 void main() {
+  if (vSign >= 0) {
+    vec3 albedo = srgbToLinear(vec3(0.65, 0.15, 0.11));
+    if ((uSignLayers & (1 << vSign)) != 0) {
+      albedo = texture(uShopSigns, vec3(vColor.rg, float(vSign))).rgb;
+    }
+    float lambert = max(dot(normalize(vNormal), normalize(uLightDir)), 0.0);
+    float sun = lambert * sunVisibility(dFdx(vSunClip), dFdy(vSunClip)) * uSunIntensity;
+    vec3 ambient = albedo * (0.43 * uAmbientScale);
+    float fog = smoothstep(uFogRange.x, uFogRange.y, distance(uCamPos, vWorld));
+    outColor = vec4(mix(ambient + albedo * (0.20 + 0.48 * sun), uFogColor, fog), 0.0);
+    outAmbient = vec4(ambient * (1.0 - fog), 0.0);
+    return;
+  }
   // A mixed shoreline triangle can cover both wet and dry terrain.
   float water = smoothstep(0.56, 0.94, vWater);
   vec3 face = normalize(vNormal);

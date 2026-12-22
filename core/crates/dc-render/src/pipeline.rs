@@ -219,6 +219,10 @@ impl Pipeline {
         self.materials.upload(index, albedo, surface, legacy_gain)
     }
 
+    pub(crate) fn upload_sign(&self, id: u8, rgba: &[u8], size: [u32; 2]) -> Result<(), JsValue> {
+        self.materials.upload_sign(id, rgba, size)
+    }
+
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         if self.scene.size() != (width, height) {
             let scene = RenderTarget::new(&self.gl, width, height)?;

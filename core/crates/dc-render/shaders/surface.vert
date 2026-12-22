@@ -10,6 +10,7 @@ out vec3 vWorld;
 out vec3 vSunClip;
 out float vWater;
 flat out int vPaver;
+flat out int vSign;
 void main() {
   vWorld = aPos;
   vNormal = aNormal;
@@ -17,6 +18,8 @@ void main() {
   vWater = float((floatBitsToUint(aColor.r) & 0x80000000u) != 0u);
   // Sidewalk tops use the green sign bit. All vertices of a top share the tag.
   vPaver = int((floatBitsToUint(aColor.g) & 0x80000000u) != 0u);
+  // A negative blue channel encodes -(layer + 1); red and green then carry UV.
+  vSign = aColor.b < 0.0 ? int(-aColor.b) - 1 : -1;
   vColor = vec3(abs(aColor.rg), aColor.b);
   vSunClip = (uLightVP * vec4(aPos, 1.0)).xyz;
   gl_Position = uVP * vec4(aPos, 1.0);
