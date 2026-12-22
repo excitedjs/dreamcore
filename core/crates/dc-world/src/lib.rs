@@ -11,6 +11,7 @@ pub mod seed;
 
 // Domain modules (ported incrementally; owned by focused workers).
 pub mod alignment;
+pub mod county;
 pub mod ecology;
 pub mod geology;
 pub mod programs;
