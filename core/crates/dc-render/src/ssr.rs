@@ -3,6 +3,7 @@ use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation};
 
 use crate::{
+    atmosphere::{Atmosphere, SkyUniforms},
     program::Program,
     sao::{DepthProjection, DepthUniforms},
     shaders,
@@ -18,7 +19,7 @@ pub(crate) struct Ssr {
     scene: WebGlUniformLocation,
     camera_vp: WebGlUniformLocation,
     eye: WebGlUniformLocation,
-    sun: WebGlUniformLocation,
+    sky: SkyUniforms,
 }
 
 impl Ssr {
@@ -40,7 +41,7 @@ impl Ssr {
             scene: program.uniform("uScene")?,
             camera_vp: program.uniform("uCameraVP")?,
             eye: program.uniform("uEye")?,
-            sun: program.uniform("uLightDir")?,
+            sky: SkyUniforms::new(&program)?,
             program,
         })
     }
@@ -49,12 +50,11 @@ impl Ssr {
         &self,
         gl: &Gl,
         scene: &RenderTarget,
-        target: &RenderTarget,
         camera: &DepthProjection,
         eye: Vec3,
         sun: [f32; 3],
+        atmosphere: &Atmosphere,
     ) {
-        target.bind_for_draw();
         gl.disable(Gl::DEPTH_TEST);
         gl.depth_mask(false);
         self.program.bind();
@@ -68,6 +68,6 @@ impl Ssr {
             &camera.camera_relative_vp.to_cols_array(),
         );
         gl.uniform3f(Some(&self.eye), eye.x, eye.y, eye.z);
-        gl.uniform3f(Some(&self.sun), sun[0], sun[1], sun[2]);
+        self.sky.bind(gl, atmosphere, sun);
     }
 }

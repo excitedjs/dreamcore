@@ -1,7 +1,6 @@
 uniform highp sampler2D uScene;
 uniform mat4 uCameraVP;
 uniform vec3 uEye;
-uniform vec3 uLightDir;
 uniform int uRaySteps;
 uniform float uRayDistance;
 out vec4 outColor;
@@ -84,7 +83,7 @@ void main() {
   vec3 normal = normalize(vec3(0.016 * ripples.x, 1.0, 0.016 * ripples.y));
   vec3 ray = reflect(incident, normal);
   vec4 hit = traceReflection(surface + vec3(0.0, 0.12, 0.0), ray, size);
-  vec3 reflected = mix(skyColor(ray, uLightDir), hit.rgb, hit.a);
+  vec3 reflected = mix(skyColor(ray), hit.rgb, hit.a);
   float cosTheta = clamp(dot(-incident, normal), 0.0, 1.0);
   float fresnel = 0.075 + 0.85 * pow(1.0 - cosTheta, 5.0);
   outColor = vec4(reflected, fresnel);

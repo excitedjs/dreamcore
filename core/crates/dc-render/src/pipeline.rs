@@ -5,6 +5,7 @@ use wasm_bindgen::JsValue;
 use web_sys::{WebGl2RenderingContext as Gl, WebGlUniformLocation, WebGlVertexArrayObject};
 
 use crate::{
+    atmosphere::{Atmosphere, SkyUniforms},
     program::Program,
     sao::{DepthProjection, DepthUniforms, Sao, SCENE_DEPTH_UNIT},
     shaders,
@@ -19,7 +20,6 @@ const SUN_SHADOW_UNIT: i32 = 1;
 const AMBIENT_UNIT: i32 = 1;
 const OCCLUSION_UNIT: i32 = 2;
 const REFLECTION_UNIT: i32 = 4;
-const FOG_COLOR: [f32; 3] = [0.60, 0.69, 0.80];
 
 #[derive(Clone, Copy)]
 enum Pass {
@@ -74,14 +74,18 @@ pub(crate) struct Pipeline {
     surface_light: WebGlUniformLocation,
     surface_cam: WebGlUniformLocation,
     surface_fog: WebGlUniformLocation,
+    surface_fog_range: WebGlUniformLocation,
+    surface_ambient: WebGlUniformLocation,
+    surface_wet: WebGlUniformLocation,
     surface_light_vp: WebGlUniformLocation,
     surface_shadow: WebGlUniformLocation,
     surface_sun_intensity: WebGlUniformLocation,
     sun_dir: Cell<[f32; 3]>,
     sun_intensity: Cell<f32>,
+    atmosphere: Cell<Atmosphere>,
     sky: Program,
     sky_ray_basis: WebGlUniformLocation,
-    sky_light: WebGlUniformLocation,
+    sky_uniforms: SkyUniforms,
     present: Program,
     scene_sampler: WebGlUniformLocation,
     ambient_sampler: WebGlUniformLocation,
@@ -104,12 +108,15 @@ impl Pipeline {
         let surface_light = surface.uniform("uLightDir")?;
         let surface_cam = surface.uniform("uCamPos")?;
         let surface_fog = surface.uniform("uFogColor")?;
+        let surface_fog_range = surface.uniform("uFogRange")?;
+        let surface_ambient = surface.uniform("uAmbientScale")?;
+        let surface_wet = surface.uniform("uWet")?;
         let surface_light_vp = surface.uniform("uLightVP")?;
         let surface_shadow = surface.uniform("uSunShadow")?;
         let surface_sun_intensity = surface.uniform("uSunIntensity")?;
         let sky = Program::new(gl, "sky", shaders::FULLSCREEN_VERTEX, shaders::SKY_FRAGMENT)?;
         let sky_ray_basis = sky.uniform("uRayBasis")?;
-        let sky_light = sky.uniform("uLightDir")?;
+        let sky_uniforms = SkyUniforms::new(&sky)?;
         let present = Program::new(
             gl,
             "present",
@@ -144,14 +151,18 @@ impl Pipeline {
             surface_light,
             surface_cam,
             surface_fog,
+            surface_fog_range,
+            surface_ambient,
+            surface_wet,
             surface_light_vp,
             surface_shadow,
             surface_sun_intensity,
             sun_dir: Cell::new(LIGHT_DIRECTION),
             sun_intensity: Cell::new(1.0),
+            atmosphere: Cell::new(Atmosphere::default()),
             sky,
             sky_ray_basis,
-            sky_light,
+            sky_uniforms,
             present,
             scene_sampler,
             ambient_sampler,
@@ -168,6 +179,11 @@ impl Pipeline {
     pub(crate) fn set_sun(&self, dir: [f32; 3], intensity: f32) {
         self.sun_dir.set(dir);
         self.sun_intensity.set(intensity.clamp(0.0, 1.2));
+    }
+
+    pub(crate) fn set_atmosphere(&self, day: f32, cloud: f32, rain: f32, mist: f32, wet: f32) {
+        self.atmosphere
+            .set(Atmosphere::from_weather(day, cloud, rain, mist, wet));
     }
 
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
@@ -195,17 +211,18 @@ impl Pipeline {
             .reduce(|(min, max), (next_min, next_max)| (min.min(next_min), max.max(next_max)))
             .unwrap_or((Vec3::ZERO, Vec3::ZERO));
         let sun = self.sun_dir.get();
+        let atmosphere = self.atmosphere.get();
         let light_vp = shadow::light_view_projection(Vec3::from_array(sun), bounds, focus);
         let camera_depth = DepthProjection::new(vp, eye);
         for pass in FRAME_PASSES {
             match pass {
                 Pass::SunShadows => self.sun_shadow.draw(&self.gl, meshes, &light_vp),
-                Pass::ClearScene => self.clear_scene(),
-                Pass::Sky => self.draw_sky(vp),
-                Pass::Surface => self.draw_surface(meshes, vp, eye, &light_vp),
-                Pass::Reflections => self.draw_reflections(&camera_depth, eye, sun),
+                Pass::ClearScene => self.clear_scene(&atmosphere),
+                Pass::Sky => self.draw_sky(vp, &atmosphere, sun),
+                Pass::Surface => self.draw_surface(meshes, vp, eye, &light_vp, &atmosphere),
+                Pass::Reflections => self.draw_reflections(&camera_depth, eye, sun, &atmosphere),
                 Pass::Sao => self.draw_sao(&camera_depth),
-                Pass::Finish => self.present(size, &camera_depth),
+                Pass::Finish => self.present(size, &camera_depth, &atmosphere),
                 // The remaining passes will run once their inputs and targets are available.
                 Pass::RoofDepth
                 | Pass::NearShadows
@@ -220,18 +237,25 @@ impl Pipeline {
         }
     }
 
-    fn clear_scene(&self) {
+    fn clear_scene(&self, atmosphere: &Atmosphere) {
         let gl = &self.gl;
         self.scene.bind_for_draw();
         gl.depth_mask(true);
         gl.clear_depth(1.0);
         gl.clear(Gl::DEPTH_BUFFER_BIT);
-        let [r, g, b] = FOG_COLOR;
+        let [r, g, b] = atmosphere.fog_color();
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 0, &[r, g, b, 0.0]);
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 1, &[0.0; 4]);
     }
 
-    fn draw_surface(&self, meshes: &[&MeshGpu], vp: &Mat4, eye: Vec3, light_vp: &Mat4) {
+    fn draw_surface(
+        &self,
+        meshes: &[&MeshGpu],
+        vp: &Mat4,
+        eye: Vec3,
+        light_vp: &Mat4,
+        atmosphere: &Atmosphere,
+    ) {
         let gl = &self.gl;
         gl.enable(Gl::DEPTH_TEST);
         gl.depth_func(Gl::LEQUAL);
@@ -241,8 +265,15 @@ impl Pipeline {
         gl.uniform3f(Some(&self.surface_light), x, y, z);
         gl.uniform1f(Some(&self.surface_sun_intensity), self.sun_intensity.get());
         gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
-        let [r, g, b] = FOG_COLOR;
+        let [r, g, b] = atmosphere.fog_color();
         gl.uniform3f(Some(&self.surface_fog), r, g, b);
+        gl.uniform2f(
+            Some(&self.surface_fog_range),
+            atmosphere.fog_range.x,
+            atmosphere.fog_range.y,
+        );
+        gl.uniform1f(Some(&self.surface_ambient), atmosphere.ambient_scale);
+        gl.uniform1f(Some(&self.surface_wet), atmosphere.wet);
         gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
         gl.uniform_matrix4fv_with_f32_array(
             Some(&self.surface_light_vp),
@@ -258,14 +289,13 @@ impl Pipeline {
         gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
-    fn draw_sky(&self, vp: &Mat4) {
+    fn draw_sky(&self, vp: &Mat4, atmosphere: &Atmosphere, sun: [f32; 3]) {
         let gl = &self.gl;
         // Draw the background with color writes only, before opaque geometry.
         gl.disable(Gl::DEPTH_TEST);
         gl.depth_mask(false);
         self.sky.bind();
-        let [x, y, z] = self.sun_dir.get();
-        gl.uniform3f(Some(&self.sky_light), x, y, z);
+        self.sky_uniforms.bind(gl, atmosphere, sun);
         gl.uniform_matrix3fv_with_f32_array(
             Some(&self.sky_ray_basis),
             false,
@@ -280,17 +310,29 @@ impl Pipeline {
         self.gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
-    fn draw_reflections(&self, camera: &DepthProjection, eye: Vec3, sun: [f32; 3]) {
+    fn draw_reflections(
+        &self,
+        camera: &DepthProjection,
+        eye: Vec3,
+        sun: [f32; 3],
+        atmosphere: &Atmosphere,
+    ) {
         let gl = &self.gl;
+        self.reflection.bind_for_draw();
         self.ssr
-            .bind_for_draw(gl, &self.scene, &self.reflection, camera, eye, sun);
+            .bind_for_draw(gl, &self.scene, camera, eye, sun, atmosphere);
         self.draw_fullscreen();
         gl.bind_texture(Gl::TEXTURE_2D, None);
         gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
-    fn present(&self, (width, height): (u32, u32), camera_depth: &DepthProjection) {
+    fn present(
+        &self,
+        (width, height): (u32, u32),
+        camera_depth: &DepthProjection,
+        atmosphere: &Atmosphere,
+    ) {
         let gl = &self.gl;
         gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, None);
         gl.viewport(0, 0, width as i32, height as i32);
@@ -308,7 +350,7 @@ impl Pipeline {
         gl.active_texture(Gl::TEXTURE0 + REFLECTION_UNIT as u32);
         gl.bind_texture(Gl::TEXTURE_2D, self.reflection.color());
         gl.uniform1i(Some(&self.reflection_sampler), REFLECTION_UNIT);
-        let [r, g, b] = FOG_COLOR;
+        let [r, g, b] = atmosphere.fog_color();
         gl.uniform3f(Some(&self.present_fog), r, g, b);
         self.present_depth
             .bind(gl, self.scene.depth(), camera_depth);

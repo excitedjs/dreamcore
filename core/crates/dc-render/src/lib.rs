@@ -1,5 +1,6 @@
 //! Rust-owned WebGL2 renderer for Dreamcore.
 
+mod atmosphere;
 mod mesh;
 mod pipeline;
 mod program;
@@ -55,6 +56,12 @@ impl Renderer {
     /// direct intensity, e.g. from the simulated sun/moon.
     pub fn set_sun(&self, dir: [f32; 3], intensity: f32) {
         self.pipeline.set_sun(dir, intensity);
+    }
+
+    /// Set daylight, cloud cover, rain intensity, mist density and ground wetness.
+    /// All five inputs use the 0..=1 range. Defaults are a clear, dry day.
+    pub fn set_atmosphere(&self, day: f32, cloud: f32, rain: f32, mist: f32, wet: f32) {
+        self.pipeline.set_atmosphere(day, cloud, rain, mist, wet);
     }
 
     pub fn upload_mesh(&self, mesh: &Mesh) -> Result<MeshGpu, JsValue> {
