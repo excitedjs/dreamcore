@@ -6,6 +6,7 @@ mod program;
 mod sao;
 pub mod shaders;
 mod shadow;
+mod ssr;
 mod target;
 
 pub use mesh::MeshGpu;

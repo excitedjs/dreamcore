@@ -8,10 +8,13 @@ out vec3 vNormal;
 out vec3 vColor;
 out vec3 vWorld;
 out vec3 vSunClip;
+out float vWater;
 void main() {
   vWorld = aPos;
   vNormal = aNormal;
-  vColor = aColor;
+  // dc_geo::Vertex reserves the red sign bit for the water tag.
+  vWater = float((floatBitsToUint(aColor.r) & 0x80000000u) != 0u);
+  vColor = vec3(abs(aColor.r), aColor.gb);
   vSunClip = (uLightVP * vec4(aPos, 1.0)).xyz;
   gl_Position = uVP * vec4(aPos, 1.0);
 }

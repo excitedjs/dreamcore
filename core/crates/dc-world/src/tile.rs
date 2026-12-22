@@ -102,11 +102,16 @@ pub fn compile_terrain_tile(survey: &Survey, key: TileKey) -> TilePacket {
                 normal_scale as f32,
                 (-dz * normal_scale) as f32,
             );
-            mesh.vertices.push(Vertex::new(
+            let vertex = Vertex::new(
                 Vec3::new(x as f32, y as f32, z as f32),
                 normal,
                 terrain_color(sample, slope_squared.sqrt(), x, z),
-            ));
+            );
+            mesh.vertices.push(if sample.water_surface.is_some() {
+                vertex.with_water()
+            } else {
+                vertex
+            });
             min_y = min_y.min(y);
             max_y = max_y.max(y);
         }
@@ -244,6 +249,7 @@ mod tests {
             let sample = sample_at(x, z, &survey);
             let expected_y = sample.water_surface.unwrap_or(sample.elevation);
             assert_eq!(y, f64::from(expected_y as f32));
+            assert_eq!(vertex.is_water(), sample.water_surface.is_some());
             min_y = min_y.min(expected_y);
             max_y = max_y.max(expected_y);
         }
@@ -277,11 +283,12 @@ mod tests {
                 let packet = compile_terrain_tile(&survey, TileKey { i, j });
                 assert!(packet.min_y.is_finite() && packet.max_y.is_finite());
                 for vertex in &packet.mesh.vertices {
-                    let [r, g, b] = vertex.color;
-                    if r < g && g < b {
+                    if vertex.is_water() {
                         let [x, y, z] = vertex.pos;
                         let stage = sample_at(f64::from(x), f64::from(z), &survey).water_surface;
                         assert_eq!(Some(y), stage.map(|height| height as f32));
+                        let [r, g, b] = vertex.color.map(f32::abs);
+                        assert!(r < g && g < b);
                         found_water = true;
                     }
                 }

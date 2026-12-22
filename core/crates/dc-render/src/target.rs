@@ -6,6 +6,7 @@ enum Layout {
     Scene,
     Shadow,
     Occlusion,
+    Reflection,
 }
 
 /// Offscreen attachments stored in sampleable textures.
@@ -32,11 +33,16 @@ impl RenderTarget {
         Self::create(gl, size, Layout::Occlusion)
     }
 
+    pub(crate) fn reflection(gl: &Gl, size: (u32, u32)) -> Result<Self, JsValue> {
+        Self::create(gl, size, Layout::Reflection)
+    }
+
     fn create(gl: &Gl, (width, height): (u32, u32), layout: Layout) -> Result<Self, JsValue> {
         let (label, color_format, write_ambient, write_depth) = match layout {
             Layout::Scene => ("scene target", Some(Gl::RGBA8), true, true),
             Layout::Shadow => ("sun shadow target", None, false, true),
             Layout::Occlusion => ("AO target", Some(Gl::R8), false, false),
+            Layout::Reflection => ("reflection target", Some(Gl::RGBA8), false, false),
         };
         let limit = gl
             .get_parameter(Gl::MAX_TEXTURE_SIZE)?
@@ -89,7 +95,7 @@ impl RenderTarget {
                 gl.draw_buffers(&js_sys::Array::of1(&JsValue::from(Gl::NONE)));
                 gl.read_buffer(Gl::NONE);
             }
-            Layout::Occlusion => {}
+            Layout::Occlusion | Layout::Reflection => {}
         }
         let status = gl.check_framebuffer_status(Gl::FRAMEBUFFER);
         gl.bind_framebuffer(Gl::FRAMEBUFFER, None);

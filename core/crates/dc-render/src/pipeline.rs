@@ -9,6 +9,7 @@ use crate::{
     sao::{DepthProjection, DepthUniforms, Sao, SCENE_DEPTH_UNIT},
     shaders,
     shadow::{self, SunShadow},
+    ssr::Ssr,
     target::RenderTarget,
     MeshGpu,
 };
@@ -17,6 +18,8 @@ const LIGHT_DIRECTION: [f32; 3] = [0.45, 0.82, 0.36];
 const SUN_SHADOW_UNIT: i32 = 1;
 const AMBIENT_UNIT: i32 = 1;
 const OCCLUSION_UNIT: i32 = 2;
+const REFLECTION_UNIT: i32 = 4;
+const FOG_COLOR: [f32; 3] = [0.60, 0.69, 0.80];
 
 #[derive(Clone, Copy)]
 enum Pass {
@@ -62,8 +65,10 @@ const FRAME_PASSES: &[Pass] = &[
 pub(crate) struct Pipeline {
     gl: Gl,
     scene: RenderTarget,
+    reflection: RenderTarget,
     sun_shadow: SunShadow,
     sao: Sao,
+    ssr: Ssr,
     surface: Program,
     vp: WebGlUniformLocation,
     surface_light: WebGlUniformLocation,
@@ -81,6 +86,8 @@ pub(crate) struct Pipeline {
     scene_sampler: WebGlUniformLocation,
     ambient_sampler: WebGlUniformLocation,
     occlusion_sampler: WebGlUniformLocation,
+    reflection_sampler: WebGlUniformLocation,
+    present_fog: WebGlUniformLocation,
     present_depth: DepthUniforms,
     fullscreen: WebGlVertexArrayObject,
 }
@@ -112,11 +119,15 @@ impl Pipeline {
         let scene_sampler = present.uniform("uScene")?;
         let ambient_sampler = present.uniform("uAmbient")?;
         let occlusion_sampler = present.uniform("uOcclusion")?;
+        let reflection_sampler = present.uniform("uReflection")?;
+        let present_fog = present.uniform("uFogColor")?;
         let present_depth = DepthUniforms::new(&present)?;
 
         let scene = RenderTarget::new(gl, width, height)?;
+        let reflection = RenderTarget::reflection(gl, (width, height))?;
         let sun_shadow = SunShadow::new(gl)?;
         let sao = Sao::new(gl, (width, height))?;
+        let ssr = Ssr::new(gl)?;
         let fullscreen = gl
             .create_vertex_array()
             .ok_or_else(|| JsValue::from_str("fullscreen passes: could not create vertex array"))?;
@@ -124,8 +135,10 @@ impl Pipeline {
         Ok(Self {
             gl: gl.clone(),
             scene,
+            reflection,
             sun_shadow,
             sao,
+            ssr,
             surface,
             vp,
             surface_light,
@@ -143,6 +156,8 @@ impl Pipeline {
             scene_sampler,
             ambient_sampler,
             occlusion_sampler,
+            reflection_sampler,
+            present_fog,
             present_depth,
             fullscreen,
         })
@@ -158,8 +173,10 @@ impl Pipeline {
     pub(crate) fn resize(&mut self, width: u32, height: u32) -> Result<(), JsValue> {
         if self.scene.size() != (width, height) {
             let scene = RenderTarget::new(&self.gl, width, height)?;
+            let reflection = RenderTarget::reflection(&self.gl, (width, height))?;
             self.sao.resize((width, height))?;
             self.scene = scene;
+            self.reflection = reflection;
         }
         Ok(())
     }
@@ -178,8 +195,7 @@ impl Pipeline {
             .reduce(|(min, max), (next_min, next_max)| (min.min(next_min), max.max(next_max)))
             .unwrap_or((Vec3::ZERO, Vec3::ZERO));
         let sun = self.sun_dir.get();
-        let light_vp =
-            shadow::light_view_projection(Vec3::from_array(sun), bounds, focus);
+        let light_vp = shadow::light_view_projection(Vec3::from_array(sun), bounds, focus);
         let camera_depth = DepthProjection::new(vp, eye);
         for pass in FRAME_PASSES {
             match pass {
@@ -187,13 +203,13 @@ impl Pipeline {
                 Pass::ClearScene => self.clear_scene(),
                 Pass::Sky => self.draw_sky(vp),
                 Pass::Surface => self.draw_surface(meshes, vp, eye, &light_vp),
+                Pass::Reflections => self.draw_reflections(&camera_depth, eye, sun),
                 Pass::Sao => self.draw_sao(&camera_depth),
                 Pass::Finish => self.present(size, &camera_depth),
                 // The remaining passes will run once their inputs and targets are available.
                 Pass::RoofDepth
                 | Pass::NearShadows
                 | Pass::ZPrepass
-                | Pass::Reflections
                 | Pass::LocalGi
                 | Pass::AerialPerspective
                 | Pass::BloomExtract
@@ -210,7 +226,8 @@ impl Pipeline {
         gl.depth_mask(true);
         gl.clear_depth(1.0);
         gl.clear(Gl::DEPTH_BUFFER_BIT);
-        gl.clear_bufferfv_with_f32_array(Gl::COLOR, 0, &[0.60, 0.69, 0.80, 1.0]);
+        let [r, g, b] = FOG_COLOR;
+        gl.clear_bufferfv_with_f32_array(Gl::COLOR, 0, &[r, g, b, 0.0]);
         gl.clear_bufferfv_with_f32_array(Gl::COLOR, 1, &[0.0; 4]);
     }
 
@@ -224,7 +241,8 @@ impl Pipeline {
         gl.uniform3f(Some(&self.surface_light), x, y, z);
         gl.uniform1f(Some(&self.surface_sun_intensity), self.sun_intensity.get());
         gl.uniform3f(Some(&self.surface_cam), eye.x, eye.y, eye.z);
-        gl.uniform3f(Some(&self.surface_fog), 0.60, 0.69, 0.80);
+        let [r, g, b] = FOG_COLOR;
+        gl.uniform3f(Some(&self.surface_fog), r, g, b);
         gl.uniform_matrix4fv_with_f32_array(Some(&self.vp), false, &vp.to_cols_array());
         gl.uniform_matrix4fv_with_f32_array(
             Some(&self.surface_light_vp),
@@ -262,6 +280,16 @@ impl Pipeline {
         self.gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
+    fn draw_reflections(&self, camera: &DepthProjection, eye: Vec3, sun: [f32; 3]) {
+        let gl = &self.gl;
+        self.ssr
+            .bind_for_draw(gl, &self.scene, &self.reflection, camera, eye, sun);
+        self.draw_fullscreen();
+        gl.bind_texture(Gl::TEXTURE_2D, None);
+        gl.active_texture(Gl::TEXTURE0);
+        gl.bind_texture(Gl::TEXTURE_2D, None);
+    }
+
     fn present(&self, (width, height): (u32, u32), camera_depth: &DepthProjection) {
         let gl = &self.gl;
         gl.bind_framebuffer(Gl::DRAW_FRAMEBUFFER, None);
@@ -277,10 +305,21 @@ impl Pipeline {
         gl.active_texture(Gl::TEXTURE0 + OCCLUSION_UNIT as u32);
         gl.bind_texture(Gl::TEXTURE_2D, self.sao.occlusion());
         gl.uniform1i(Some(&self.occlusion_sampler), OCCLUSION_UNIT);
+        gl.active_texture(Gl::TEXTURE0 + REFLECTION_UNIT as u32);
+        gl.bind_texture(Gl::TEXTURE_2D, self.reflection.color());
+        gl.uniform1i(Some(&self.reflection_sampler), REFLECTION_UNIT);
+        let [r, g, b] = FOG_COLOR;
+        gl.uniform3f(Some(&self.present_fog), r, g, b);
         self.present_depth
             .bind(gl, self.scene.depth(), camera_depth);
         self.draw_fullscreen();
-        for unit in [SCENE_DEPTH_UNIT, OCCLUSION_UNIT, AMBIENT_UNIT, 0] {
+        for unit in [
+            REFLECTION_UNIT,
+            SCENE_DEPTH_UNIT,
+            OCCLUSION_UNIT,
+            AMBIENT_UNIT,
+            0,
+        ] {
             gl.active_texture(Gl::TEXTURE0 + unit as u32);
             gl.bind_texture(Gl::TEXTURE_2D, None);
         }

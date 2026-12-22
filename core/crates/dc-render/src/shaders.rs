@@ -3,13 +3,23 @@
 pub(crate) const FULLSCREEN_VERTEX: &str = include_str!("../shaders/fullscreen.vert");
 pub(crate) const SURFACE_VERTEX: &str = include_str!("../shaders/surface.vert");
 pub(crate) const SURFACE_FRAGMENT: &str = include_str!("../shaders/surface.frag");
-pub(crate) const SKY_FRAGMENT: &str = include_str!("../shaders/sky.frag");
+pub(crate) const SKY_FRAGMENT: &str = concat!(
+    "#version 300 es\nprecision highp float;\n",
+    include_str!("../shaders/sky-color.glsl"),
+    include_str!("../shaders/sky.frag")
+);
 pub(crate) const SHADOW_VERTEX: &str = include_str!("../shaders/shadow.vert");
 pub(crate) const SHADOW_FRAGMENT: &str = include_str!("../shaders/shadow.frag");
 pub(crate) const SAO_FRAGMENT: &str = concat!(
     "#version 300 es\n",
     include_str!("../shaders/scene-depth.glsl"),
     include_str!("../shaders/sao.frag")
+);
+pub(crate) const REFLECTION_FRAGMENT: &str = concat!(
+    "#version 300 es\n",
+    include_str!("../shaders/scene-depth.glsl"),
+    include_str!("../shaders/sky-color.glsl"),
+    include_str!("../shaders/reflections.frag")
 );
 pub(crate) const PRESENT_FRAGMENT: &str = concat!(
     "#version 300 es\n",

@@ -2,6 +2,8 @@ in vec2 vUV;
 uniform sampler2D uScene;
 uniform sampler2D uAmbient;
 uniform sampler2D uOcclusion;
+uniform sampler2D uReflection;
+uniform vec3 uFogColor;
 out vec4 outColor;
 
 float sampleOcclusion(ivec2 pixel, ivec2 size) {
@@ -38,11 +40,16 @@ float sampleOcclusion(ivec2 pixel, ivec2 size) {
 
 void main() {
   vec4 scene = texture(uScene, vUV);
-  vec3 ambient = texture(uAmbient, vUV).rgb;
-  if (any(greaterThan(ambient, vec3(0.0)))) {
+  vec4 ambient = texture(uAmbient, vUV);
+  if (any(greaterThan(ambient.rgb, vec3(0.0)))) {
     ivec2 size = textureSize(uSceneDepth, 0);
     ivec2 pixel = clamp(ivec2(vUV * vec2(size)), ivec2(0), size - 1);
-    scene.rgb = max(vec3(0.0), scene.rgb - ambient * (1.0 - sampleOcclusion(pixel, size)));
+    scene.rgb = max(vec3(0.0), scene.rgb - ambient.rgb * (1.0 - sampleOcclusion(pixel, size)));
   }
-  outColor = scene;
+  if (scene.a > 0.0) {
+    vec4 reflection = texture(uReflection, vUV);
+    vec3 fogged = mix(uFogColor, reflection.rgb, ambient.a);
+    scene.rgb = mix(scene.rgb, fogged, scene.a * reflection.a);
+  }
+  outColor = vec4(scene.rgb, 1.0);
 }

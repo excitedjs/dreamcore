@@ -53,6 +53,7 @@ fn half_resolution((width, height): (u32, u32)) -> (u32, u32) {
 /// Reconstruct camera-relative positions from actual WebGL window depth.
 /// The positions retain world orientation, which preserves angles and distances.
 pub(crate) struct DepthProjection {
+    pub(crate) camera_relative_vp: Mat4,
     inverse_vp: Mat4,
     uv_scale: Vec2,
 }
@@ -62,6 +63,7 @@ impl DepthProjection {
         let camera_relative_vp = *vp * Mat4::from_translation(eye);
         let rows = camera_relative_vp.transpose();
         Self {
+            camera_relative_vp,
             inverse_vp: camera_relative_vp.inverse(),
             uv_scale: 0.5
                 * Vec2::new(
@@ -120,6 +122,26 @@ mod tests {
             reconstructed.abs_diff_eq(world_point - eye, 0.025),
             "{reconstructed:?}"
         );
+    }
+
+    #[test]
+    fn clip_space_reflection_segment_matches_world_projection() {
+        let eye = Vec3::new(175.0, 45.0, 290.0);
+        let view = Mat4::look_at_rh(eye, Vec3::new(160.0, 2.0, 210.0), Vec3::Y);
+        let vp = Mat4::perspective_rh(48_f32.to_radians(), 16.0 / 9.0, 0.5, 900.0) * view;
+        let projection = DepthProjection::new(&vp, eye);
+        let surface = Vec3::new(160.0, 2.0, 210.0);
+        let incident = (surface - eye).normalize();
+        let reflected = incident - 2.0 * incident.dot(Vec3::Y) * Vec3::Y;
+        let clip_start = projection.camera_relative_vp * (surface - eye).extend(1.0);
+        let clip_direction = projection.camera_relative_vp * reflected.extend(0.0);
+
+        for t in [0.0, 4.0, 29.0, 104.0] {
+            let clip = clip_start + clip_direction * t;
+            assert!((clip.truncate() / clip.w)
+                .abs_diff_eq(vp.project_point3(surface + reflected * t), 1e-6));
+        }
+        assert!(reflected.y > 0.0);
     }
 
     #[test]

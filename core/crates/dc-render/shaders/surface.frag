@@ -4,6 +4,7 @@ in vec3 vNormal;
 in vec3 vColor;
 in vec3 vWorld;
 in vec3 vSunClip;
+in float vWater;
 uniform vec3 uLightDir;
 uniform float uSunIntensity;
 uniform vec3 uCamPos;
@@ -43,6 +44,8 @@ void main() {
   float dist = length(vWorld - uCamPos);
   float fog = smoothstep(210.0, 480.0, dist);
   lit = mix(lit, uFogColor, fog);
-  outColor = vec4(lit, 1.0);
-  outAmbient = vec4(vColor * ambient * (1.0 - fog), 0.0);
+  // A mixed shoreline triangle can cover both wet and dry terrain.
+  float water = smoothstep(0.56, 0.94, vWater);
+  outColor = vec4(lit, water);
+  outAmbient = vec4(vColor * ambient * (1.0 - fog), water > 0.0 ? 1.0 - fog : 0.0);
 }

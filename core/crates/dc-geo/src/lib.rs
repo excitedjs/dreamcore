@@ -9,6 +9,7 @@ use dc_math::Vec3;
 use serde::{Deserialize, Serialize};
 
 /// Interleaved vertex: position(3) + normal(3) + color(3) = 36 bytes.
+/// Colors are nonnegative. The sign bit of red tags water in the GPU stream.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Pod, Zeroable, Serialize, Deserialize)]
 pub struct Vertex {
@@ -22,6 +23,15 @@ impl Vertex {
 
     pub fn new(pos: Vec3, normal: Vec3, color: [f32; 3]) -> Self {
         Self { pos: pos.to_array(), normal: normal.to_array(), color }
+    }
+
+    pub fn with_water(mut self) -> Self {
+        self.color[0] = -self.color[0].abs();
+        self
+    }
+
+    pub fn is_water(&self) -> bool {
+        self.color[0].is_sign_negative()
     }
 }
 
@@ -166,6 +176,16 @@ impl Mesh {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn water_tag_preserves_color_magnitudes_and_vertex_stride() {
+        let vertex = Vertex::new(Vec3::ZERO, Vec3::Y, [0.0, 0.34, 0.50]);
+        let water = vertex.with_water();
+        assert!(!vertex.is_water());
+        assert!(water.is_water());
+        assert_eq!(water.color.map(f32::abs), vertex.color);
+        assert_eq!(Vertex::STRIDE, 36);
+    }
 
     #[test]
     fn box_has_24_verts_36_indices() {
