@@ -3,8 +3,9 @@ import {clamp} from './atmosphere.js'
 import {landmarks,edge} from '../world/neighborhood.js'
 export {landmarks}
 
-const EYE=1.58,RADIUS=.26
-const grid=(x,z)=>Math.floor(x/6)*4096+Math.floor(z/6)
+export const WALKER_EYE=1.58,WALKER_RADIUS=.26
+export const collisionGridKey=(x,z)=>Math.floor(x/6)*4096+Math.floor(z/6)
+const EYE=WALKER_EYE,RADIUS=WALKER_RADIUS,grid=collisionGridKey
 function spatialIndex(list,level){
   const index=new Map()
   for(const item of list){

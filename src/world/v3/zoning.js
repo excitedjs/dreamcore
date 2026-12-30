@@ -12,6 +12,7 @@ import {alignFrontages,finishFrontages} from './frontage.js'
 import {commercialCenter,commercialDistance,commercialProbability,shopShare} from './commercial.js'
 import {settlementRank} from './settlements.js'
 import {siteU,SITE_U_REACH,AXIS_REACH,valleyRow} from './sites.js'
+import {blockComposition,coordinateCornerTrades} from './composition.js'
 
 export const SECTORS=Object.freeze(['oldStreet','newTown','civicEdu','industry','village','wilderness'])
 export const COMPOUNDS=Object.freeze(['estate','commerce','civicShop','school','hospital','park','cinema','factory','market','hamlet','infill'])
@@ -513,6 +514,7 @@ function allocate(root,c){
     const dist=commercialDistance(root,c,center,midpoint(b.rect.left,b.rect.right),midpoint(b.rect.top,b.rect.bottom))
     if(!b.corner&&dist<200&&Math.abs(b.x)>90&&unit(b.node,'shop')<.18)
       b.corner=pick(b.node,['park','civicShop','market','cinema'],'cornerKind')
+    b.composition=blockComposition(c,b,dist)
     neighbourhood(root,c,b,pads,center)
   }
   quays(root,c,plan,pads,center)
@@ -520,6 +522,56 @@ function allocate(root,c){
   const streets=alignFrontages(root,c,pads,foundation,center)
   tagOpenCommercialBlocks(root,c,blocks,pads,center)
   if(streets)finishFrontages(root,c,pads,foundation,plan,blocks,center,streets)
+  // Infill and aligned lots retain their original district address, so the
+  // same rule also applies after frontage fitting and across streaming seams.
+  const composed=new Map(blocks.filter(b=>b.composition).map(b=>[b.node.id,b.composition]))
+  const rowsByComposition=new Map()
+  const parcelsByComposition=new Map()
+  for(const p of pads){
+    const end=p.id.indexOf('/s8:compound')
+    const composition=end<0?null:composed.get(p.id.slice(0,end))
+    if(!composition)continue
+    p.composition=composition
+    if(!parcelsByComposition.has(composition))parcelsByComposition.set(composition,[])
+    parcelsByComposition.get(composition).push(p)
+    if(p.kind!=='commerce'||p.frontage==null)continue
+    let rows=rowsByComposition.get(composition)
+    if(!rows){rows=new Map();rowsByComposition.set(composition,rows)}
+    if(!rows.has(p.frontage))rows.set(p.frontage,[])
+    rows.get(p.frontage).push(p)
+  }
+  // Walk consecutive shop lots along each surveyed street in order. A
+  // shared cycle prevents the same sign repeating at a parcel boundary.
+  for(const rows of rowsByComposition.values()){
+    for(const row of rows.values()){
+      // Shop order runs along local +X (faceV, -faceU), which reverses on
+      // opposite sides of a street. Use one row frame for a stable ordering.
+      const {faceU,faceV}=row[0]
+      row.sort((a,b)=>(a.su-b.su)*faceV-(a.sv-b.sv)*faceU||(a.id<b.id?-1:a.id>b.id?1:0))
+      let offset=0
+      for(const p of row){p.tradeOffset=offset;offset+=(p.w>=22?3:2)}
+    }
+  }
+  // A county's main street has a radio/electrical repair service within
+  // walking distance of the junction, alongside the independently chosen
+  // food and civic programmes. Reserve one existing frontage; no lot moves.
+  const services=[]
+  for(const [composition,parcels] of parcelsByComposition){
+    if(parcels.some(p=>p.kind==='market'))continue
+    for(const p of parcels)if(p.kind==='commerce'&&p.frontage===SHELF_V&&Number.isInteger(p.tradeOffset)&&
+      Math.abs(p.su-c.seatU)<150)services.push({composition,p})
+  }
+  services.sort((a,b)=>Math.abs(a.p.su-c.seatU)-Math.abs(b.p.su-c.seatU)||
+    (a.p.id<b.p.id?-1:a.p.id>b.p.id?1:0))
+  if(services.length){
+    const {composition,p}=services[0]
+    const service=Object.freeze({...composition,trade:'workshop',serviceOffset:p.tradeOffset})
+    const lots=parcelsByComposition.get(composition)
+    for(const lot of lots)lot.composition=service
+    parcelsByComposition.delete(composition)
+    parcelsByComposition.set(service,lots)
+  }
+  coordinateCornerTrades(parcelsByComposition,center)
   for(const p of pads)if(p.kind==='estate')p.livingSide=p.faceV<0?-1:1
   const result={blocks,pads}
   layouts.set(c,result)

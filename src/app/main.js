@@ -13,6 +13,9 @@ import {mapFootprint} from '../world/footprints.js'
 import {weatherNames,clockText,clamp} from '../simulation/atmosphere.js'
 import {createLiveAtmosphere} from './live-atmosphere.js'
 import {Soundscape} from '../simulation/sound.js'
+import {ImmersiveVR} from './xr.js'
+import {applySceneEntry} from './scene-entry.js'
+import {makeDongfengDetails} from '../world/details/dongfeng-models.js'
 
 const $=id=>document.getElementById(id), body=document.body
 const canvas=$('world'),loading=$('loading'),lookHint=$('lookHint')
@@ -29,6 +32,7 @@ let unlocking=false,lockAfterUnlock=false,panelOpener=null
 let autoQuality=true,active=false,pendingPhoto=false,sounding=false,audioSeq=0,mapDirty=true
 let fps=0,count=0,slowFrames=0,fastFrames=0,attemptedHigh=0,lastMeasure=0,lastTime=0
 let contextPending=false,lostTimer=0,readyOnce=false
+let xr,frameId=0,resetScreenControls=()=>{}
 const activeLandmarks=()=>stream?stream.landmarks:authoredLandmarks
 const activeRoads=()=>stream?stream.roads:null
 const activeMapItems=()=>stream?stream.mapItems:neighborhood
@@ -74,10 +78,14 @@ function updateLookHint(){
 }
 function updateFocusTargets(){
   const modal=!!opened,clean=body.classList.contains('clean')
-  canvas.inert=modal
-  $('title').inert=modal||playing||clean
-  $('tools').inert=modal||locked||clean
-  $('touch').inert=modal||clean
+  const immersive=!!xr?.presenting
+  canvas.inert=modal||immersive
+  $('title').inert=modal||playing||clean||immersive
+  $('tools').inert=modal||locked||clean||immersive
+  $('touch').inert=modal||clean||immersive
+  $('settings').inert=immersive
+  $('mapPanel').inert=immersive
+  $('curtain').inert=immersive
 }
 function setLocked(value){
   locked=value;body.classList.toggle('locked',locked)
@@ -91,7 +99,7 @@ function setPlaying(){
   }
 }
 function requestMouse(){
-  if(touch||!playing||opened||drag||contextPending||!canvas.requestPointerLock)return
+  if(xr?.presenting||touch||!playing||opened||drag||contextPending||!canvas.requestPointerLock)return
   if(document.pointerLockElement){
     if(unlocking)lockAfterUnlock=true
     return
@@ -136,6 +144,7 @@ function panel(name='',trigger=document.activeElement){
     }
   }else{
     $('countyMap')._atlasCleanup?.()
+    if(xr?.presenting){panelOpener=null;return}
     const target=panelOpener?.isConnected&&!panelOpener.closest('[hidden],[inert]')?panelOpener:canvas
     panelOpener=null
     target.focus({preventScroll:true})
@@ -480,7 +489,7 @@ function controls(){
   }
   canvas.addEventListener('contextmenu',e=>e.preventDefault())
   canvas.addEventListener('pointerdown',e=>{
-    if(e.button!==0||opened||locked||drag)return
+    if(xr?.presenting||e.button!==0||opened||locked||drag)return
     setPlaying()
     canvas.focus({preventScroll:true})
     canvas.setPointerCapture(e.pointerId)
@@ -488,7 +497,7 @@ function controls(){
     updateLookHint()
   })
   canvas.addEventListener('pointermove',e=>{
-    if(opened||locked||drag?.id!==e.pointerId)return
+    if(xr?.presenting||opened||locked||drag?.id!==e.pointerId)return
     const x=e.clientX-drag.x,y=e.clientY-drag.y,k=e.pointerType==='touch'?.0051:.0032
     walker.turn(x*k,y*k)
     drag.len+=Math.abs(x)+Math.abs(y);drag.x=e.clientX;drag.y=e.clientY
@@ -508,6 +517,12 @@ function controls(){
   canvas.addEventListener('lostpointercapture',cancelDrag)
   document.addEventListener('pointerlockchange',()=>{
     const wasLocked=locked,nowLocked=document.pointerLockElement===canvas
+    if(xr?.presenting){
+      lockAfterUnlock=false
+      if(nowLocked)release()
+      setLocked(false)
+      return
+    }
     if(nowLocked)drag=null
     walker.stop()
     setLocked(nowLocked)
@@ -523,7 +538,7 @@ function controls(){
   })
   document.addEventListener('pointerlockerror',updateLookHint)
   document.addEventListener('mousemove',e=>{
-    if(locked&&!opened)walker.turn(e.movementX*.00232,e.movementY*.00232)
+    if(!xr?.presenting&&locked&&!opened)walker.turn(e.movementX*.00232,e.movementY*.00232)
   })
   const stick=$('stick')
   let stickId=null
@@ -537,13 +552,25 @@ function controls(){
   stick.onpointerdown=e=>{if(stickId!==null)return;stickId=e.pointerId;stick.setPointerCapture(e.pointerId);joystick(e)}
   stick.onpointermove=e=>{if(e.pointerId===stickId)joystick(e)}
   stick.onlostpointercapture=e=>{if(e.pointerId!==stickId)return;stickId=null;walker.stick=[0,0];stick.firstElementChild.style.transform=''}
+  const resetFlyKeys=[]
   for(const button of $('flyKeys').children){
     let activeId=null
+    resetFlyKeys.push(()=>{
+      if(activeId!==null){try{button.releasePointerCapture(activeId)}catch{};activeId=null}
+    })
     button.onpointerdown=e=>{if(activeId!==null)return;activeId=e.pointerId;button.setPointerCapture(e.pointerId);walker.keys.add(button.dataset.key)}
     button.onlostpointercapture=e=>{if(e.pointerId!==activeId)return;activeId=null;walker.keys.delete(button.dataset.key)}
   }
+  resetScreenControls=()=>{
+    if(drag){try{canvas.releasePointerCapture(drag.id)}catch{};drag=null}
+    if(stickId!==null){try{stick.releasePointerCapture(stickId)}catch{};stickId=null}
+    for(const reset of resetFlyKeys)reset()
+    stick.firstElementChild.style.transform=''
+    walker.stop()
+  }
   const travel=['KeyW','KeyA','KeyS','KeyD','KeyQ','KeyE','ArrowUp','ArrowDown','ArrowLeft','ArrowRight','ShiftLeft','ShiftRight','Space','ControlLeft','PageUp','PageDown']
   window.addEventListener('keydown',e=>{
+    if(xr?.presenting)return
     const c=e.code
     const flyDescend=walker.flying&&walker.keys.has('ControlLeft')&&travel.includes(c)
     if(e.metaKey||e.altKey||e.ctrlKey&&c!=='ControlLeft'&&!flyDescend)return
@@ -589,8 +616,8 @@ function controls(){
     }
   })
   window.addEventListener('keyup',e=>walker.keys.delete(e.code))
-  window.addEventListener('blur',()=>{walker.stop();drag=null;lockAfterUnlock=false;updateLookHint()})
-  window.addEventListener('resize',()=>{if(!contextPending)view.size(innerWidth,innerHeight)})
+  window.addEventListener('blur',()=>{if(xr?.presenting)xr.interruptTracking();else walker.stop();drag=null;lockAfterUnlock=false;updateLookHint()})
+  window.addEventListener('resize',()=>{if(!contextPending&&!xr?.session)view.size(innerWidth,innerHeight)})
   document.addEventListener('visibilitychange',()=>{
     lastTime=lastMeasure=0;count=0
     if(document.hidden){walker.stop();if(sounding)sound.setEnabled(false)}
@@ -606,6 +633,7 @@ function controls(){
 }
 function fail(e,recoverable=false){
   active=false
+  xr?.cancel()
   if(!recoverable)stream?.dispose()
   console.error(e)
   loading.classList.remove('ready');loading.classList.add('error')
@@ -640,13 +668,35 @@ function adaptive(now){
   $('stats').textContent=stats+' · '+view.rayMode+' · 几何细节 '+visible+'/'+pages+' 页 '+(bytes/1048576).toFixed(1)+' MiB'
   updateReflectionMode()
 }
-function loop(now){
+function loop(now,frame){
   if(!active)return
-  if(!document.hidden&&!contextPending)try{
+  if(xr?.presenting&&!frame)return
+  if(!xr?.presenting&&frame)return
+  if((frame||!document.hidden)&&!contextPending)try{
     const dt=lastTime?clamp((now-lastTime)*.001,0,.125):0
+    let xrPose
+    let listenerYaw=walker.yaw
     lastTime=now
     state.update(dt)
-    walker.update(dt,view.camera)
+    if(frame){
+      const pose=frame.getViewerPose(xr.space)
+      const p=pose?.transform.position,q=pose?.transform.orientation
+      const valid=p&&q&&Number.isFinite(p.x)&&Number.isFinite(p.y)&&Number.isFinite(p.z)&&
+        Number.isFinite(q.x)&&Number.isFinite(q.y)&&Number.isFinite(q.z)&&Number.isFinite(q.w)
+      if(valid){
+        xrPose=pose
+        xr.input(pose)
+        const rigYaw=walker.yaw
+        const headYaw=Math.atan2(2*(q.w*q.y+q.x*q.z),1-2*(q.y*q.y+q.x*q.x))
+        walker.yaw+=headYaw
+        listenerYaw=walker.yaw
+        walker.update(dt,view.camera)
+        walker.yaw=rigYaw
+      }else{
+        xrPose=null
+        xr.interruptTracking()
+      }
+    }else walker.update(dt,view.camera)
     const destination=stream?.destination,goingHome=stream?.home
     if(stream&&stream.update(walker,view)){
       mapDirty=true
@@ -665,17 +715,18 @@ function loop(now){
     // A saved photograph gets the full resolution of the chosen preset,
     // even when adaptive scaling has reduced the interactive framebuffer.
     const scale=view.scale
-    if(pendingPhoto){
+    if(pendingPhoto&&!frame){
       if(scale<1){view.scale=1;view.size(innerWidth,innerHeight)}
       view.settleGeometry()
     }
-    view.render(state)
+    if(frame)xr.render(frame,state,xrPose)
+    else view.render(state)
     if(sounding){
       const groves=stream?.trees?.length?nearestGroves(stream.trees,walker.x,walker.z):null
       sound.update({time:state.time,hour:state.hour,rain:state.rain,cloud:state.cloud,mist:state.mist,
-        speed:walker.speed,flying:walker.flying,indoor:walker.indoor,x:walker.x,z:walker.z,yaw:walker.yaw,groves,seeded:!!stream})
+        speed:walker.speed,flying:walker.flying,indoor:walker.indoor,x:walker.x,z:walker.z,yaw:frame?listenerYaw:walker.yaw,groves,seeded:!!stream})
     }
-    if(pendingPhoto){
+    if(pendingPhoto&&!frame){
       capture()
       if(scale<1){view.scale=scale;view.size(innerWidth,innerHeight)}
     }
@@ -683,9 +734,12 @@ function loop(now){
       readyOnce=true;loading.classList.remove('error');retry.hidden=true;loading.classList.add('ready')
     }
     if(!locked||opened)updateClock()
-    adaptive(now)
-  }catch(e){if(!contextPending){fail(e);return}}
-  requestAnimationFrame(loop)
+    if(!frame)adaptive(now)
+  }catch(e){
+    if(frame&&!contextPending){console.error('VR frame failed',e);xr.abort();return}
+    if(!contextPending){fail(e);return}
+  }
+  frameId=frame?xr.session?.requestAnimationFrame(loop):requestAnimationFrame(loop)
 }
 function nearestGroves(trees,x,z){
   const out=[]
@@ -698,12 +752,13 @@ function nearestGroves(trees,x,z){
 }
 async function start(){
   status.textContent='正在载入街景和光照…'
-  const maps=resources(touch||navigator.deviceMemory<=4,townSeed===null)
+  const maps=resources(touch||navigator.deviceMemory<=4,townSeed===null,townSeed!==null&&townGen==='v3')
   if(townSeed!==null){
     status.textContent='正在生成附近的街巷…'
     stream=new TownStream(townSeed,startQ>0,townGen)
   }
   const [data,tex]=await Promise.all([stream?stream.start():makeWorld(),maps])
+  if(townSeed===null)tex.dongfengDetails=makeDongfengDetails()
   walker=new Walker(data)
   if(stream)Object.assign(tex,townMaps(data.fields))
   renderer=graphics(canvas)
@@ -711,7 +766,7 @@ async function start(){
   canvas.addEventListener('webglcontextlost',e=>{
     e.preventDefault()
     contextPending=true;readyOnce=false
-    walker.stop();drag=null;release();updateLookHint()
+    xr?.cancel();walker.stop();drag=null;release();updateLookHint()
     status.textContent='正在恢复画面…'
     loading.classList.remove('ready')
     lostTimer=setTimeout(()=>{if(contextPending)fail(Error('Context unavailable'),true)},12500)
@@ -728,8 +783,57 @@ async function start(){
   await new Promise(ok=>requestAnimationFrame(ok))
   if(gl.isContextLost())await new Promise(ok=>canvas.addEventListener('webglcontextrestored',ok,{once:true}))
   view=new View(renderer,data,tex,startQ)
+  applySceneEntry(location.hash,{seed:townSeed,gen:townGen,landmarks:activeLandmarks(),walker,view,state})
   controls();updatePanel()
-  if(__TEST__)window.__tour={view,walker,stream,state,sound,renderer,go,weather,hour,ready:()=>readyOnce,quality:()=>autoQuality}
-  active=true;requestAnimationFrame(loop)
+  const syncXRQuality=()=>{
+    for(const button of document.querySelectorAll('[data-xr-quality]')){
+      const selected=button.dataset.xrQuality===xr.clarity
+      button.classList.toggle('selected',selected)
+      button.setAttribute('aria-pressed',String(selected))
+      button.disabled=xr.starting||!!xr.session
+    }
+  }
+  xr=new ImmersiveVR({renderer,view,walker,stream,onFrame:loop,
+    onStart:()=>{
+      cancelAnimationFrame(frameId);lastTime=0;resetScreenControls();release()
+      body.classList.add('immersive');$('xrExit').hidden=false
+      panel();setPlaying();updateFocusTargets()
+      for(const button of document.querySelectorAll('.xr-button'))button.textContent='退出 VR'
+      syncXRQuality();$('xrExit').focus({preventScroll:true})
+    },
+    onEnd:()=>{
+      body.classList.remove('immersive');$('xrExit').hidden=true;updateFocusTargets()
+      for(const button of document.querySelectorAll('.xr-button'))button.textContent='进入 VR'
+      if(!contextPending)canvas.focus({preventScroll:true})
+      syncXRQuality();checkXR();lastTime=lastMeasure=0;if(active)frameId=requestAnimationFrame(loop)
+    },
+    onStatus:message=>{$('settings').querySelector('.xr-status').textContent=message;if(message.startsWith('无法进入'))notify(message)}})
+  for(const button of document.querySelectorAll('.xr-button'))button.onclick=async()=>{
+    const pending=xr.toggle()
+    syncXRQuality()
+    try{await pending}finally{syncXRQuality()}
+  }
+  for(const button of document.querySelectorAll('[data-xr-quality]'))button.onclick=()=>{
+    xr.setClarity(button.dataset.xrQuality)
+    syncXRQuality()
+  }
+  const checkXR=async()=>{
+    if(xr.presenting||xr.starting)return
+    const label=$('settings').querySelector('.xr-status')
+    label.textContent='正在检查 VR 支持情况…'
+    const message=await xr.support()
+    if(xr.presenting||xr.starting)return
+    label.textContent=message||'设备支持 VR，可以进入。'
+    for(const button of document.querySelectorAll('.xr-button'))button.disabled=!!message
+    document.querySelector('#title .xr-button').hidden=!!message
+    $('xrQuality').hidden=!!message
+    $('xrHints').hidden=!!message
+    syncXRQuality()
+  }
+  $('xrRetry').onclick=checkXR
+  navigator.xr?.addEventListener?.('devicechange',checkXR)
+  checkXR()
+  if(__TEST__)window.__tour={view,walker,stream,state,sound,renderer,xr,go,weather,hour,ready:()=>readyOnce,quality:()=>autoQuality}
+  active=true;frameId=requestAnimationFrame(loop)
 }
 start().catch(fail)

@@ -3,6 +3,7 @@ import * as T from 'three'
 import assets from 'virtual:assets'
 import {transformVolume,volumeLayout} from './volume-codec.js'
 import scales from '../../assets/materials.json' with {type:'json'}
+import {proxyFoliageRect,proxyFoliageSprite} from '../world/v3/proxy-foliage-sprite.js'
 function image(key){
   const name=key+'.webp'
   const data=assets[name]
@@ -11,9 +12,11 @@ function image(key){
   img.src=__WEB__?data:'data:image/webp;base64,'+data
   return img.decode().then(()=>img)
 }
-async function texture(key,tile=false,ani=2,town=false,compact=false){
-  const img=await image(key)
-  const map=new T.Texture(town?paintPlates(img,compact):img)
+async function texture(key,tile=false,ani=2,town=false,compact=false,v3Foliage=false){
+  const sprite=v3Foliage?new Image():null
+  if(sprite)sprite.src=proxyFoliageSprite
+  const [img]=await Promise.all([image(key),sprite?.decode()])
+  const map=new T.Texture(town?paintPlates(img,compact,sprite?{image:sprite,rect:proxyFoliageRect}:null):img)
   map.flipY=false;map.anisotropy=ani
   if(tile)map.wrapS=T.RepeatWrapping
   map.needsUpdate=true
@@ -159,13 +162,13 @@ function noise(){
 }
 // Runtime towns supply their own probe and ground fields. Leave the static
 // maps compressed in that case, including on a context restore.
-export async function resources(compact=false,useBake=true){
+export async function resources(compact=false,useBake=true,v3Foliage=false){
   if(!useBake){
     for(const unused of ['contact.webp','corners.gz','irradiance.gz','sunbounce.gz'])delete assets[unused]
   }
   const [uMaps,uNorm,uIrr,uAtlas,uCloudVolume,uMoonTex,uContact,visibility,uSunBounce]=await Promise.all([
     arrayTexture('m',compact?640:1792),arrayTexture('n',compact?512:1344),useBake?irradiance():null,
-    texture('atlas',false,4,!useBake,compact),cloudVolume(),texture('luna',true),
+    texture('atlas',false,4,!useBake,compact,!useBake&&v3Foliage),cloudVolume(),texture('luna',true),
     useBake?texture('contact'):null,useBake?inflate('corners'):null,useBake?sunBounce():null
   ])
   return {visibility,uScale:scales.map(x=>new T.Vector3(...x)),uMaps,uNorm,uIrr,uSunBounce,uAtlas,uCloudVolume,uMoonTex,uContact,uDither:dither(),uNoise:noise()}

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import {createHash} from 'node:crypto'
 import {FX,M,stride} from '../../src/world/geometry.js'
 import {compileV3Tile} from '../../src/world/v3/compile.js'
 import {countyPlan,createSurvey} from '../../src/world/v3/county.js'
@@ -63,15 +64,37 @@ function sidewalkMesh(tile){
 const reportOnly=process.argv.includes('--report')
 const mm=n=>Math.round(n*1000)
 const quantile=(arr,t)=>arr.slice().sort((a,b)=>a-b)[Math.floor((arr.length-1)*t)]
+// Pristine 5cf215d fails the old raw-JSON fingerprint 0xc43a9233 on
+// Node 22.16/macOS (0x4365d89b) and Chrome 159 (0xe2e8b23f). Transcendental
+// results in the six top-level position/direction/size fields differ by at
+// most 5.69e-14 in these fixtures. Canonicalize only those fields to 1e-9,
+// over 970,000 times finer than a 1/1024 m survey tick. IDs, ordering,
+// discrete values and every nested court/open-block field remain exact.
+// Each county digest was independently derived from pristine 5cf215d and
+// matched across those Node and Chrome runs. Grade thresholds below are not
+// normalized or relaxed.
+const releasedLayouts=[
+  '44514dc6ccbd5d407abbc94d0aa7197eecd91bd689f6974ec1f36aa9c5321feb',
+  '78acb44308352863af8d2ac18f1f07d4db1462bea59a0c9d1ab9ea9524b034f8',
+  '55afc1b36d9070df03f1985c4484380bba825aa67c01ff6c237542b59ffb326d',
+  '213f3078fd363a257b330187ea64a62cca86cdd6ea820377e1aa0f410fc5e542',
+  '7359ee6b1ff904f2c0e463aa19700773cea6afd53c4cbc5b29773372a30626a8',
+]
+const layoutRow=p=>[p.id,p.kind,p.su,p.sv,p.faceU,p.faceV,p.w,p.d,p.frontage,p.floors,p.court,p.openBlock]
+const canonicalRow=row=>row.map((value,i)=>i>=2&&i<=7&&!Number.isInteger(value)?Math.round(value*1e9)/1e9:value)
+const layoutDigest=rows=>createHash('sha256').update(JSON.stringify(rows.map(canonicalRow))).digest('hex')
 let count=0,meshCount=0,layout=2166136261
 const surveyed=[],measured=[]
+const layoutChecks=[]
 for(const [seed,k,j] of [[0,0,0],[42,0,0],[731,0,0],[2025,0,0],[5435,3,0]]){
   const survey=createSurvey(seed,world(seed)),{root,frame}=survey
   const c=countyPlan(root,k,j),bound=[c.seatU-380,c.seatU+300,c.seatV-440,c.seatV+350]
   const pads=compoundsInBounds(root,...bound).filter(p=>p.id.startsWith(`${c.id}/`)&&p.sector!=='village')
+  const rows=pads.map(layoutRow)
+  layoutChecks.push({seed,k,j,rows,digest:layoutDigest(rows)})
   count+=pads.length
   for(const p of pads){
-    for(const char of JSON.stringify([p.id,p.kind,p.su,p.sv,p.faceU,p.faceV,p.w,p.d,p.frontage,p.floors,p.court,p.openBlock])){
+    for(const char of JSON.stringify(layoutRow(p))){
       layout=Math.imul(layout^char.charCodeAt(0),16777619)>>>0
     }
   }
@@ -116,7 +139,14 @@ const [median,p80,p90]=[.5,.8,.9].map(t=>mm(quantile(surveyed,t)))
 const [meshMedian,mesh80]=[.5,.8].map(t=>mm(quantile(measured,t)))
 console.log(`frontage grade — ${count} pad layouts (${layout.toString(16)}), ${surveyed.length} surveyed offsets median/p80/p90 ${median}/${p80}/${p90} mm, ${meshCount} mesh offsets median/p80 ${meshMedian}/${mesh80} mm`)
 if(!reportOnly){
-  assert.equal(layout,0xc43a9233,'vertical fitting changed a released lot or court layout')
   assert.ok(median<=9&&p80<=28&&p90<=85,'too many frontage pads missed the surveyed sidewalk grade')
   assert.ok(meshMedian<=12&&mesh80<=35,'finished sidewalk and pad levels diverged in streamed meshes')
+  for(const [i,{seed,k,j,digest}] of layoutChecks.entries())
+    assert.equal(digest,releasedLayouts[i],`released lot/court layout changed: seed ${seed}, county ${k},${j}`)
+  // Guard against inadvertently normalizing away a meaningful layout edit.
+  const sample=layoutChecks[0].rows[0],original=layoutDigest([sample])
+  for(const [index,change] of [[0,v=>v+'/changed'],[2,v=>v+1/1024],[4,v=>v+1/1024],[9,v=>v+1]]){
+    const mutated=sample.slice();mutated[index]=change(mutated[index])
+    assert.notEqual(layoutDigest([mutated]),original,`layout mutation at field ${index} escaped snapshot`)
+  }
 }

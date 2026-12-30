@@ -279,7 +279,19 @@ function balcony(x,y,z,w,level,seed,identity){
     }
   })
 }
+// Door jamb openings must also interrupt both continuous dado cap strips.
+const lobbyDoors=[-2.61,2.61],lobbyDoorFrame=1.28
+function lobbyCapSpans(d,mail){
+  const edge=d*.5, clearance=lobbyDoorFrame*.5+.08, mailHalf=.76
+  const cuts=[[lobbyDoors[0]-clearance,lobbyDoors[0]+clearance],
+    ...(mail?[[-mailHalf,mailHalf]]:[]),[lobbyDoors[1]-clearance,lobbyDoors[1]+clearance]]
+  const spans=[];let start=-edge
+  for(const [a,b] of cuts){if(a>start)spans.push([start,Math.min(a,edge)]);start=Math.max(start,b)}
+  if(start<edge)spans.push([start,edge])
+  return spans.filter(([a,b])=>b>a)
+}
 function lobby(w,d){
+  const spans={[-1]:lobbyCapSpans(d,false),[1]:lobbyCapSpans(d,true)}
   // Open passage through a residential slab, with inset entry doors.
   flat(0,.049,0,w,d,0x918c79,2)
   box(0,3.021,0,w,.141,d,0xd8d2be,3)
@@ -287,24 +299,33 @@ function lobby(w,d){
     // Repeated soffit beams and a low wall cap carry the eye through the
     // passage without narrowing its walkable opening.
     for(const z of [-3,-1,1,3])box(0,2.92,z,w,.16,.16,0xaaa899,7)
-    for(const k of [-1,1])box(k*(w*.5-.11),1.48,0,.16,.12,d,0xaca997,7)
+    for(const k of [-1,1])for(const [a,b] of spans[k])
+      box(k*(w*.5-.11),1.48,(a+b)*.5,.16,.12,b-a,0xaca997,7)
   })
   for(let k of [-1,1]){
     box(k*(w/2-.038),.692,0,.085,1.36,d+.11,0x587a69,12)
-    box(k*(w/2-.04),1.427,0,.095,.089,d+.1,0x475046,10)
+    for(const [a,b] of spans[k])
+      box(k*(w/2-.04),1.427,(a+b)*.5,.095,.089,b-a,0x475046,10)
     local(-k*(w/2-.068),0,0,k*Q,()=>{
-      for(let dz of [-2.61,2.61]){
-        box(dz,1.1,0,1.28,2.23,.119,0x453e37,10)
+      for(let dz of lobbyDoors){
+        box(dz,1.1,-.00425,lobbyDoorFrame,2.23,.1275,0x453e37,10)
         box(dz,1.098,.068,1.134,2.16,.069,green,12)
         for(let j=0;j<4;j++)box(dz,.35+j*.486,.113,.963,.396,.033,0x365a54,10)
         box(dz+.389,.993,.148,.166,.059,.129,0xc1995b)
-        panel(dz,1.528,.142,.339,.339,'door')
-        panel(dz,2.381,.105,.458,.166,'enter')
+        panel(dz,1.528,.131,.339,.339,'door')
+        // Mount the enamel unit plate on the structural passage wall.
+        box(dz,2.381,-.058,.49,.20,.02,0x78817b,7)
+        panel(dz,2.381,-.047,.458,.166,'enter')
       }
-      if(k===1)panel(0,1.572,.072,.832,.618,'notice')
+      if(k===1){
+        // Backboard reaches into the existing wall; the notice sits above
+        // both dado strips and cannot float in front of the masonry.
+        box(0,1.90,.0015,.882,.668,.139,0x9a9889,7)
+        panel(0,1.90,.073,.832,.618,'notice')
+      }
       else for(let j=0;j<5;j++)for(let p=0;p<3;p++){
-        box((j-2)*.294,1.36+p*.233,.114,.28,.212,.134,vary(0x345c55),10)
-        panel((j-2)*.294,1.406+p*.233,.19,.205,.022,-1,0x222826)
+        box((j-2)*.294,1.36+p*.233,.0565,.28,.212,.249,vary(0x345c55),10)
+        panel((j-2)*.294,1.406+p*.233,.183,.205,.022,-1,0x222826)
       }
     })
   }
@@ -431,9 +452,15 @@ function buildHouse(x,z,yaw,num,levels,slots,far,depth,family){
           for(const k of [-1,1])for(let j=0;j<4;j++)
             panel(k*(gap*.5+.29),.5+j*.48,.458,.2,.11,M.tile,identity.frame)
         })
-        panel(0,3.375,.756,1.048,.396,'enter')
-        panel(2.657,2.126,.063,.68,.437,family?'unit'+(num%64):'no'+(num%9))
-        panel(-2.59,1.647,.077,.674,.514,'notice',0xe4dac2)
+        // Mount the entry plate on the forward edge of the hood, with its
+        // solid backing overlapping the masonry instead of floating in air.
+        box(0,3.35,1.55,1.12,.52,.12,0x777f7a,7)
+        panel(0,3.375,1.614,1.048,.396,'enter')
+        // The doorway piers provide narrow mounting surfaces between the
+        // drainpipes and the adjacent barred window openings.
+        for(const k of [-1,1])box(k*2.17,1.86,.466,.42,.34,.045,0xaaa491,7)
+        panel(2.17,1.86,.491,.40,.258,family?'unit'+(num%64):'no'+(num%9))
+        panel(-2.17,1.86,.491,.40,.302,'notice',0xe4dac2)
         box(-1.051,2.834,1.012,.171,.158,.171,0xecd4a2,-1,3,4)
         light(-1,2.65,1.073,.77)
       }

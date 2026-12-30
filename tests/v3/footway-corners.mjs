@@ -22,7 +22,7 @@ const uv=({u,v})=>[u,v]
 
 function surfaces(tile,x,z,centre,includeFloor=false){
   const faces=[]
-  for(const {data,index} of tile.meshes)for(let k=0;k<index.length;k+=3){
+  for(const [mesh,{data,index}] of tile.meshes.entries())for(let k=0;k<index.length;k+=3){
     const a=index[k]*stride,b=index[k+1]*stride,c=index[k+2]*stride
     const mat=data[a+11],fx=data[a+12]
     const road=mat===M.asphalt&&fx===FX.wet,paver=fx===FX.paver
@@ -35,12 +35,13 @@ function surfaces(tile,x,z,centre,includeFloor=false){
     if(x0>centre[0]+11||x1<centre[0]-11||z0>centre[1]+11||z1<centre[1]-11)continue
     const det=orient(...poly)
     if(det>=-1e-8)continue
-    faces.push({poly,det,ys:[data[a+1],data[b+1],data[c+1]],x0,x1,z0,z1,road,paver,curb,bed,earth})
+    faces.push({poly,det,ys:[data[a+1],data[b+1],data[c+1]],x0,x1,z0,z1,mesh,road,paver,curb,bed,earth,
+      structural:includeFloor&&mat===M.stone&&!road&&!paver&&!curb&&!bed&&!earth})
   }
   return faces
 }
 
-function topAt(faces,[x,z]){
+function topAt(faces,[x,z],structuralCap=Infinity){
   let top=null
   for(const f of faces){
     if(x<f.x0||x>f.x1||z<f.z0||z>f.z1)continue
@@ -48,9 +49,78 @@ function topAt(faces,[x,z]){
     const w=[orient(b,c,p)/f.det,orient(c,a,p)/f.det,orient(a,b,p)/f.det]
     if(w.some(t=>t< -1e-8))continue
     const y=w.reduce((sum,t,i)=>sum+t*f.ys[i],0)
+    if(f.structural&&y>structuralCap)continue
     if(!top||y>top.y)top={...f,y}
   }
   return top
+}
+
+// Find actual downward-facing stone undersides independently from the walk
+// faces. An overhead slab is only excluded from the visible-walk comparison
+// when its underside clears the same 1.723 m envelope Walker.resolve uses.
+function stoneUndersides(tile,x,z){
+  const faces=[]
+  for(const [mesh,{data,index}] of tile.meshes.entries())for(let k=0;k<index.length;k+=3){
+    const a=index[k]*stride,b=index[k+1]*stride,c=index[k+2]*stride
+    if(data[a+11]!==M.stone||data[a+12]===FX.wet)continue
+    const poly=[a,b,c].map(i=>[x+data[i],z+data[i+2]])
+    const det=orient(...poly)
+    if(det<=1e-8)continue
+    const xs=poly.map(p=>p[0]),zs=poly.map(p=>p[1])
+    faces.push({poly,det,ys:[data[a+1],data[b+1],data[c+1]],x0:Math.min(...xs),x1:Math.max(...xs),z0:Math.min(...zs),z1:Math.max(...zs),mesh})
+  }
+  return faces
+}
+function faceY(f,[x,z]){
+  if(x<f.x0||x>f.x1||z<f.z0||z>f.z1)return null
+  const [a,b,c]=f.poly,p=[x,z]
+  const w=[orient(b,c,p)/f.det,orient(c,a,p)/f.det,orient(a,b,p)/f.det]
+  return w.some(t=>t< -1e-8)?null:w.reduce((sum,t,i)=>sum+t*f.ys[i],0)
+}
+function undersideAt(faces,point,upper,upperY){
+  let lowest=Infinity
+  for(const f of faces){
+    // Slab top and underside should share projected bounds and batch. This is
+    // not object identity after batching, so select the lowest matching face.
+    if(f.mesh!==upper.mesh||['x0','x1','z0','z1'].some(k=>Math.abs(f[k]-upper[k])>1e-5))continue
+    const y=faceY(f,point)
+    // The 0.5 m bound is conservative: unusually thick overheads fail
+    // rather than being silently ignored. If faces overlap, use the lowest.
+    if(y!==null&&y<=upperY&&upperY-y<=.5&&y<lowest)lowest=y
+  }
+  return lowest
+}
+function walkSurface(faces,undersides,point,walk){
+  const headroom=1.723 // Walker.resolve vertical envelope
+  const top=topAt(faces,point,walk+headroom)
+  let overhead=false,clearance=Infinity,clear=true
+  for(const f of faces){
+    if(!f.structural)continue
+    const y=faceY(f,point)
+    if(y===null||y<=walk+headroom)continue
+    overhead=true
+    const underside=undersideAt(undersides,point,f,y)
+    if(underside===Infinity){clear=false;clearance=-Infinity;continue}
+    clearance=Math.min(clearance,underside-walk)
+    if(underside-walk<headroom)clear=false
+  }
+  return {top,overhead,clearance,clear}
+}
+
+// Controls: a 66 mm real surface step stays visible, a low underside fails
+// clearance, and a high slab with a measured underside is not mistaken for
+// the walk. Coordinates intentionally share the same projected triangle.
+{
+  const poly=[[0,0],[0,2],[2,0]],det=orient(...poly),face=(y,structural=false)=>({poly,det,ys:[y,y,y],x0:0,x1:2,z0:0,z1:2,structural})
+  const downPoly=[poly[0],poly[2],poly[1]],down={poly:downPoly,det:orient(...downPoly),ys:[1.6,1.6,1.6],x0:0,x1:2,z0:0,z1:2}
+  const point=[.25,.25],floor=face(0),slab=face(2,true)
+  assert.ok(Math.abs(walkSurface([floor,face(.066,true)],[],point,0).top.y)>.01,'66 mm structural step must fail the existing tolerance')
+  assert.equal(walkSurface([floor,slab],[down],point,0).clear,false,'low overhead must fail clearance')
+  const high={...down,ys:[1.9,1.9,1.9]},result=walkSurface([floor,slab],[high],point,0)
+  assert.equal(result.top.y,0);assert.equal(result.overhead,true);assert.equal(result.clear,true)
+  assert.ok(walkSurface([floor,face(.4,true),slab],[high],point,0).top.y>.01,'0.4 m step under a high balcony must remain visible')
+  assert.equal(walkSurface([floor,slab],[{...high,x1:3}],point,0).clear,false,'unrelated underside must not certify an overhead slab')
+  assert.equal(walkSurface([floor,slab],[high,down],point,0).clear,false,'higher coincident underside must not hide a low overhang')
 }
 
 // Intersect projected triangles, insetting the clip triangle by two
@@ -196,6 +266,7 @@ console.log(`Footway corners PASS — ${cornerProbes} public paving probes, ${cu
     const sample=createSupportSampler(tile.support,ox,oz)
     const walker=new Walker({levels:levels.map(shift),collision:collision.map(shift),surfaces:[sample],landmarks:[]})
     const faces=surfaces(tile,ox,oz,[10,0],true)
+    const undersides=stoneUndersides(tile,ox,oz)
     // Reconstruct the structural bed before comparing overlapping bedding
     // triangles. Worn soil is rendered 6 mm below its support datum.
     const beds=faces.filter(f=>f.bed||f.earth).map(f=>
@@ -204,8 +275,9 @@ console.log(`Footway corners PASS — ${cornerProbes} public paving probes, ${cu
       let previous
       for(let mm=4020;mm<=5610;mm+=5){
         const z=side*mm/1000,point=[x,z]
-        const top=topAt(faces,point),bed=topAt(beds,point)
         const raw=sample(x,z),walk=walker.floor(x,z,Infinity)
+        const {top,overhead,clear,clearance}=walkSurface(faces,undersides,point,walk)
+        const bed=topAt(beds,point)
         const tag=`Seed 42 forecourt at (${x}, ${z.toFixed(3)})`
         probes++
         if(!top||!bed||!Number.isFinite(raw)||!Number.isFinite(walk)){
@@ -213,6 +285,7 @@ console.log(`Footway corners PASS — ${cornerProbes} public paving probes, ${cu
           continue
         }
         const bedY=bed.y
+        if(!clear)gradeFailures.push(`${tag}: overhead stone underside has insufficient or missing clearance (${clearance} m, overhead=${overhead})`)
         if(Math.abs(raw-bedY)>1/Q||Math.abs(walk-raw)>1/Q||Math.abs(top.y-walk)>.01)
           gradeFailures.push(`${tag}: visible ${top.y}, bed ${bedY}, raw support ${raw}, Walker floor ${walk}`)
         if(previous){

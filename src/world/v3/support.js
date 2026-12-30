@@ -13,7 +13,7 @@ const RASTER_N=288   // 12.5 cm resolution matching existing window.js heights r
 
 // Pack tile-local structural triangles (array of {tri:[[xQ,yQ,zQ]x3], passable, isStair})
 // where xQ, zQ are relative to the tile center in [-18*Q, +18*Q].
-export function packSupport(structuralTris){
+export function packSupport(structuralTris,{raster=true}={}){
   const nTris=structuralTris.length
   // XZ stay on the exact integer lattice (±18,432 ticks). A graded
   // height can carry fractions of a tick: preserve the GPU vertex value.
@@ -53,15 +53,22 @@ export function packSupport(structuralTris){
   for(let b=0;b<BINS*BINS;b++)for(const t of buckets[b])binTri[ptr++]=t
 
   // Also build 288x288 Int32 millimetres diagnostic/compatibility raster sampled at cell centers.
-  const packed={xyzQ,tri:triIdx,kind,binStart,binTri,heights:new Int32Array(RASTER_N*RASTER_N)}
+  const packed={xyzQ,tri:triIdx,kind,binStart,binTri}
+  if(raster)packed.heights=rasterizeSupport(packed)
+  return packed
+}
+
+// Materialize the compatibility raster on demand when requested by a caller.
+export function rasterizeSupport(packed){
+  const heights=new Int32Array(RASTER_N*RASTER_N)
   const sampler=createSupportSampler(packed,0,0)
   for(let iz=0;iz<RASTER_N;iz++)for(let ix=0;ix<RASTER_N;ix++){
     const lx=-18+(ix+0.5)*TILE_SIZE/RASTER_N
     const lz=-18+(iz+0.5)*TILE_SIZE/RASTER_N
     const h=sampler(lx,lz)
-    packed.heights[iz*RASTER_N+ix]=Number.isFinite(h)?Math.round(h*1000):NO_SUPPORT
+    heights[iz*RASTER_N+ix]=Number.isFinite(h)?Math.round(h*1000):NO_SUPPORT
   }
-  return packed
+  return heights
 }
 
 // Create a Walker-compatible surface sampler(x, z) for a tile placed at world offset (ox, oz).
@@ -107,6 +114,6 @@ export function transferListOf(packed){
     packed.kind.buffer,
     packed.binStart.buffer,
     packed.binTri.buffer,
-    packed.heights.buffer,
+    ...(packed.heights?[packed.heights.buffer]:[]),
   ]
 }

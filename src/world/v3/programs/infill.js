@@ -1,6 +1,6 @@
 // Compact, closed buildings for small spaces between larger planned lots.
 // Local +Z faces the street. The pad, eaves and all detail stay inside w × d.
-import {local,box,flat,panel,quad,triangle,solid,ground,M,FX,seeded,rand,pick,vary,
+import {local,lod,box,flat,panel,quad,triangle,solid,ground,M,FX,seeded,rand,pick,vary,
   column,rod,bladeLeaf,hangingFabric} from '../../geometry.js'
 import {infillSetback,publicFrontage} from '../commercial.js'
 import {retainingFoundation} from './foundation.js'
@@ -11,6 +11,7 @@ const walls=[
   [0xb8b1a0,M.plaster],[0xa47a65,M.redbrick],[0xc2c0b0,M.tile],
   [0xafa696,M.brick],[0xc0b6a1,M.plaster],[0x98715f,M.redbrick],
 ]
+const characterWalls={workUnit:[0,3,4],riverside:[0,3,4],oldStreet:[1,3,5],civic:[0,2,4],residential:[0,3,4]}
 const doors=[0x3c5c51,0x654b3b,0x52615d,0x6b4b40]
 const awnings=[0x9a4437,0x446879,0x617461,0x9b7048]
 
@@ -267,7 +268,8 @@ export function emitInfill(lx,lz,comp,spec,yawDisplay,proxy){
     throw new RangeError('Invalid infill dimensions, floors or use')
   const node=comp.buildingNode??comp.node
   const variant=bits(node,'infillVariant',0), roofKind=bits(node,'infillRoof',0)%3
-  const [wall,wallMat]=walls[variant%walls.length]
+  const wallChoices=characterWalls[comp.composition?.character]
+  const [wall,wallMat]=walls[wallChoices?wallChoices[variant%wallChoices.length]:variant%walls.length]
   const doorCol=doors[(variant>>>4)%doors.length],awning=awnings[(variant>>>7)%awnings.length]
   const sign=shops[bits(node,'infillTrade',0)%shops.length]
   const bw=w-.20,bd=d-.58,front=d/2-infillSetback,bz=front-bd/2,back=bz-bd*.5
@@ -377,7 +379,7 @@ export function emitInfill(lx,lz,comp,spec,yawDisplay,proxy){
     panel(patchX,1.75,front+.017,.28,.42,'notice',0xb7a38c)
 
     // Handcrafted street-level dressing, isolated from placement RNG.
-    seeded(bits(node,'infillLife',variant),()=>{
+    lod(1,()=>seeded(bits(node,'infillLife',variant),()=>{
       box(0,height-.04,front+.045,bw+.02,.09,.07,0x71685a,M.wood)
       if(roofKind===0)box(0,height+.13,front-.02,bw,.18,.10,wall,wallMat)
       const flySide=variant&1?1:-1
@@ -398,6 +400,6 @@ export function emitInfill(lx,lz,comp,spec,yawDisplay,proxy){
         panel(doorX+doorW*.5+.22,2.25,front+.024,.22,.14,'no'+(variant%9),0xffffff)
       }
       upperLife(variant,bays,bw/bays,levels,front)
-    })
+    }))
   })
 }

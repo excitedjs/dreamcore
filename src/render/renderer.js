@@ -71,6 +71,35 @@ function resizeWithDepth(rt,w,h,uniform,force=false){
   uniform.value=depth
 }
 const multiplyVP=(mat,cam)=>mat.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse)
+// Bounds include the vertex shader's largest displacement for rain in [0,1].
+// These bounds are used independently for every camera, including XR eyes and
+// orthographic shadow cameras; the ray-world acceleration structure is separate.
+export function baseMotionBounds(vertices){
+  const box=new T.Box3().makeEmpty(),lo=box.min,hi=box.max
+  for(let i=0;i<vertices.length;i+=stride){
+    const x=vertices[i],y=vertices[i+1],z=vertices[i+2],fx=vertices[i+12]
+    if(!Number.isFinite(x+y+z+fx))return null
+    let dx=0,dy=0,dz=0,power=0
+    if(fx===4||fx===5||fx===8||fx===15){
+      power=fx===8?.088:fx===4?.046:fx===15?.027*(1-vertices[i+7]):.023
+      if(fx===4&&vertices[i+11]===-1)power*=vertices[i+13]
+    }else if(fx===21)power=.034*vertices[i+13]*(1-vertices[i+7])
+    if(power){
+      const gust=Math.abs(power)*(1+.382+.63)*(1+.57)
+      dx=.72*gust;dz=.52*gust
+    }
+    if(fx===16){
+      const t=vertices[i+15],sail=Math.abs(t*(.48+.52*t))
+      dx=sail*(.048*(1+.312+.719)+Math.abs(vertices[i+3])*.029)
+      dz=sail*(.097*(1+.312+.719)+Math.abs(vertices[i+5])*.029)
+      dy=sail*(.012*(1+.312)**2+.009)
+    }
+    if(!Number.isFinite(dx+dy+dz))return null
+    lo.x=Math.min(lo.x,x-dx);lo.y=Math.min(lo.y,y-dy);lo.z=Math.min(lo.z,z-dz)
+    hi.x=Math.max(hi.x,x+dx);hi.y=Math.max(hi.y,y+dy);hi.z=Math.max(hi.z,z+dz)
+  }
+  return box.isEmpty()?null:box.expandByScalar(.005)
+}
 // Subpixel sequence shared by static accumulation and motion reprojection.
 const pattern=[[-3,1],[1,-3],[3,5],[-5,-5],[-1,7],[7,-1],[-7,3],[5,-7]]
 // Paired Halton samples keep the centroid at the centre of a pixel, even
@@ -115,7 +144,9 @@ export class View{
     this.quadScene.add(this.screenQuad)
     this.quadCam=ortho(2,2)
     this.lastLight=V3();this.lastShadow=-1;this.lastNear=-1;this.tick=0
+    this.practicalEye=V3()
     this.static=[];this.sao=true;this.indirect=true;this.reflect=true
+    this.baseFrustum=new T.Frustum();this.baseVP=M4();this.baseOffset=V3()
     this.main=target(true,false,8,2)
     // Only colour needs half floats. The second attachment encodes material,
     // roughness and a local normal on a fixed, byte-exact grid.
@@ -137,7 +168,7 @@ export class View{
     this.detailShadow=target(true,true,Math.min(maxTex,[8,1536,2048,3072][quality]))
     this.quality=quality;this.scale=1
     this.floatTargets=r.extensions.has('EXT_color_buffer_float')||r.extensions.has('EXT_color_buffer_half_float')
-    const {visibility,...maps}=tex
+    const {visibility,dongfengDetails=[],...maps}=tex
     this.contacts=(data.contacts??[]).map(row=>({row,distance:0}))
     this.closeContacts=[]
     const values={...maps,uContactGround:v3?maps.uContactGround:null,uDistrict:V3(),uRange:V3(),uHorizonNoiseOffset:V2(),uSeededV3:+v3,uTerrainHorizon:0,uHistoryDepth:v3?.085:.111,
@@ -146,7 +177,7 @@ export class View{
       uLocalGI:this.localGI.texture,uIndirectGain:0,
       uSurface:surfaceInfo,uRays:this.rayField.texture,uRayTree:null,uRaySize:V2(),uNodeLimit:0,
       uNearVP:M4(),uNearShadow:this.detailShadow.depthTexture,uNearRes:this.detailShadow.width,uNearCenter:this.nearCenter,uCloudPrevious:null,uCloudNext:null,uCloudBlend:1,uWindDelta:V2(),uCloudSun:V3(),uCloudTime:0,uCoverage:0,uCloudSteps:24,uDay:0,uDusk:0,uLamps:0,uWet:0,uRain:0,uCloud:0,uMist:0,uTime:0,uQuality:quality,uNightGain:1,
-      uReproject:M4(),uHistory:0,uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),
+      uReproject:M4(),uHistory:0,uShadowRes:this.shadow.width,uSun:V3(),uMoon:V3(),uLight:V3(),uKey:V3(),uFill:V3(),uHaze:V3(),uEye:V3(),uMotionEye:V3(),uStereo:0,
       uSize:V2(),uInvVP:M4(),uVP:M4(),uLightVP:M4(),uRoofVP:M4(),uAxis:V2(),uClip:new T.Vector2(this.camera.near,this.camera.far),
       uShowAO:1,uReflect:1,uAOsize:V2(),uProj:1,uImage:this.mix.texture,uPrevious:this.history.texture,uWeight:0,
       uRoof:this.roof.depthTexture,uShadow:this.shadow.depthTexture,uMain:this.main.texture,uDepth:this.main.depthTexture,
@@ -159,7 +190,7 @@ export class View{
     })
     this.dome=new Dome(this,shader(volume,'Cumulus transport'),shader)
     const airLibrary=lampLibrary+'\n'+medium+'\n'
-    this.atmosphere=shader(airLibrary+airShader,'Scattering')
+    this.atmosphere=shader('#define CAMERA_SCATTERING\n'+airLibrary+airShader,'Scattering')
     const contactMode=v3?'#define V3_GROUND_CONTACT':''
     this.surface=shader([contactMode,lampLibrary,waves,skyline,receiver,indirect,surfaceLib,paving,basin,regionalTerrain,material].join('\n'),'Patina',sceneVertex,true)
     const rayPrefix=['#define SECONDARY',sky,receiver].join('\n')
@@ -199,11 +230,21 @@ export class View{
       if(detail){this.pages.add(mesh,corners);continue}
       this.addBase(mesh,corners)
     }
+    for(const mesh of dongfengDetails)this.pages.add(mesh,new Uint8Array(mesh.data.length/stride).fill(255))
     this.pages.build()
     if(data.blocks)this.placeBlocks(data)
     // Dispose while the lost context still owns its VAOs. Running dispose
     // after restoration would try to delete stale handles in the new context.
-    this._onContextLost=()=>this.pages.reset()
+    this._onContextLost=()=>{
+      this.pages.reset()
+      // Three keeps render-target dispose listeners from the old context.
+      // Detach them while that context is still lost, before restore() can
+      // resize targets and otherwise attempt to delete stale GPU handles.
+      const targets=[this.main,this.localGI,this.rayField,this.aerial,this.ambient,this.bloom,this.small,this.mix,
+        this.history,this.film,this.roof,this.shadow,this.detailShadow,...this.wideBloom,...this.softBloom,
+        this.dome.small,this.dome.work,...this.dome.tiles,this.lamps?.atlas]
+      for(const rt of targets)rt?.dispose()
+    }
     r.domElement.addEventListener('webglcontextlost',this._onContextLost)
     this.lamps=new Practicals(this,data)
     this.motion=new Motion(this.scene,data.clocks,u)
@@ -220,10 +261,13 @@ export class View{
     }
     g.setAttribute('aVisibility',new T.BufferAttribute(corners,1,true))
     g.setIndex(new T.BufferAttribute(index,1))
-    if(sphere)g.boundingSphere=new T.Sphere(new T.Vector3().fromArray(sphere),sphere[3])
+    g.boundingBox=baseMotionBounds(vertices)
+    if(g.boundingBox){g.boundingSphere=g.boundingBox.getBoundingSphere(new T.Sphere());g.boundingSphere.radius+=.005}
+    else if(sphere)g.boundingSphere=new T.Sphere(new T.Vector3().fromArray(sphere),sphere[3])
     else g.computeBoundingSphere()
     const obj=new T.Mesh(g,this.surface)
     obj.matrixAutoUpdate=false
+    if(g.boundingBox)obj.userData.baseBounds=g.boundingBox.clone()
     this.scene.add(obj)
     this.static.push(obj)
     return obj
@@ -248,6 +292,7 @@ export class View{
         if(obj)this.static.push(obj)
         else obj=this.addBase(mesh,new Uint8Array(mesh.data.length/stride).fill(255))
         obj.matrix.makeTranslation(...offset)
+        obj.userData.baseBounds?.copy(obj.geometry.boundingBox).translate(this.baseOffset.set(x,0,z))
         obj.matrixWorldNeedsUpdate=true
         next.set(mesh,obj)
       }
@@ -357,8 +402,8 @@ export class View{
   }
   // Keep the few centimetre-scale contacts near the eye. The broader
   // occlusion field still serves all surfaces beyond the first six metres.
-  updateContacts(){
-    const {x,y,z}=this.camera.position,{u,closeContacts:near}=this
+  updateContacts(camera=this.camera){
+    const {x,y,z}=camera.position,{u,closeContacts:near}=this
     near.length=0
     for(const contact of this.contacts){
       const [a,b,c]=contact.row
@@ -403,6 +448,7 @@ export class View{
   }
   restore(){
     this.tick=0;this.lastLight.set(0,0,0)
+    this.u.uStereo.value=0;this.u.uMotionEye.value.copy(this.camera.position)
     this.rayAttempted=false
     this.u.uRayTree.value=null
     this.size(innerWidth,innerHeight)
@@ -433,11 +479,13 @@ export class View{
     }
     this.size(innerWidth,innerHeight)
   }
-  size(width,height){
+  size(width,height,xrPixels=false){
     width=Math.max(16,width);height=Math.max(16,height)
-    this.camera.aspect=width/height
-    this.camera.fov=65+Math.max(0,1-this.camera.aspect)*27
-    this.camera.updateProjectionMatrix()
+    if(!xrPixels){
+      this.camera.aspect=width/height
+      this.camera.fov=65+Math.max(0,1-this.camera.aspect)*27
+      this.camera.updateProjectionMatrix()
+    }
     const quality=this.quality
     const hdr=quality===3&&this.floatTargets
     const type=hdr?T.HalfFloatType:T.UnsignedByteType
@@ -452,7 +500,7 @@ export class View{
     const pixelCap=[1080000,2350000,4200000,8294400][quality]
     const requested=Math.max(quality===3?2:0,devicePixelRatio||1)
     const limit=Math.min(this.r.capabilities.maxTextureSize,this.r.getContext().getParameter(this.r.getContext().MAX_RENDERBUFFER_SIZE))
-    const pr=Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
+    const pr=xrPixels?Math.min(1,limit/Math.max(width,height)):Math.min(requested,Math.sqrt(pixelCap/(width*height)),[.84,1.34,1.85,2.75][quality],limit/Math.max(width,height))*this.scale
     const w=Math.max(2,Math.round(width*pr/2)*2),h=Math.max(2,Math.round(height*pr/2)*2)
     resizeWithDepth(this.main,w,h,this.u.uDepth,mainReset);this.mix.setSize(w,h)
     this.history.setSize(w,h);this.film.setSize(w,h);this.samples=0;this.lastHour=-1
@@ -507,8 +555,15 @@ export class View{
     }
     u.uBloom.value=this.small.texture
   }
+  cullBases(camera){
+    this.baseFrustum.setFromProjectionMatrix(this.baseVP.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+    for(const obj of this.static){
+      if(obj.userData.baseBounds)obj.visible=this.baseFrustum.intersectsBox(obj.userData.baseBounds)
+    }
+  }
   shadowPass(target,camera,mat){
     camera.updateMatrixWorld()
+    this.cullBases(camera)
     multiplyVP(mat,camera)
     this.r.setRenderTarget(target)
     this.r.clear(true,true,true)
@@ -525,6 +580,7 @@ export class View{
   cameraPass(cam,target){
     const r=this.r,u=this.u
     cam.updateMatrixWorld()
+    this.cullBases(cam)
     multiplyVP(u.uVP.value,cam)
     u.uInvVP.value.copy(u.uVP.value).invert()
     u.uEye.value.copy(cam.position)
@@ -536,6 +592,7 @@ export class View{
     if(prepass){
       const motion=[this.motion.rain,this.motion.dust,this.motion.birds,this.drawSky,...this.motion.hands.map(t=>t[0])]
       if(this.horizonMesh)motion.push(this.horizonMesh)
+      if(this.teleportRing)motion.push(this.teleportRing)
       const states=motion.map(obj=>obj.visible)
       for(const obj of motion)obj.visible=false
       this.scene.overrideMaterial=this.preDepth
@@ -550,17 +607,23 @@ export class View{
     this.camera.updateMatrixWorld()
     this.pages.settle(this.camera,this.main.height,this.quality)
   }
-  render(s){
-    const r=this.r,u=this.u,cam=this.camera
+  render(s,xr=null){
+    const r=this.r,u=this.u,cam=xr?.camera??this.camera
+    u.uStereo.value=xr?1:0
+    if(!xr?.second){
+      u.uMotionEye.value.copy(cam.position)
+      for(const other of xr?.otherCameras??[])u.uMotionEye.value.add(other.position)
+      u.uMotionEye.value.multiplyScalar(1/(1+(xr?.otherCameras?.length??0)))
+    }
     // A canvas resize clears the frame before the browser presents it.
     // Quality changes and photo capture can resize targets after render().
     // Resize the visible canvas only when its replacement frame is ready to draw.
     const {width,height}=this.main
-    if(r.domElement.width!==width||r.domElement.height!==height)r.setSize(width,height,false)
+    if(!xr&&(r.domElement.width!==width||r.domElement.height!==height))r.setSize(width,height,false)
     r.info.reset()
     const distance=this.previousEye.distanceToSquared(cam.position)
     const turn=this.previousRot.angleTo(cam.quaternion)
-    const continuous=this.temporal&&this.tick>0&&Math.abs(this.lastHour-s.hour)<.035&&u.uNightGain.value===s.nightGain&&
+    const continuous=!xr&&this.temporal&&this.tick>0&&Math.abs(this.lastHour-s.hour)<.035&&u.uNightGain.value===s.nightGain&&
       this.lastAO===this.sao&&this.lastRef===this.reflect&&this.lastIndirect===this.indirect&&Math.abs(this.lastCloud-s.cloud)<.104&&Math.abs(this.lastWet-s.wet)<.13
     const still=continuous&&s.rain<.035&&distance<1e-9&&turn<.000001
     const tracking=continuous&&this.quality>0&&!still&&distance<1.72&&turn<.19
@@ -573,15 +636,17 @@ export class View{
     const jitter=sequence[this.tick%sequence.length]
     u.uFrame.value=cinema&&(still||tracking)?(this.tick%24)+1:0
     u.uSunPhase.value=Math.max(0,Math.min(8,(s.hour-6)/1.5))
-    cam.projectionMatrix.elements[8]=still||tracking?jitter[0]/(8*this.main.width):0
-    cam.projectionMatrix.elements[9]=still||tracking?jitter[1]/(8*this.main.height):0
+    if(!xr){
+      cam.projectionMatrix.elements[8]=still||tracking?jitter[0]/(8*this.main.width):0
+      cam.projectionMatrix.elements[9]=still||tracking?jitter[1]/(8*this.main.height):0
+    }
     cam.projectionMatrixInverse.copy(cam.projectionMatrix).invert()
     for(const key of ['time','day','dusk','lamps','wet','rain','cloud','mist','sun','moon','light','key','fill','haze','nightGain']){
       u['u'+key[0].toUpperCase()+key.slice(1)].value=s[key]
     }
-    this.updateContacts()
-    this.dome.update(s,!this.tick)
-    this.pages.hide()
+    this.updateContacts(cam)
+    if(!xr?.second)this.dome.update(s,!this.tick)
+    if(!xr?.second)this.pages.hide()
     if(!this.tick||this.roofDirty){
       this.roofDirty=false
       const c=this.roofCamera
@@ -618,14 +683,24 @@ export class View{
       c.lookAt(center)
       this.shadowPass(this.detailShadow,c,u.uNearVP.value)
     }
-    this.lamps.update(s)
-    this.motion.update(s)
+    if(!xr?.second){
+      if(xr){
+        this.practicalEye.copy(u.uMotionEye.value)
+        this.lamps.update(s,this.practicalEye)
+      }else this.lamps.update(s)
+      this.motion.update(s)
+    }
     this.prepareRays()
     u.uReflect.value=this.reflect?1:0
     // Keep the roof and solar cascades stable across streaming and camera
     // cuts. The base pass carries structural casters and leafy silhouettes.
     cam.updateMatrixWorld()
-    this.pages.update(cam,this.main.height,this.quality)
+    if(!xr?.second){
+      const shadowCameras=this.pages.shadowCameras
+      if(xr?.otherCameras?.length)this.pages.setShadowCameras([...shadowCameras,...xr.otherCameras])
+      try{this.pages.update(cam,this.main.height,this.quality)}
+      finally{if(xr?.otherCameras?.length)this.pages.setShadowCameras(shadowCameras)}
+    }
     this.cameraPass(cam,this.main)
     if(this.reflect)this.pass(this.rayField,this.worldRays?this.worldShader:this.screenShader)
     u.uLightView.value.copy(s.light).transformDirection(cam.matrixWorldInverse)
@@ -657,7 +732,7 @@ export class View{
       this.pass(this.mix,this.quality>0?this.grade:this.fastGrade)
     }
     u.uImage.value=this.mix.texture
-    this.pass(null,this.finish)
+    this.pass(xr?.target??null,this.finish)
     this.tick++
   }
 }

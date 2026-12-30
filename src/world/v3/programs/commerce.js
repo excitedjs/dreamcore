@@ -8,10 +8,14 @@ import {civicShop} from '../../districts/civic.js'
 import {marketStall,marketTent,deliveryTrike} from '../../districts/street-furniture.js'
 import {brickStores} from '../../districts/outbuildings.js'
 import {iceCart} from '../../details/streetlife.js'
+import {emitDongfengCartFittings} from '../../details/dongfeng-models.js'
+import {emitShopPacketStrips,emitCornerHatchHood} from '../../details/dongfeng-hanging.js'
+import {stockShelves} from '../../details/stock.js'
 import {bench,bicycle,notice,pot,laundry} from '../../props.js'
 import {proxyBox,retainingFoundation} from './foundation.js'
 import {cornerReturn,civicShopZ,forecourtRun,shopAxisZ} from '../commercial.js'
 import {openBlockLayouts,emitOpenBlockUpper} from './open-block.js'
+import {shadeRun,emitShadeRun} from './shade-run.js'
 
 // The rear alley has a three-bay brick store and an old pitched-roof
 // workshop. Keep a metre-wide slot between them for bikes and deliveries.
@@ -70,15 +74,15 @@ export function commerceShopLayouts(comp,spec){
     // Its farthest awning/sign remains inside the lot and the walls meet the
     // near end of the main wing, so the same owner streams the complete L.
     const side=comp.corner.side, edge=side>0?out.at(-1):out[0]
-    const wing=cornerReturn(comp)
-    out.push({sh:{...edge.sh,width:wing.w},i:shops.length,...wing})
+    const wing=cornerReturn(comp), tenant=spec.cornerShop??edge.sh
+    out.push({sh:{...tenant,width:wing.w,...(comp.openBlock?{levels:1}:{})},i:shops.length,...wing})
   }
   return {totalW,isMarket,layouts:out}
 }
 
 // The compiler already draws the shop's collision solids, including both
 // display counters. Leave the door open between them in the far mesh too.
-function distantShop(sh,market=false){
+function distantShop(sh,market=false,omitAwning=false){
   const {width,seed,levels,variant}=sh
   const {wall,mat,paint,opening,centre,door}=shopLayout({...sh,family:sh.family%5})
   const {eave,pitch,bays,span,kitchen,hasBay,ridge,parapet,shed}=shopSilhouette(sh)
@@ -97,9 +101,11 @@ function distantShop(sh,market=false){
   }
   panel(0,3.535,3.524,width-.23,1.42,M.paint,paint)
   panel(0,3.535,3.56,width-.85,1.16,sh.sign,0xeee4d1,FX.neon,.62)
-  const a=width/2-.36,rigid=variant==='repair'||variant==='arcade'
-  const reach=rigid?4.52:4.86,edge=rigid?2.95:2.46
-  quad([-a,edge,reach],[a,edge,reach],[a,2.95,3.5],[-a,2.95,3.5],rigid?0x58686a:paint,M.paint,FX.canvas)
+  if(!omitAwning){
+    const a=width/2-.36,rigid=variant==='repair'||variant==='arcade'
+    const reach=rigid?4.52:4.86,edge=rigid?2.95:2.46
+    quad([-a,edge,reach],[a,edge,reach],[a,2.95,3.5],[-a,2.95,3.5],rigid?0x58686a:paint,M.paint,FX.canvas)
+  }
   const curtain=id=>'curtain'+Math.floor(property(componentKey(id,'curtain'),'pattern')(0,9))
   for(let k=1;k<levels;k++){
     const y=4.22+(k-1)*pitch+1.765
@@ -152,7 +158,7 @@ function shopLife(sh){
   const {opening,door,centre}=shopLayout({...sh,family:sh.family%5})
   const s=centre>0?1:-1
   const inner=centre+s*(door/2+.24),outer=s*(opening/2-.12)
-  const room=Math.abs(outer-inner), x=(outer+inner)/2, width=Math.min(.9,room)
+  const room=Math.abs(outer-inner), x=(outer+inner)/2, width=Math.min(1.7,room)
   const key=componentKey(sh.seed,'v3 storefront life')
   const ad=Math.floor(property(key,'notice')(0,6))
   const pier=-s*(sh.width/2-.31)
@@ -160,12 +166,50 @@ function shopLife(sh){
   // piers, above the painted plinth and away from the shop's doorway.
   panel(pier,1.64,3.671,.27,.43,'ad'+ad,0xd7c8aa,FX.paper)
   panel(pier,2.15,3.672,.21,.22,'ad'+((ad+2)%6),0xbfb99e,FX.paper)
-  if(width<.46)return
+  if(width<.46||sh.variant==='shutter')return
   // The authored shelf illustration sits behind the small dimensional stock;
   // an offer handbill is pasted to the glass in front of it.
-  panel(x,1.5,3.339,width,1.42,'shelf',0xc3b79e,FX.shop,.25)
+  // Bring the display close to the glass. The old small central panel left
+  // most of the generous storefront as a dark curtain in a street view.
+  // This stays on the non-door side, clear of the authored pavement counter.
+  const variant=sh.variant
+  if(variant==='food')
+    panel(x,1.5,3.339,width,1.42,'shelf',0xd0c3a9,FX.shop,.42)
+  else{
+    panel(x,1.5,3.339,width,1.42,M.paint,variant==='produce'?0x79866f:0x8e9282,FX.shop,.10)
+    if(variant==='produce'){
+      // Shallow stacked wooden trays with distinct fruits and vegetables,
+      // instead of the eatery's packaged-food shelf art and menu.
+      for(let row=0;row<2;row++)for(let i=0;i<3;i++){
+        const X=x+(i-1)*width/3,Y=1.13+row*.40,tw=width*.27
+        panel(X,Y,3.451,tw,.24,M.wood,0x8d704f)
+        for(let j=0;j<3;j++)panel(X+(j-1)*tw*.28,Y+.14,3.453,
+          Math.min(.10,tw*.23),.08,M.plain,[0x77914e,0xb65841,0xc89951][(ad+i+row+j)%3],FX.foliage)
+      }
+    }else if(variant==='books'){
+      for(let row=0;row<3;row++)for(let i=0;i<7;i++){
+        const X=x+(i-3)*width/7,y=1.02+row*.36
+        panel(X,y,3.346,width/8,.27,M.plain,[0x9d725e,0x87948a,0xc7b592,0x738982][(ad+i+row)%4],FX.paper)
+      }
+    }else if(variant==='tailor'||variant==='laundry'){
+      for(let i=0;i<4;i++)panel(x+(i-1.5)*width/4,1.55,3.346,width*.18,.75,M.plain,
+        [0xb29a8d,0x728c83,0xc7b99b,0x778a93][(ad+i)%4],FX.fabric)
+    }else if(sh.sign==='workshop'){
+      keyBlanks(x,1.83,3.346,width*.87,sh.seed)
+    }else if(variant==='hardware'||variant==='repair'){
+      for(let i=0;i<5;i++){
+        const X=x+(i-2)*width/6
+        panel(X,1.60,3.346,.035,.55,M.iron,0x424f49)
+        panel(X,1.36,3.348,.13,.055,M.iron,0xa0a391)
+      }
+    }else{
+      for(let i=0;i<3;i++)panel(x+(i-1)*width/3,1.56,3.346,width*.23,.39,M.paint,
+        [0x697f79,0x9d806f,0xb5ad93][(ad+i)%3])
+    }
+  }
   box(x,.77,3.405,width,.045,.14,0x8d7963,M.wood)
-  const variant=sh.variant,colors=variant==='produce'?[0x79904b,0xaf5840,0xc68a42]:
+  box(x,1.20,3.405,width,.045,.14,0x8d7963,M.wood)
+  const colors=variant==='produce'?[0x79904b,0xaf5840,0xc68a42]:
     variant==='food'?[0xd1c19b,0xac7650,0x859b80]:
     variant==='electronics'||variant==='photo'||variant==='arcade'?[0x3d4b49,0x6d746b,0x8b6c4d]:
     variant==='repair'||variant==='hardware'?[0x777b6f,0x9a8b70,0x554e43]:
@@ -193,13 +237,145 @@ function shopLife(sh){
     }else if(variant==='books'){
       // Several thin book spines, rather than a row of generic cartons.
       for(let j=0;j<3;j++)box(X+(j-1)*item*.29,.795+h/2,3.41,item*.24,h,.11,colors[(i+j)%3],M.plain,FX.paper)
+    }else if(variant==='produce'){
+      box(X,.795+h*.4,3.41,item,h*.8,.11,0x86684b,M.wood)
+      for(let j=0;j<3;j++)panel(X+(j-1)*item*.25,.795+h*.8,3.471,
+        Math.min(.08,item*.20),.07,M.plain,colors[(i+j)%3],FX.foliage)
     }else{
       box(X,.795+h/2,3.41,item,h,.11,color,M.plain,FX.paper)
       panel(X,.795+h*.56,3.468,item*.64,h*.26,M.plain,0xdfd4b7,FX.paper)
-      if(variant==='produce')box(X,.795+h+.025,3.41,item*.8,.05,.10,colors[(i+1)%3],M.plain)
     }
   }
-  panel(x,1.53,3.346,Math.min(width,.72),.38,'offer'+sh.style,0xe6d8b9,FX.paper)
+  if(variant==='food'||variant==='hardware')
+    panel(x,1.53,3.352,Math.min(width,.72),.38,'offer'+sh.style,0xe6d8b9,FX.paper)
+  else if(variant==='produce')panel(x,2.13,3.352,.28,.14,'price'+ad%3,0xe6d8b9,FX.paper)
+}
+
+// Add joinery and trade-specific wares to highStreet's existing counter;
+// its original collider remains the physical footprint of these details.
+function keyBlanks(x,y,z,width,seed){
+  const metal=[0xc2b896,0xa3a897,0xd1c8a7]
+  for(let row=0;row<2;row++)for(let i=0;i<5;i++){
+    const X=x+(i-2)*width/5,Y=y-row*.27
+    const r=.030,h=.09+.018*((seed+i+row*2)%4),c=metal[(seed+i+row)%metal.length]
+    // Dark peg, octagonal bow and a small dark keyhole, followed by a
+    // short stem; only a few blanks get visible teeth.
+    panel(X,Y+.048,z,.035,.024,M.iron,0x515c54)
+    quad([X-r,Y-.017,z+.003],[X+r,Y-.017,z+.003],[X+.017,Y+r,z+.003],[X-.017,Y+r,z+.003],c,M.iron)
+    quad([X-.017,Y-r,z+.003],[X+.017,Y-r,z+.003],[X+r,Y-.017,z+.003],[X-r,Y-.017,z+.003],c,M.iron)
+    if((i+row)%4!==0)panel(X,Y,z+.004,.016,.016,M.iron,0x62665b)
+    panel(X,Y-r-h*.5,z+.003,.025,h,M.iron,c)
+    if((i+row)%3===0)panel(X+.020,Y-r-h*.80,z+.004,.045,.018,M.iron,c)
+  }
+}
+
+function shopCounterCraft(sh){
+  const {centre}=shopLayout({...sh,family:sh.family%5})
+  const side=centre>0?-1:1, x=side*(sh.width/2-1.25)
+  if(sh.sign==='workshop'){
+    // The shared repair counter normally carries tyre rings. A shallow key
+    // board in front of it turns this particular shop into a cobbler/locksmith.
+    const boardZ=4.29
+    box(x,1.38,boardZ,1.19,.78,.07,0x8c8069,M.wood)
+    keyBlanks(x,1.68,boardZ+.038,1.02,sh.seed)
+    box(x,.83,4.305,1.24,.07,.10,0xb3a489,M.wood)
+  }else if(sh.variant==='electronics'||sh.variant==='photo'){
+    // Existing cases span y=1.07..1.53 and z=3.805..4.235; their
+    // counter top is y=1.06. Small feet bridge that actual 1 cm gap.
+    for(let i=0;i<2;i++){
+      const X=x+(i-.5)*.64
+      for(const s of [-1,1])box(X+s*.19,1.065,4.16,.065,.01,.10,0x484b44,M.iron)
+      // Surround the existing glass panel without covering it; a narrow
+      // side strip carries a small octagonal dial and vent slots.
+      for(const s of [-1,1])panel(X+s*.229,1.30,4.247,.022,.33,M.iron,0x3e4540)
+      for(const s of [-1,1])panel(X,1.30+s*.16,4.247,.44,.022,M.iron,0x3e4540)
+      const dx=X+.259,dy=1.23,r=.022,dz=4.239
+      quad([dx-r,dy-.013,dz],[dx+r,dy-.013,dz],[dx+.013,dy+r,dz],[dx-.013,dy+r,dz],0xc1b99f,M.iron)
+      quad([dx-.013,dy-r,dz],[dx+.013,dy-r,dz],[dx+r,dy-.013,dz],[dx-r,dy-.013,dz],0xc1b99f,M.iron)
+      panel(dx,dy,dz+.002,.012,.012,M.iron,0x62665b)
+      for(let k=0;k<3;k++)panel(dx,1.32+k*.025,dz,.040,.008,M.iron,0x9a9e8e)
+    }
+    const face=4.35
+    panel(x,.50,face+.002,1.05,.66,M.wood,0x77634f)
+    for(const s of [-1,1])box(x+s*.57,.51,face+.005,.04,.92,.02,0x6a5848,M.wood)
+    box(x,.72,face+.005,1.19,.045,.02,0x6a5848,M.wood)
+    for(const s of [-1,1])panel(x+s*.24,.50,face+.016,.08,.035,M.iron,0xb8ad91)
+  }else if(sh.variant==='arcade'){
+    // The existing cabinet is an arcade machine, not a second TV shop.
+    panel(x,1.515,4.423,.98,.07,'video',0xd7c5a0,FX.neon,.35)
+    for(const s of [-1,1]){
+      box(x+s*.60,.70,4.38,.035,1.20,.02,0x8f695e,M.paint)
+      box(x+s*.52,1.25,4.425,.035,.60,.02,0x8f695e,M.paint)
+    }
+  }else if(sh.variant==='clinic'){
+    box(x,.49,4.333,1.05,.86,.045,0xe1dac4,M.paint)
+    for(const s of [-1,1])box(x+s*.48,.49,4.36,.035,.78,.025,0x89998b,M.iron)
+    box(x,.83,4.36,1.00,.035,.025,0x89998b,M.iron)
+    for(const s of [-1,1])box(x+s*.07,.48,4.37,.035,.11,.025,0x788b7e,M.iron)
+  }else if(sh.variant==='repair'||sh.variant==='hardware'){
+    const face=sh.variant==='repair'?4.31:4.34
+    panel(x,.47,face+.002,1.04,.65,M.wood,0x82715a)
+    for(const s of [-1,1])box(x+s*.54,.47,face+.005,.045,.78,.02,0x61584b,M.wood)
+    box(x,.69,face+.005,1.11,.05,.02,0x61584b,M.wood)
+    for(const s of [-1,1])box(x+s*.24,.50,face+.016,.10,.035,.02,0xb4aa91,M.iron)
+  }
+}
+
+// Fit a shallow trade-specific return along the inside wall. It is visible
+// through the open door, unlike stock placed against the deep rear wall. The
+// joinery is visual only, close to the existing wall, and never crosses the
+// entrance or adds lights/colliders. The grocery uses Dongfeng's authored
+// stock strips; other trades get their own much cheaper silhouettes.
+function shopInteriorReturn(sh){
+  const variant=sh.variant
+  if(variant==='shutter')return
+  if(variant==='hardware'||variant==='repair'){
+    // Behind highStreet's existing tools, above its rear workbench. The
+    // lighter enamel tool board makes the trade legible through the door.
+    panel(0,1.55,-3.215,Math.min(sh.width-1,3.5),1.45,M.paint,0xb0b4a1,FX.shop,.12)
+  }
+  const side=(sh.seed&1)?1:-1, wall=side*(sh.width*.5-.24)
+  local(wall,0,.35,-side*Math.PI/2,()=>{
+    const width=2.45
+    box(0,.43,.13,width,.86,.26,0x667568,M.paint)
+    box(0,.89,.14,width+.08,.07,.29,0x9e9075,M.wood)
+    if(variant==='food'){
+      stockShelves(0,1.62,.04,width,1.36,4+(sh.seed>>>3)%3,0xe3d6ba,.12)
+      for(const y of [.95,1.64,2.31])box(0,y,.12,width,.055,.24,0x697269,M.wood)
+    }else if(variant==='produce'){
+      for(let row=0;row<2;row++){
+        const y=1.05+row*.49
+        box(0,y,.12,width,.055,.24,0x70644e,M.wood)
+        for(let i=0;i<4;i++){
+          const X=(i-1.5)*.52
+          panel(X,y+.14,.225,.43,.24,M.wood,0x8b7151)
+          for(let j=0;j<2;j++)panel(X+(j-.5)*.16,y+.29,.228,.14,.08,M.plain,
+            [0x6d8950,0xb15d43,0xc29d5d][(sh.seed+i+row+j)%3],FX.foliage)
+        }
+      }
+    }else if(variant==='tailor'||variant==='laundry'){
+      box(0,2.19,.12,width,.045,.20,0x6f7569,M.iron)
+      for(let i=0;i<6;i++){
+        const x=(i-2.5)*.35,h=.65+.09*((sh.seed+i)%3)
+        panel(x,1.78-h*.5,.14,.28,h,M.plain,[0xa68d82,0x6f8981,0xb8aa90,0x7f858d][(sh.seed+i)%4],FX.fabric)
+      }
+    }else if(variant==='books'){
+      for(let row=0;row<3;row++){
+        const y=1.01+row*.42
+        box(0,y,.10,width,.045,.20,0x81725c,M.wood)
+        for(let i=0;i<9;i++){
+          const x=(i-4)*.24,h=.24+.035*((sh.seed+i+row)%3)
+          panel(x,y+.03+h*.5,.175,.19,h,M.plain,[0x9a6454,0x778579,0xb2a586,0x6e7d85][(i+row+sh.seed)%4],FX.paper)
+        }
+      }
+    }else{
+      // Repair, electronics, pharmacy and barber shops retain their own
+      // counter display; a framed notice and two ledges complete the room.
+      panel(0,1.63,.035,1.8,.95,M.paint,0x8b9181,FX.shop,.10)
+      for(const y of [1.15,2.10])box(0,y,.11,width,.055,.20,0x746e5b,M.wood)
+      panel(0,1.62,.041,.65,.48,'offer'+sh.style,0xd9ccb0,FX.paper)
+    }
+  })
 }
 
 // This is intentionally geometry only: no collision or support changes, and
@@ -223,7 +399,11 @@ export function emitStoreLifeDetails(comp,spec){
     return
   }
   const {layouts,isMarket}=commerceShopLayouts(comp,spec)
-  for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>shopLife(sh))
+  for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>{
+    shopLife(sh);shopInteriorReturn(sh);shopCounterCraft(sh)
+    if((sh.variant==='food'||sh.variant==='produce'||sh.sign==='civicGoods')&&((sh.seed>>>5)&3)===0)
+      emitShopPacketStrips({...shopLayout({...sh,family:sh.family%5}),seed:sh.seed})
+  })
   if(isMarket){
     const ad=(spec.stallSeed>>>4)%6
     for(const s of [-1,1]){
@@ -243,18 +423,33 @@ export function emitCornerShopWrap(comp,layouts){
   const ad=Math.floor(property(componentKey(sh.seed,'corner bills'),'variant')(0,6))
   local(edge.sx+side*(sh.width/2-.052),0,edge.sz+.7,side*Math.PI/2,()=>{
     box(0,2.18,-.015,3.65,.72,.06,0x625f51,M.wood)
-    panel(0,2.18,.02,3.48,.60,sh.sign,0xeee2c3,FX.paper)
-    panel(-1.14,1.22,.025,.64,.78,'offer'+sh.style,0xe2d4b5,FX.paper)
-    panel(.62,1.27,.027,1.26,.84,'shelf',0xc6bba2,FX.shop,.16)
+    // The main name and blade already identify the shop. The side has a
+    // modest direction plaque and a local notice, rather than a third large
+    // copy of the same name. Goods shops can carry a period advertisement.
+    panel(-1.20,2.18,.02,.87,.25,sh.sign,0xeee2c3,FX.paper)
+    const noticeBoard=(sh.variant==='food'||sh.variant==='produce'||sh.sign==='civicGoods')?'ad'+ad:'notice'
+    panel(.46,2.18,.021,1.85,.55,noticeBoard,0xe1d4bb,FX.paper)
+    const notice=(sh.variant==='food'||sh.variant==='hardware')?'offer'+sh.style:'ad'+ad
+    panel(-1.14,1.22,.025,.64,.78,notice,0xe2d4b5,FX.paper)
+    // A shallow framed showcase and its own little hood give the return
+    // elevation depth instead of leaving the shop graphics pasted on brick.
+    box(.62,1.28,.055,1.42,1.05,.11,0x4e6158,M.wood)
+    if(sh.variant==='food')
+      panel(.62,1.28,.116,1.25,.88,'shelf',0xd1c5aa,FX.shop,.42)
+    else panel(.62,1.28,.116,1.25,.88,M.paint,0x9ba295)
+    panel(.62,1.28,.122,.045,.88,M.paint,0x4e6158)
+    const hood=(sh.variant==='food'||sh.variant==='produce'||sh.variant==='hardware'||sh.variant==='repair')&&((sh.seed>>>0)%3===0)
+    if(hood)emitCornerHatchHood(sh.seed)
+    else quad([-.16,1.87,.04],[1.40,1.87,.04],[1.40,1.76,.19],[-.16,1.76,.19],0x66766d,M.paint,FX.canvas)
+    box(.62,.79,.10,1.48,.07,.25,0x806b52,M.wood)
     panel(1.55,1.63,.029,.32,.46,'flyer'+ad,0xddd0b2,FX.paper)
     panel(1.55,1.06,.03,.26,.34,'ad'+((ad+2)%6),0xd0bfa1,FX.paper)
     // Small wall-mounted rack and printed goods sit above the plinth; the
     // walking surface and collision remain exactly as in the ground shop.
-    box(.62,.79,.055,1.28,.055,.16,0x806b52,M.wood)
     for(let i=0;i<4;i++){
       const X=.62+(i-1.5)*.28,h=.22+.04*((ad+i)%3)
-      box(X,.82+h/2,.055,.18,h,.11,[0x9d604b,0x71877a,0xc4aa79][(ad+i)%3],M.plain,FX.paper)
-      panel(X,.82+h*.5,.115,.12,.07,M.plain,0xeadcb9,FX.paper)
+      box(X,.82+h/2,.15,.18,h,.11,[0x9d604b,0x71877a,0xc4aa79][(ad+i)%3],M.plain,FX.paper)
+      panel(X,.82+h*.5,.21,.12,.07,M.plain,0xeadcb9,FX.paper)
     }
   })
 }
@@ -290,6 +485,8 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     // Commerce shops face the pavement, with small depth and yaw changes.
     // Market shops sit behind the arch and leave a central aisle between stalls.
     const {totalW,isMarket,layouts}=commerceShopLayouts(comp,spec)
+    const shared=shadeRun(comp,layouts,spec.shadeRun)
+    const chosen=shared?new Set([spec.shadeRun.start,spec.shadeRun.start+1]):new Set()
     const upper=openBlockLayouts(comp,spec,layouts)
     const rear=rearBuildings(comp)
     const padW=Math.max(comp.w??19.8,totalW+0.5), padD=comp.d??16.4
@@ -297,7 +494,8 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
     local(0,0,-run/2,0,()=>retainingFoundation(comp.w??19.8,padD-run,proxy))
 
     if(proxy){
-      for(const {sh,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket))
+      for(const {sh,i,sx,sz,syaw} of layouts)local(sx,0,sz,syaw,()=>distantShop(sh,isMarket,chosen.has(i)))
+      emitShadeRun(shared,true)
       for(const section of upper)emitOpenBlockUpper(section,true)
       if(isMarket){
         flat(0,.092,.464,totalW,1.248,0x9e9b8d,M.floor)
@@ -310,15 +508,16 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       return
     }
 
-    for(const {sh,sx,sz,syaw} of layouts){
+    for(const {sh,i,sx,sz,syaw} of layouts){
       local(sx,0,sz,syaw,()=>{
         seeded(sh.seed,()=>highStreet({
-          width:sh.width,levels:sh.levels,style:sh.style,sign:sh.sign,variant:sh.variant,family:sh.family%5,seed:sh.seed,lightingSeed:sh.seed,
+          width:sh.width,levels:sh.levels,style:sh.style,sign:sh.sign,variant:sh.variant,family:sh.family%5,seed:sh.seed,lightingSeed:sh.seed,omitAwning:chosen.has(i),
         }))
         // Exact walkable support for highStreet()'s 0.092 m recessed storefront threshold (opening = width - 1.22)!
         ground(0,0.092,3.064,sh.width-1.22,1.248)
       })
     }
+    emitShadeRun(shared,false)
     for(const section of upper)emitOpenBlockUpper(section,false)
     lod(1,()=>{
       emitStoreLifeDetails(comp,spec)
@@ -344,7 +543,7 @@ export function emitCommerceCompound(lx,lz,comp,spec,yawDisplay,proxy){
       emitRearAlleyAnnex(rear,spec.family,false)
       local(rear.storeX,0,-5.4,Math.PI,()=>seeded(spec.stallSeed^0x72,()=>brickStores()))
       seeded(spec.stallSeed^0x66,()=>{
-        if(spec.hasIceCart)local(-padW*0.5+0.95,0,7.55,0,()=>iceCart())
+        if(spec.hasIceCart)local(-padW*0.5+0.95,0,7.55,0,()=>{iceCart();emitDongfengCartFittings()})
         bicycle(rear.passageX,-2.95,Math.PI*0.5,0x2b4d46,spec.stallSeed^1)
         // The line is supported above the service-yard paving, clear of the
         // store doors on the opposite side and the passage between buildings.

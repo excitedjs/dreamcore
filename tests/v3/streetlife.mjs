@@ -154,7 +154,8 @@ for(const [seed,seat] of [[42,true],[731,true],[2025,true],[42,false]]){
     assert.ok(signalVertices.some(p=>near(p,post[0],base+5.11,post[2],.2)),`seed ${seed}: proxy pole does not reach full height`)
     const lx=(a[0]+b[0])/2,lz=(a[2]+b[2])/2
     const tipX=post[0]+(lx-post[0])*2.85/2.55,tipZ=post[2]+(lz-post[2])*2.85/2.55
-    assert.ok(signalVertices.some(p=>near(p,tipX,base+4.82,tipZ,.2)),`seed ${seed}: proxy arm does not reach full signal`)
+    // The full/proxy signal arm was raised 0.30 m together to clear both sign faces.
+    assert.ok(signalVertices.some(p=>near(p,tipX,base+5.12,tipZ,.2)),`seed ${seed}: proxy arm does not reach full signal`)
   }
   assert.ok(farRects.length>=30,`seed ${seed}: missing proxy crossings or centerline`)
   assert.ok(farRects.some(([u,v])=>Math.abs(u-f.u)>8&&Math.abs(v-streetV(f.root,0,u,120))<.2),`seed ${seed}: missing proxy centerline`)

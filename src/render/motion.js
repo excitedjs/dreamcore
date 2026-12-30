@@ -3,7 +3,7 @@ import common from './common.glsl'
 
 function shader(uniforms,vertex,fragment){
   return new T.RawShaderMaterial({uniforms,side:T.DoubleSide,glslVersion:T.GLSL3,
-    vertexShader:common+'\nin vec3 position; uniform mat4 projectionMatrix, modelViewMatrix;\n'+vertex,fragmentShader:common+'\nlayout(location=0) out vec4 frag;\nlayout(location=1) out vec4 receiver;\n'+
+    vertexShader:common+'\nin vec3 position; uniform mat4 projectionMatrix, modelViewMatrix; uniform vec3 uMotionEye;\n'+vertex,fragmentShader:common+'\nlayout(location=0) out vec4 frag;\nlayout(location=1) out vec4 receiver;\n'+
       fragment.replace('void main()', 'void movingObject()')+'\nvoid main(){receiver=vec4(0.);movingObject();}'})
 }
 function drops(u){
@@ -27,7 +27,7 @@ function drops(u){
       vec3 base=vec3(hash(vec2(51.,i)),hash(vec2(i,14.)),hash(vec2(i,67.)));
       vec3 range=vec3(31.,19.,31.);
       vec3 velocity=vec3(1.037,-vel,.517);
-      vec3 p=mod(base*range+velocity*uTime-uEye,range)+uEye-range*vec3(.5,.264,.5);
+      vec3 p=mod(base*range+velocity*uTime-uMotionEye,range)+uMotionEye-range*vec3(.5,.264,.5);
       float gust=.63*sin(uTime*.81+.128*p.z)+.37*cos(.106*p.x-uTime*.71);
       p.x+=.546*gust;
       velocity.x+=gust*.85;
@@ -70,7 +70,7 @@ function splashes(u){
       float cycle=2.71*uTime+hash(vec2(i,12.03));
       vec2 key=vec2(i,floor(cycle)+42.);
       vec2 seed=vec2(hash(key),hash(key.yx+.873));
-      vec2 point=mod(seed*22.-uEye.xz,22.)+uEye.xz-11.;
+      vec2 point=mod(seed*22.-uMotionEye.xz,22.)+uMotionEye.xz-11.;
       vec3 top=(uRoofVP*vec4(point.x,.0,point.y,1.)).xyz*.5+.5;
       bool inRoof=max(abs(top.x-.5),abs(top.y-.5))<=.499;
       float depth=inRoof?textureLod(uRoof,top.xy,0.).r:top.z;
@@ -113,7 +113,7 @@ function pollen(u){
       vec3 a=vec3(143.,5.71,148.);
       if(uDistrict.z>0.){
         vec3 range=vec3(38.,5.71,38.);
-        p=mod(p*range-vec3(uEye.x,0.,uEye.z),range)+vec3(uEye.x-19.,.37,uEye.z-19.);
+        p=mod(p*range-vec3(uMotionEye.x,0.,uMotionEye.z),range)+vec3(uMotionEye.x-19.,.37,uMotionEye.z-19.);
       }else{
         p=p*a-vec3(71.5,-.37,74.);
       }
@@ -151,7 +151,7 @@ function swifts(u){
       float i=position.x;
       float phase=.135*uTime-.58+i*.052;
       float r=17.+12.*hash(vec2(i,2.));
-      vec2 center=uDistrict.z>0.?uEye.xz+vec2(0.,-18.):vec2(0.,-27.);
+      vec2 center=uDistrict.z>0.?uMotionEye.xz+vec2(0.,-18.):vec2(0.,-27.);
       vec3 p=vec3(center.x+r*sin(phase),14.+6.*hash(vec2(i,14.))+sin(phase*2.+i),center.y+r*cos(phase));
       float f=sin(uTime*10.6+3.7*i);
       float flap=.17+f*smoothstep(-.5,.56,sin(.74*uTime+i))*.953;

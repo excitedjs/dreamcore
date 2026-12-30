@@ -161,7 +161,7 @@ function basin(x){
   })
 }
 
-export function oldLaneHouse({width=8,style=0}={}){
+export function oldLaneHouse({width=8,style=0,v3RearAlign=false}={}){
   const w=width-.4,h=rand(3.035,3.37),tall=style===1||style===3,shop=style===2
   const upper=style===3?w*.624:w,offset=(upper-w)*.5
   const brick=style===1||shop,wall=vary(brick?clay:lime),material=brick?M.redbrick:M.plaster
@@ -215,7 +215,10 @@ export function oldLaneHouse({width=8,style=0}={}){
   local(0,0,0,PI,()=>{
     for(const s of [-1,1])sash(s*w*.236,1.635,2.75,1.3,1.251,frame)
     scar(-w*.17,.864,2.777,w*.33,1.121,brick?lime:clay,brick?M.plaster:M.redbrick)
-    if(tall)sash(offset,h+1.479,2.75,1.524,1.284,frame)
+    // Rear local X is reversed by the PI rotation. Generated v3 cottages
+    // align this window with the inset upper mass; the authored default is
+    // retained exactly for the baked and legacy scenes.
+    if(tall)sash(v3RearAlign?-offset:offset,h+1.479,2.75,1.524,1.284,frame)
   })
 }
 

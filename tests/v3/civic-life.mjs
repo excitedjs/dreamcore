@@ -24,6 +24,17 @@ const cases=[
   ['oldLane','hamlet',19.8,13.4,false,1734408,'0fc0e6410dbfa84eb9cb14a5e34635582c076b889af4ecdbabd46883d1ad3774','b39c90ceb783e95ab9655dabdc6a3f0067a2d034e72c77fe6bf7e19f7bba5687',null],
   ['village','hamlet',14.8,12.8,false,1433512,'bfb1b382ef3a2930faa495670205a63025e480f2f9f5f9303d641e6ea1e8be1d','54a002539b77adb2c00af9ef69b6da8db7b3f1a8d8c517b95e4852d85560283b',null],
 ]
+// The original whole-proxy hashes above were verified against the archived
+// 5cf215d checkout before subtracting each tree's exact triangle multiset.
+// These independently frozen non-tree hashes protect every remaining proxy
+// vertex/index attribute; new whole hashes separately freeze the new trees.
+const proxyTrees={
+  schoolSmall:['145e797e8eb9713d990e3289375b839a61f84a82e5fa4954c312c658f2e993cc','13598bc6ef6f027504461db214ae69ccb964952b37968384c462f6ecd1d96d29',96,984],
+  hospitalLarge:['229eea7a53b0ca2ad8f6571b855b8ceeedd8d343155ff7339dff8e9a506878ee','bd5193222224746129431be9e6895da1a88e16af11f746677557d1da28f07134',96,666],
+  clinic:['9083eaa79d85ac9f3882765752f703d8d95cd6f06133955d834a1e4d162ee6c0','cc59d7696a20f86e0e18ec483db69066ff37993acf026c0808eafeace764429a',48,300],
+  oldLane:['c5e429f931fe73f9b7b29f2680b65c08c9bdbf8f0bab1b92412315abe1b033f0','9893a6113544da51db9ec96abf60300e3a390ee52b12837621d8c29cacab8816',48,86],
+  village:['1154fb63b06155f9991e7047ace9acc2c9972ccbc4c58f75b17eeb04d7df935b','bafb065aa85aa6ab52d682a6a97b070ca8c66d617bf3e4da9ec85adb870fe99e',48,56],
+}
 const parent=child(child(world(731),'county',0),'district',0)
 const render=(comp,spec,yaw,proxy)=>{begin({diagnostics:false});emitCivicCompound(0,0,comp,spec,yaw,proxy);return finish()}
 const meshHash=meshes=>{
@@ -38,15 +49,17 @@ const meshHash=meshes=>{
 // would also discard architecture. Remove the actual tree triangles as a
 // multiset, including every vertex attribute, then hash the remaining faces.
 // This also verifies that each expected tree really occurs at its site.
-function structuralWithoutTrees(name,spec,meshes){
+function structuralWithoutTrees(name,spec,meshes,proxy=false){
   begin({diagnostics:false})
   if(name==='schoolSmall'){
-    emitOrganicTree(-10.4,0,1.8,spec.yardSeed^0x81,true,{species:'plane',height:8.2})
-    emitOrganicTree(10.4,0,1.8,spec.yardSeed^0x82,true,{species:'camphor',height:7.8})
+    emitOrganicTree(-10.4,0,1.8,spec.yardSeed^0x81,!proxy,{species:'plane',height:8.2})
+    emitOrganicTree(10.4,0,1.8,spec.yardSeed^0x82,!proxy,{species:'camphor',height:7.8})
   }else if(name==='hospitalLarge'){
-    for(const x of [-14.5,14.5])emitOrganicTree(x,0,11,spec.campus.yard^(x+20),true,{species:'camphor',height:6.5})
+    for(const x of [-14.5,14.5])emitOrganicTree(x,0,11,spec.campus.yard^(x+20),!proxy,{species:'camphor',height:6.5})
   }else if(name==='clinic'){
-    emitOrganicTree(8.6,0,5.2,spec.seed^0x88,true,{species:'camphor',height:7.4})
+    emitOrganicTree(8.6,0,5.2,spec.seed^0x88,!proxy,{species:'camphor',height:7.4})
+  }else if(proxy&&(name==='oldLane'||name==='village')){
+    emitOrganicTree(name==='oldLane'?7.6:-5.4,0,name==='oldLane'?3.8:3.6,spec.yardSeed^0x88,false,{species:'willow',height:7.4})
   }else return null
   const trees=finish().meshes
   const faces=source=>{
@@ -72,10 +85,10 @@ function structuralWithoutTrees(name,spec,meshes){
     else remaining.push(face)
   }
   assert.equal(counts.size,0,`${name} tree geometry missing from compound`)
-  assert.ok(remaining.length>1000,`${name} non-tree structure is empty`)
+  assert.ok(remaining.length>(proxy?0:1000),`${name} non-tree structure is empty`)
   const h=createHash('sha256')
   for(const face of remaining.sort())h.update(face)
-  return h.digest('hex')
+  return {hash:h.digest('hex'),treeTriangles:treeFaces.length,structuralTriangles:remaining.length}
 }
 const physicsHash=b=>createHash('sha256').update(JSON.stringify([b.collision,b.levels,b.lights])).digest('hex')
 const bytes=b=>b.meshes.reduce((n,m)=>n+m.data.byteLength+m.index.byteLength,0)
@@ -110,10 +123,15 @@ for(const [name,kind,w,d,large,oldBytes,proxyHash,oldPhysics,oldBase] of cases){
   const comp={kind,w,d,large,padY:0,cohort:0,countyName:'东风',node:child(parent,'compound',name,0)}
   const spec=buildCompoundSpec(comp)
   const full=render(comp,spec,0,false),proxy=render(comp,spec,0,true)
-  assert.equal(meshHash(proxy.meshes),proxyHash,`${name} proxy changed`)
+  if(proxyTrees[name]){
+    const [oldStructure,newWhole,treeTriangles,structuralTriangles]=proxyTrees[name]
+    const split=structuralWithoutTrees(name,spec,proxy.meshes,true)
+    assert.deepEqual(split,{hash:oldStructure,treeTriangles,structuralTriangles},`${name} proxy tree positions/count or non-tree structure changed`)
+    assert.equal(meshHash(proxy.meshes),newWhole,`${name} proxy including trees changed`)
+  }else assert.equal(meshHash(proxy.meshes),proxyHash,`${name} proxy changed`)
   assert.equal(physicsHash(full),oldPhysics,`${name} collision, support or lights changed`)
   if(oldBase){
-    const structural=structuralWithoutTrees(name,spec,full.meshes)??meshHash(full.meshes.filter(m=>!m.detail))
+    const structural=structuralWithoutTrees(name,spec,full.meshes)?.hash??meshHash(full.meshes.filter(m=>!m.detail))
     assert.equal(structural,oldBase,`${name} non-tree structural mesh changed`)
   }
   assert.deepEqual(render(comp,spec,0,false),full,`${name} is not deterministic`)
@@ -145,6 +163,6 @@ for(const [name,kind,w,d,large,oldBytes,proxyHash,oldPhysics,oldBase] of cases){
     if(name==='factoryLarge')assert.ok(rayTint(built.meshes.filter(m=>m.detail),rotate([17.7,2,20.75],yaw),rotate([0,-1,0],yaw),0xc3b8a0),
       `textile bales missing from wall-side loading area at yaw ${yaw}`)
   }
-  console.log(`${name}: ${extra} added full-detail bytes; proxy and physics unchanged`)
+  console.log(`${name}: ${extra} added full-detail bytes; proxy structure and physics verified`)
 }
 console.log(`v3 civic life PASS: grounded notices, film bills, textile bales and washing; peak ${peakExtra} bytes per owner`)

@@ -9,6 +9,7 @@ import {bikeShed,washStand} from '../../districts/outbuildings.js'
 import {oldLaneHouse,patchedWall} from '../../districts/oldlane.js'
 import {deliveryTrike} from '../../districts/street-furniture.js'
 import {iceCart} from '../../details/streetlife.js'
+import {emitDongfengCartFittings} from '../../details/dongfeng-models.js'
 import {bench,bicycle,laundry,pot,tuft} from '../../props.js'
 import {emitTerracePlinth} from './estate.js'
 import {emitOrganicTree} from '../streetlife.js'
@@ -422,7 +423,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
       local(0,0,-1.4,0,()=>cinema({palace:spec.palace},proxy))
       if(!proxy){
         seeded(spec.seed,()=>{
-          local(-7.8,0,9.2,0.15,()=>iceCart())
+          local(-7.8,0,9.2,0.15,()=>{iceCart();emitDongfengCartFittings()})
           for(let k=0;k<4;k++)bicycle(4.6+k*1.15,9.4,0.12,k%2?0x26443d:0x443d35,spec.seed^k)
           bench(-3.4,9.6,0)
         })
@@ -569,8 +570,8 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
       return
     }
     if(doubleLane){
-      local(-4.5,0,-1.8,0.03,()=>seeded(spec.seed,()=>oldLaneHouse({width:8.6,style:spec.style})))
-      local(4.5,0,-1.5,-0.04,()=>seeded(spec.seed^0x5a,()=>oldLaneHouse({width:8.4,style:(spec.style+1)%4})))
+      local(-4.5,0,-1.8,0.03,()=>seeded(spec.seed,()=>oldLaneHouse({width:8.6,style:spec.style,v3RearAlign:true})))
+      local(4.5,0,-1.5,-0.04,()=>seeded(spec.seed^0x5a,()=>oldLaneHouse({width:8.4,style:(spec.style+1)%4,v3RearAlign:true})))
       // Split front courtyard brick wall leaving a 4.0 m open lane gateway centered at x=0, z=5.8!
       local(-5.4,0,5.8,0,()=>seeded(spec.yardSeed^0x11,()=>patchedWall({width:6.8,style:spec.style})))
       local(5.4,0,5.8,0,()=>seeded(spec.yardSeed^0x12,()=>patchedWall({width:6.8,style:(spec.style+1)%4})))
@@ -585,7 +586,7 @@ export function emitCivicCompound(lx,lz,comp,spec,yawDisplay,proxy){
       })
       lod(1,()=>laundryPosts(-4.2,3.0,3.2,.08))
     }else{
-      local(0,0,-1.6,0,()=>seeded(spec.seed,()=>oldLaneHouse({width:spec.width,style:spec.style})))
+      local(0,0,-1.6,0,()=>seeded(spec.seed,()=>oldLaneHouse({width:spec.width,style:spec.style,v3RearAlign:true})))
       local(-4.4,0,5.8,0,()=>seeded(spec.yardSeed^0x11,()=>patchedWall({width:5.2,style:spec.style})))
       local(4.4,0,5.8,0,()=>seeded(spec.yardSeed^0x12,()=>patchedWall({width:5.2,style:(spec.style+1)%4})))
       seeded(spec.yardSeed^0x22,()=>{

@@ -590,7 +590,7 @@ function eveningShop(seed,variant){
   const glass=property(fixture,'glass')(open?.55:.05,open?.84:.19)
   return {power,glass}
 }
-function programFront(width,style,layout,sign,variant,lightingSeed){
+function programFront(width,style,layout,sign,variant,lightingSeed,omitAwning=false){
   const {paint,frame,opening,door,centre}=layout,side=centre>0?-1:1
   const display=side*(width/2-1.25)
   const lit=variant!=='shutter'
@@ -633,7 +633,9 @@ function programFront(width,style,layout,sign,variant,lightingSeed){
   // Leave half a lighting voxel below the solid 2.78 m header on raised pads.
   light(centre,evening?2.36:2.481,3.027,evening?.power??(lit?1.02:.15),1)
   fascia(width,style,paint,sign,true)
-  if(variant==='arcade'||variant==='repair'||variant==='shutter'){
+  if(omitAwning){
+    // A v3 row supplies its own continuous canopy.
+  }else if(variant==='arcade'||variant==='repair'||variant==='shutter'){
     const c=variant==='arcade'?0x405b69:variant==='repair'?0x6e776d:0x7b786b
     box(0,2.94,4.02,width-.42,.12,1.0,c,M.iron)
     for(const s of [-1,1])rod([s*(width/2-.3),2.1,3.54],[s*(width/2-.3),2.9,4.45],.024,iron,M.iron,5)
@@ -708,13 +710,13 @@ function shopfront(width,style,{paint,frame,opening,door,centre},sign){
 export function highStreet(options={}){
   return component(options.family===undefined?null:options.seed,'building',()=>buildHighStreet(options))
 }
-function buildHighStreet({width=10,levels=3,style=0,sign,family,seed,variant,lightingSeed}={}){
+function buildHighStreet({width=10,levels=3,style=0,sign,family,seed,variant,lightingSeed,omitAwning=false}={}){
   if(!Number.isFinite(width)||width<5||!Number.isInteger(levels)||levels<1||
     !Number.isInteger(style)||!enamel[style])throw Error('Invalid high street building')
   const layout=shopLayout({width,style,family,seed})
   const {paint,frame,wall,mat}=layout
   const root=family===undefined?null:seed
-  const side=component(root,'shopfront',()=>variant===undefined?shopfront(width,style,layout,sign):programFront(width,style,layout,sign,variant,lightingSeed))
+  const side=component(root,'shopfront',()=>variant===undefined?shopfront(width,style,layout,sign):programFront(width,style,layout,sign,variant,lightingSeed,omitAwning&&family!==undefined&&Number.isFinite(seed)))
   const eave=component(root,'flats',()=>flats(width,levels,family===undefined?vary(wall):wall,mat,frame,family,seed,lightingSeed))
   const x=pick([-1,1])*(width/2-.182)
   for(const z of [3.736,3.793])wire([-width/2+.11,4.322,z],[width/2-.11,4.322,z],rand(.048,.087),.011,0x39372e,5)

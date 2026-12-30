@@ -45,7 +45,7 @@ for(const [id,text,ink,base,x,y] of civicSpecs){
 }
 export const plateUV=Object.fromEntries(plates.map(({id,x,y,w,h})=>[id,
   [x+4,y+4,x+w-4,y+h-4].map(p=>p/4096)]))
-export function paintPlates(image,compact=false){
+export function paintPlates(image,compact=false,extra=null){
   const canvas=document.createElement('canvas')
   const scale=compact?.5:1
   canvas.width=canvas.height=4096*scale
@@ -64,5 +64,8 @@ export function paintPlates(image,compact=false){
     const step=(w-22)/len
     for(let i=0;i<len;i++)ctx.fillText(text[i],x+w/2+(i-(len-1)/2)*step,y+h*.53,step*.96)
   }
+  // Optional seeded-world art occupies a separately audited transparent
+  // shelf. The baked and legacy paths do not provide this argument.
+  if(extra)ctx.drawImage(extra.image,...extra.rect)
   return canvas
 }

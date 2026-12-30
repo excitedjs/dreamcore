@@ -25,7 +25,8 @@ assert.equal(parseTownGen('#seed=731&gen=legacy'),'legacy','Explicit gen=legacy 
 assert.equal(parseTownSeed('#seed=731&gen=legacy'),731)
 
 // 2. Authored Dongfeng bake hash & mesh digest strictly frozen across interleaved v3 + legacy window builds!
-const EXPECTED_INPUT_HASH='d29f22fea269518cf9e7de8632ceec24706bd3bcbe84a340f433432164090842'
+// Pristine 5cf215d input: d29f22fea269518cf9e7de8632ceec24706bd3bcbe84a340f433432164090842. Corridor door/attachment correction requires a full rebake.
+const EXPECTED_INPUT_HASH='62a7a0691e6b8d5aa447fd4ede8fd7de7b77e758b8f91f95b5d3e0e50f411008'
 const bakeHash=execFileSync(process.execPath,['tools/bake/ensure.mjs','--input-hash'],{encoding:'utf8'}).trim()
 assert.equal(bakeHash,EXPECTED_INPUT_HASH,'Frozen bake input hash changed after Phase 4 cutover!')
 

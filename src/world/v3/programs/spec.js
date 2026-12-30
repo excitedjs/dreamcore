@@ -4,7 +4,7 @@
 // Changing any leaf (e.g. one tenant's curtain or prop) NEVER mutates sibling buildings, gates, roads or proxies!
 import {child,unit,bits,pick} from '../seed.js'
 import {stems} from '../../plates.js'
-import {tenancy,streetProgram} from '../../commerce.js'
+import {streetProgram} from '../../commerce.js'
 
 export const COHORT_NAMES=Object.freeze([
   '红砖工房','红瓦粉墙','青砖里院','白瓷砖新村','黄墙板楼','褐砖住宅'
@@ -17,6 +17,122 @@ export const ESTATE_LAYOUTS=Object.freeze([
   'workUnitCourt', // 单位大院带乒乓球台与单车棚
 ])
 export const COURT_LANE=3.0
+
+// Find a seeded cyclic permutation that separates visual prop families as
+// well as sign names. The cycle boundary is constrained too, so parcels can
+// independently consume consecutive slots without introducing a repeat.
+const tradeSchedules=new WeakMap()
+function tradeSchedule(composition,pool){
+  const cached=tradeSchedules.get(composition)
+  if(cached)return cached
+  const hash=i=>{
+    let x=(composition.tradeSeed^Math.imul(i+1,0x9e3779b9))>>>0
+    x=Math.imul(x^(x>>>16),0x85ebca6b);x=Math.imul(x^(x>>>13),0xc2b2ae35)
+    return (x^(x>>>16))>>>0
+  }
+  const order=pool.map((_,i)=>i).sort((a,b)=>hash(a)-hash(b)||a-b)
+  const result=[],used=new Set()
+  const visit=()=>{
+    if(result.length===pool.length)
+      return pool[result[0]].variant!==pool[result.at(-1)].variant
+    for(const i of order){
+      if(used.has(i)||result.length&&pool[result.at(-1)].variant===pool[i].variant)continue
+      used.add(i);result.push(i)
+      if(visit())return true
+      result.pop();used.delete(i)
+    }
+    return false
+  }
+  if(!visit())throw new Error('Shop program cannot separate adjacent visual families')
+  tradeSchedules.set(composition,result)
+  return result
+}
+
+const MARKET_PAIRS=[
+  [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:1,sign:'noodle',variant:'food',levels:2}],
+  [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:1,sign:'bun',variant:'food',levels:2}],
+  [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:4,sign:'civicGoods',variant:'hardware',levels:2}],
+]
+const PROGRAM_POOLS={
+  market:[
+    {style:1,sign:'shopProduce',variant:'produce',levels:2},
+    {style:1,sign:'noodle',variant:'food',levels:2},
+    {style:1,sign:'bun',variant:'food',levels:2},
+    {style:1,sign:'food',variant:'food',levels:2},
+    {style:4,sign:'civicGoods',variant:'hardware',levels:2},
+    {style:4,sign:'pharmacy',variant:'clinic',levels:2},
+    {style:2,sign:'barber',variant:'barber',levels:2},
+  ],
+  workshop:[
+    {style:3,sign:'workshop',variant:'repair',levels:2},
+    {style:3,sign:'locks',variant:'repair',levels:2},
+    {style:0,sign:'electric',variant:'electronics',levels:2},
+    {style:0,sign:'radio',variant:'electronics',levels:2},
+    {style:4,sign:'supply',variant:'hardware',levels:2},
+    {style:4,sign:'civicGoods',variant:'hardware',levels:2},
+  ],
+  leisure:[
+    {style:0,sign:'video',variant:'arcade',levels:2},
+    {style:5,sign:'civicBooks',variant:'books',levels:2},
+    {style:5,sign:'civicNews',variant:'books',levels:2},
+    {style:5,sign:'book',variant:'books',levels:2},
+    {style:0,sign:'photo',variant:'photo',levels:2},
+    {style:0,sign:'radio',variant:'electronics',levels:2},
+    {style:5,sign:'shopTailor',variant:'tailor',levels:2},
+  ],
+  neighborhood:[
+    {style:4,sign:'pharmacy',variant:'clinic',levels:2},
+    {style:2,sign:'barber',variant:'barber',levels:2},
+    {style:5,sign:'wash',variant:'laundry',levels:2},
+    {style:5,sign:'shopTailor',variant:'tailor',levels:2},
+    {style:1,sign:'shopProduce',variant:'produce',levels:2},
+    {style:4,sign:'supply',variant:'hardware',levels:2},
+    {style:1,sign:'noodle',variant:'food',levels:2},
+    {style:1,sign:'food',variant:'food',levels:2},
+  ],
+}
+
+const BLOCK_PROGRAMS={market:'菜市生活街',workshop:'修理铺街',leisure:'影像文化街',neighborhood:'街坊便民街'}
+
+// Preview the same lightweight tenant choices used by the building spec.
+// Rotations change a scheduled block's cyclic order, not its programme.
+function commerceSelection(comp,frontZone,extraRotation=comp.composition?.cornerRotation??0){
+  const trade=comp.composition?.trade
+  const prog=Object.hasOwn(BLOCK_PROGRAMS,trade)?{id:trade,name:BLOCK_PROGRAMS[trade]}:streetProgram(comp.node.a)
+  const pool=PROGRAM_POOLS[prog.id]??PROGRAM_POOLS.neighborhood
+  const count=(comp.w??19.8)>=22?3:2
+  const scheduled=Number.isInteger(comp.tradeOffset)&&comp.composition
+  const schedule=scheduled?tradeSchedule(comp.composition,pool):null
+  const radioSlot=scheduled&&Number.isInteger(comp.composition.serviceOffset)?schedule.findIndex(i=>pool[i].sign==='radio'):-1
+  const rotation=(radioSlot<0?0:radioSlot-comp.composition.serviceOffset)+extraRotation
+  const base=scheduled?((comp.tradeOffset+rotation)%pool.length+pool.length)%pool.length:bits(frontZone,'slotBase',0)%pool.length
+  const stride=scheduled?1:1+(bits(frontZone,'slotStep',0)%(pool.length-1))
+  const used=new Set(),selected=[]
+  for(let s=0;s<count;s++){
+    let t
+    if(comp.kind==='market'&&s<2)t=MARKET_PAIRS[bits(frontZone,'mp',0)%MARKET_PAIRS.length][s]
+    else{
+      let slot=(base+s*stride)%pool.length
+      while(used.has(pool[schedule?schedule[slot]:slot].sign))slot=(slot+1)%pool.length
+      t=pool[schedule?schedule[slot]:slot]
+    }
+    used.add(t.sign);selected.push(t)
+  }
+  let corner
+  if(comp.corner&&comp.kind==='commerce'){
+    const variants=new Set(selected.map(s=>s.variant))
+    const available=items=>items.filter(t=>!used.has(t.sign)&&!variants.has(t.variant))
+    const options=available(pool),fallback=available(PROGRAM_POOLS.neighborhood)
+    corner=pick(comp.node,options.length?options:fallback,'cornerTenant')
+  }
+  return {prog,pool,selected,corner}
+}
+
+export function cornerTradeChoices(comp,rotation=comp.composition?.cornerRotation??0){
+  const selection=commerceSelection(comp,child(comp.node,'zone','frontage',0),rotation)
+  const edge=comp.corner.side>0?selection.selected.at(-1):selection.selected[0]
+  return {main:edge.sign,side:selection.corner.sign,period:selection.pool.length}
+}
 
 const CIVIC_SHOP_SPECS=Object.freeze([
   {variant:0,institutionId:'post',displayName:'邮电局',plateId:'civicPost',shortLabel:'中国邮电'},
@@ -142,78 +258,28 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
   }
 
   if(comp.kind==='commerce'||comp.kind==='market'){
-    const prog=streetProgram(cNode.a)
     const frontZone=rec(child(cNode,'zone','frontage',0))
     const stallZone=rec(child(cNode,'zone','stalls',0))
     // Distinct 1990s shops matched to the street program / market theme.
     // Never duplicate the same trade, never emit a second conflicting market name (marketSign='和平菜场') inside
     // a named bazaar arch ('向阳菜场'), and never put noodle/photo shops inside a 修理铺街!
-    const marketPairs=[
-      [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:1,sign:'noodle',variant:'food',levels:2}],
-      [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:1,sign:'bun',variant:'food',levels:2}],
-      [{style:1,sign:'shopProduce',variant:'produce',levels:2},{style:4,sign:'civicGoods',variant:'hardware',levels:2}],
-    ]
-    const programPools={
-      market:[
-        {style:1,sign:'shopProduce',variant:'produce',levels:2},
-        {style:1,sign:'noodle',variant:'food',levels:2},
-        {style:1,sign:'bun',variant:'food',levels:2},
-        {style:1,sign:'food',variant:'food',levels:2},
-        {style:4,sign:'civicGoods',variant:'hardware',levels:2},
-        {style:4,sign:'pharmacy',variant:'clinic',levels:2},
-        {style:2,sign:'barber',variant:'barber',levels:2},
-      ],
-      workshop:[
-        {style:3,sign:'workshop',variant:'repair',levels:2},
-        {style:3,sign:'locks',variant:'repair',levels:2},
-        {style:0,sign:'electric',variant:'electronics',levels:2},
-        {style:0,sign:'radio',variant:'electronics',levels:2},
-        {style:4,sign:'supply',variant:'hardware',levels:2},
-        {style:4,sign:'civicGoods',variant:'hardware',levels:2},
-      ],
-      leisure:[
-        {style:0,sign:'video',variant:'arcade',levels:2},
-        {style:5,sign:'civicBooks',variant:'books',levels:2},
-        {style:5,sign:'civicNews',variant:'books',levels:2},
-        {style:5,sign:'book',variant:'books',levels:2},
-        {style:0,sign:'photo',variant:'photo',levels:2},
-        {style:0,sign:'radio',variant:'electronics',levels:2},
-        {style:5,sign:'shopTailor',variant:'tailor',levels:2},
-      ],
-      neighborhood:[
-        {style:4,sign:'pharmacy',variant:'clinic',levels:2},
-        {style:2,sign:'barber',variant:'barber',levels:2},
-        {style:5,sign:'wash',variant:'laundry',levels:2},
-        {style:5,sign:'shopTailor',variant:'tailor',levels:2},
-        {style:1,sign:'shopProduce',variant:'produce',levels:2},
-        {style:4,sign:'supply',variant:'hardware',levels:2},
-        {style:1,sign:'noodle',variant:'food',levels:2},
-        {style:1,sign:'food',variant:'food',levels:2},
-      ],
-    }
-    const pool=programPools[prog.id]??programPools.neighborhood
+    const {prog,selected,corner}=commerceSelection(comp,frontZone)
     const shops=[]
     // Wider plots support three smaller rental fronts; leave room for their
     // small rotation and the shared 0.22 m gaps at the plot edges.
     const plotWidth=comp.w??19.8
     const shopCount=plotWidth>=22.0?3:2
+    // Only surveyed ordinary frontages may request a joined shelter. The
+    // emitter independently rejects unsuitable geometry and keeps the
+    // original individual awnings when no safe pair fits.
+    const shadeRun=comp.kind==='commerce'&&comp.frontage!=null&&!comp.corner&&['canvas','metal'].includes(comp.composition?.shade)&&
+      unit(cNode,'sharedShade')<.48?{start:bits(cNode,'shadePair')%(shopCount-1),count:2,
+        style:comp.composition.shade,seed:bits(cNode,'shadeShelter')}:null
     const availableWidth=plotWidth-1.1-0.22*(shopCount-1)
-    const baseSlot=bits(frontZone,'slotBase',0)%pool.length
-    const strideSlot=1+(bits(frontZone,'slotStep',0)%(pool.length-1))
-    const usedSigns=new Set()
     for(let s=0;s<shopCount;s++){
       const bNode=rec(child(frontZone,'building',s))
       const uNode=rec(child(bNode,'unit','shop',0))
-      let t
-      if(comp.kind==='market'&&s<2){
-        t=marketPairs[bits(frontZone,'mp',0)%marketPairs.length][s]
-        usedSigns.add(t.sign)
-      }else{
-        let idx=(baseSlot+s*strideSlot)%pool.length
-        while(usedSigns.has(pool[idx].sign))idx=(idx+1)%pool.length
-        t=pool[idx]
-        usedSigns.add(t.sign)
-      }
+      const t=selected[s]
       const signNode=rec(child(uNode,'fixture','sign',0))
       const wearNode=rec(child(signNode,'detail','wear',0))
       shops.push({
@@ -230,6 +296,19 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
         wear:unit(wearNode,'v',0),
       })
     }
+    // The perpendicular corner wing is a separate tenant, not a second
+    // sign for the end shop. Prefer the block's trade palette, then a nearby
+    // everyday service if the main wing already covers all of its families.
+    let cornerShop
+    if(comp.corner&&comp.kind==='commerce'){
+      const t=corner
+      const bNode=rec(child(frontZone,'building','corner'))
+      const uNode=rec(child(bNode,'unit','shop',0))
+      const signNode=rec(child(uNode,'fixture','sign',0))
+      const wearNode=rec(child(signNode,'detail','wear',0))
+      cornerShop={id:bNode.id,seed:bNode.a,width:6,levels:t.levels,style:t.style,
+        sign:t.sign,variant:t.variant,family,dz:0,dyaw:0,wear:unit(wearNode,'v',0)}
+    }
     const cartNode=rec(child(stallZone,'detail','iceCart',0))
     const trikeNode=rec(child(stallZone,'detail','trike',0))
     return {
@@ -242,6 +321,8 @@ export function buildCompoundSpec(comp,{collectTrace=false}={}){
       family,
       programId:prog.id,
       shops,
+      ...(shadeRun?{shadeRun}:{}),
+      ...(cornerShop?{cornerShop}:{}),
       ...(comp.openBlock?{openBlock:comp.openBlock}:{}),
       ...(comp.corner?{corner:comp.corner}:{}),
       entry:{standX:0,standZ:11.6,lookX:0,lookZ:0,lookY:3.4},

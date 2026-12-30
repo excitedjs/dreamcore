@@ -2,6 +2,7 @@ import workerCode from 'virtual:town-worker'
 import {townMaps} from '../resources/town-light.js'
 import {blockSize as size} from '../world/town.js'
 import {createSupportSampler} from '../world/v3/support.js'
+import {installLazySupport} from '../world/v3/support-lazy.js'
 
 function footing(x,z,heights){
   const step=Math.round(Math.sqrt(heights.length)),scale=step/size
@@ -64,7 +65,7 @@ export class TownStream{
     })
   }
   request(a,b){
-    return this.post({kind:'build',seed:this.seed,gen:this.gen,a,b,resident:[...this.active.keys()],horizon:this.horizon,needRays:this.needRays})
+    return this.post({kind:'build',seed:this.seed,gen:this.gen,a,b,resident:[...this.active.keys()],horizon:this.horizon,needRays:this.needRays,exactSupportOnly:this.gen==='v3'})
   }
   requestRays(view){
     if(!this.raysPending||this.busy||!this.worker)return
@@ -87,6 +88,7 @@ export class TownStream{
       const {key,x,z}=block
       const tile=block.tile??this.active.get(key)
       if(!tile)throw Error('Missing town block '+key)
+      if(block.tile)installLazySupport(tile)
       block.tile=tile
       next.set(key,tile)
       if(tile.support)data.surfaces.push(createSupportSampler(tile.support,x,z))

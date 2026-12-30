@@ -17,6 +17,11 @@ uniform sampler3D uIrr;
 uniform sampler2D uCloudPrevious,uCloudNext;
 uniform float uCloudBlend;
 uniform vec2 uWindDelta;
+// The seeded atlas contains a padded branch spray at this reserved rectangle.
+// Use the same card-to-atlas mapping in color, pre-depth and shadow passes.
+vec2 proxyFoliageUV(vec2 uv){
+  return mix(vec2(.36328125,.1953125),vec2(.39453125,.2265625),uv);
+}
 // Lambert equal-area hemisphere. No meridian cut or polar singularity.
 vec2 domeCoord(vec3 dir){
   return .5+.483*dir.xz*inversesqrt(1.+max(.0,dir.y));

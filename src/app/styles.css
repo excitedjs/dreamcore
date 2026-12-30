@@ -148,3 +148,13 @@ details .row span{display:flex;gap:4px}
   #settings section{margin-top:6px;padding-top:6px}
   #settings .segment button,#period button,#night button{min-height:29px}
 }
+#title .xr-button{pointer-events:auto;min-height:43px;padding:0 14px;border:1px solid #fff5d777;border-radius:4px;background:#10201f99;white-space:nowrap}
+.xr-button:disabled{opacity:.55;cursor:not-allowed}
+[data-xr-quality]:disabled{opacity:.55;cursor:not-allowed}
+#settings .xr-status{display:block;margin:4px 0 5px}
+.immersive #touch,.touch.playing:not(.opened):not(.clean).immersive #touch{display:none}
+@media(max-width:700px){.introline{flex-wrap:wrap;gap:9px}.introline .helptext{flex-basis:100%}}
+
+/* The mirror keeps an explicit exit without desktop controls or hints. */
+.immersive #tools,.immersive #lookHint,.immersive #tips{display:none}
+#xrExit{position:absolute;z-index:20;top:max(16px,env(safe-area-inset-top));right:var(--edge);padding:10px 15px;border:1px solid #fff5d777;border-radius:4px;background:#10201fdd;color:#fff}

@@ -42,6 +42,7 @@ import {publicFootway,FOOTWAY_REACH} from './footway.js'
 import {gradeJoins,lotSurface} from './grade-joins.js'
 import {streetSurface} from './street-surface.js'
 import {waterTowersInBounds,emitWaterTower} from './water-tower.js'
+import {homeView} from './home-view.js'
 
 const GRID_N=12                  // 12 x 12 cells of 3 m each (3072 ticks/cell)
 const STEP_Q=TILE_TICKS/GRID_N   // 3072 ticks = 3.0 m exact
@@ -434,7 +435,7 @@ function extractProxyPropSolids(comp,spec){
 }
 
 // Compile ONE display tile (i, j) completely independently in either full or proxy LOD.
-export function compileV3Tile(survey,i,j,full=true){
+export function compileV3Tile(survey,i,j,full=true,{exactSupportOnly=false}={}){
   const {root,frame}=survey
   const proxy=!full
   const {uMin,uMax,vMin,vMax,bounds}=tileSurveyBounds(frame,i,j,0)
@@ -1040,7 +1041,7 @@ export function compileV3Tile(survey,i,j,full=true){
     const o=ownsDisplay(t.u,t.v)
     if(o)emitWaterTower(t,o.lx,o.lz,t.yaw+frame.turn*Math.PI/2,proxy)
   }
-  const support=proxy?null:packSupport(supportTris)
+  const support=proxy?null:packSupport(supportTris,{raster:!exactSupportOnly})
   const busStops=emitUrbanStreetlife(survey,bounds,ribbons,full,reserved,{sampleSurface:visibleStreet?.sample})
   emitRiverLife(survey,bounds,full,reserved)
   if(full)emitStreetScatter(survey,bounds,ribbons,reserved,createSupportSampler(support),busStops,visibleStreet.sample)
@@ -1151,7 +1152,7 @@ export function compileV3Tile(survey,i,j,full=true){
     tile:{
       meshes,
       support,
-      heights:support?support.heights:null,
+      heights:support?.heights??null,
       gen:'v3',
     },
     collision:proxy?[]:built.collision,
@@ -1255,7 +1256,11 @@ function buildV3Landmarks(survey,a,b,fullEntries,collision=[]){
   // Keep Home on the crossing, but look across one of its actual corners.
   const du=pick(home.node,[-23,-18,17,21],'viewAlong')
   const dv=pick(home.node,[-11,-7,8,12],'viewAcross')
-  addStop(`${home.name}十字街`,-1,home.seatU,seatV,home.seatU+du,seatV+dv,3.2)
+  const [homeXQ,homeZQ]=frame.pointToDisplay(toQ(home.seatU),toQ(seatV))
+  const nearby=Math.max(Math.abs(fromQ(homeXQ-originXQ)),Math.abs(fromQ(homeZQ-originZQ)))<=64
+  const view=nearby?homeView({survey,seatV,collision,originXQ,originZQ}):null
+  addStop(`${home.name}十字街`,-1,home.seatU,seatV,
+    view?.lookU??home.seatU+du,view?.lookV??seatV+dv,view?.lookYOff??3.2)
 
   // One interior view per work-unit compound. Look along the shared cycle
   // lane from the central passage so residents can walk to the next slab.
@@ -1355,8 +1360,13 @@ export class V3WindowBuilder{
     }
     return {tile,data:generated}
   }
-  build(a,b,resident=[],{needRays=true}={}){
+  build(a,b,resident=[],{needRays=true,exactSupportOnly=false}={}){
     const blocks=[], parts=[], fullEntries=[], known=new Set(resident)
+    // A nonresident tile must be regenerated to replace its transferred mesh,
+    // so keeping its metadata and ray buffers cannot avoid that work. Drop
+    // obsolete entries, while retaining the displayed window for speculative
+    // requests that may never be accepted.
+    for(const key of this.cache.keys())if(!known.has(key))this.cache.delete(key)
     const metadata={collision:[],levels:[],lights:[],clocks:[],contacts:[],canopies:[]}
     const roads=[], mapItems=[], trees=[], transfers=[]
 
@@ -1364,7 +1374,7 @@ export class V3WindowBuilder{
       const {i,j,x,z,key,full}=address
       let data=this.cache.get(key), tile=null
       if(!known.has(key)||(full&&!data)){
-        const generated=compileV3Tile(this.survey,i,j,full)
+        const generated=compileV3Tile(this.survey,i,j,full,{exactSupportOnly})
         const extracted=this.extractCachedData(generated,full)
         tile=extracted.tile
         data=extracted.data
@@ -1462,16 +1472,28 @@ export class V3WindowBuilder{
         }
       }
     }
+    // Reuse only apron samples: the full tiles use their support mesh and can
+    // differ from finishedHeightAt. A window move retains much of the apron.
+    const previous=this.groundApron
+    const shiftX=previous?(a-previous.a)*TILE_SIZE:0
+    const shiftZ=previous?(b-previous.b)*TILE_SIZE:0
     for(let gz=0;gz<164;gz++){
       const zQ=originZQ+toQ(gz-81.5)
       for(let gx=0;gx<164;gx++){
         const idx=gx+gz*164
         if(filled[idx])continue
+        const px=gx+shiftX,pz=gz+shiftZ
+        if(previous&&px>=0&&px<164&&pz>=0&&pz<164&&!previous.filled[px+pz*164]){
+          ground[idx]=previous.ground[px+pz*164]
+          continue
+        }
         const xQ=originXQ+toQ(gx-81.5)
         const [uQ,vQ]=frame.pointToSurvey(xQ,zQ)
         ground[idx]=finishedHeightAt(root,fromQ(uQ),fromQ(vQ))
       }
     }
+    // The outgoing ground buffer is transferred to the main thread.
+    this.groundApron={a,b,filled,ground:ground.slice()}
 
     const fields=townFields({...metadata,ground},frame)
     fields.ground=ground

@@ -6,6 +6,7 @@ flat in vec3 vParams;
 layout(location=0) out vec4 frag;
 layout(location=1) out vec4 receiver;
 uniform sampler2D uAtlas,uContact;
+uniform float uStereo;
 uniform int uContactCount;
 uniform vec4 uContactBase[12],uContactAxis[12];
 uniform sampler2D uShadow,uNearShadow;
@@ -129,7 +130,7 @@ void main(){
   vec3 N=normalize(vNormal);
   int mat=int(round(vParams.x)),fx=int(round(vParams.y));
   float emission=vParams.z;
-  bool leaf=fx==4||fx==5||fx==15||fx==21;
+  bool leaf=fx==4||fx==5||fx==15||fx==21||fx==26;
   if(fx==15)N=normalize(vec3(N.x*.5,.814,N.z*.5));
   if((!leaf||fx==21)&&dot(N,V)<0.)N=-N;
   vec3 face=N,albedo=vColor;
@@ -138,6 +139,8 @@ void main(){
   vec2 du=dFdx(vUv),dv=dFdy(vUv);
   vec2 de=dFdx(vEdge.xy),df=dFdy(vEdge.xy);
   float pixel=max(length(dx),length(dy));
+  // Proxy bough cards share atlas coverage with the shadow/depth pass.
+  if(fx==26&&texture(uAtlas,proxyFoliageUV(vUv)).a<.35)discard;
   if(fx==22){
     vec3 cr=cross(dx,dy);
     float cr2=dot(cr,cr);
@@ -205,7 +208,11 @@ void main(){
     rough=.91-.35*silt;
   }
   if(fx==22||fx==23){
-    if(fx==22&&abs(face.y)<.5)albedo*=vec3(.47,.43,.39);
+    // At stereo resolution thin paver skirts can become isolated black
+    // pixels. Their existing dark vertex tint still defines the joints.
+    if(fx==22&&abs(face.y)<.5){
+      if(uStereo<.5)albedo*=vec3(.47,.43,.39);
+    }
     else pathFinish(site,dx,dy,vEdge.xy,vParams.z,pixel,fx,albedo,N,rough);
   }
   if(fx==21){
@@ -221,6 +228,13 @@ void main(){
     if(emission<.32)albedo*=vec3(.875,.816,.578);
     albedo+=vec3(.172,.14,.052)*detail*(ridge+.44*vein);
     rough=.47;
+  }
+  if(fx==26){
+    // Broad variation within a distant bough, keeping the low-frequency
+    // shading tied to the card instead of adding a noisy screen-space grain.
+    vec2 a=vUv-vec2(.28,.71),b=vUv-vec2(.73,.46);
+    float light=max(1.-smoothstep(.015,.24,dot(a,a)),1.-smoothstep(.015,.24,dot(b,b)));
+    albedo*=.91+.14*light;
   }
   if(fx==15)albedo*=1.18-vUv.y*.579;
   if(fx==17)rough=.127;
@@ -269,11 +283,22 @@ void main(){
         float aa=.014+min(.043,pixel*.45);
         float strip=smoothstep(.687-aa,.687+aa,loss)*fade;
         float flake=smoothstep(.742-aa,.742+aa,loss)*fade;
-        vec2 brick=coord*vec2(.472,.463);
-        vec3 clay=textureGrad(uMaps,vec3(brick,6.),vec2(dot(dx.xz,face.zx),dx.y)*.47,vec2(dot(dy.xz,face.zx),dy.y)*.47).rgb*uScale[6];
         vec3 under=vec3(.38,.323,.26)*(.72+.63*fine);
         albedo=mix(albedo,under,strip);
-        albedo=mix(albedo,clamp(clay,.5,1.9)*vec3(.342,.174,.105),flake);
+        if(flake>.001){
+          if(mat==3){
+            // Failed plaster can reveal the brick behind it. Glazed tile,
+            // paint and moss instead expose a neutral cement bedding; red
+            // brick showing through every finish makes unrelated facades
+            // look as though they share the same damaged surface.
+            vec2 brick=coord*vec2(.472,.463);
+            vec3 clay=textureGrad(uMaps,vec3(brick,6.),vec2(dot(dx.xz,face.zx),dx.y)*.47,vec2(dot(dy.xz,face.zx),dy.y)*.47).rgb*uScale[6];
+            albedo=mix(albedo,clamp(clay,.5,1.9)*vec3(.342,.174,.105),flake);
+          }else{
+            vec3 bedding=vec3(.37,.35,.31)*(.76+.48*fine+.16*(reliefHeight-.5));
+            albedo=mix(albedo,bedding,flake);
+          }
+        }
         albedo*=1.-.167*strip*(1.-flake);
         rough=mix(rough,.91,strip);
       }
@@ -393,7 +418,7 @@ void main(){
   float nl=max(dot(N,uLight),0.);
   float shadow=occlusion(p,face,sat(dot(face,uLight)),dist);
   if(leaf){
-    nl=fx==21?.174+.736*nl:fx==4?.279+.674*nl:.593;
+    nl=fx==21?.174+.736*nl:fx==4||fx==26?.279+.674*nl:.593;
     shadow=.109+.891*shadow;
   }
   float metal=fx==6?.8:mat==10?.173:.0;

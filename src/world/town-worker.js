@@ -3,7 +3,7 @@ import {V3WindowBuilder} from './v3/compile.js'
 import {buildHorizon,horizonAnchor} from './v3/horizon.js'
 
 let builder, needsReset=true
-self.onmessage=({data:{kind='build',requestId,seed,gen=null,a,b,resident,horizon,needRays=true}})=>{
+self.onmessage=({data:{kind='build',requestId,seed,gen=null,a,b,resident,horizon,needRays=true,exactSupportOnly=false}})=>{
   try{
     const mode=gen==='v3'?'v3':null
     const switched=!builder||builder.seed!==seed||(builder.gen??null)!==mode
@@ -14,7 +14,7 @@ self.onmessage=({data:{kind='build',requestId,seed,gen=null,a,b,resident,horizon
     // Preserve resident-key invalidation across any intervening rays-only request until the first full build settles!
     const isRays=kind==='rays'
     const activeResident=needsReset?[]:resident
-    const {message,transfers}=isRays?builder.buildRays(a,b):builder.build(a,b,activeResident,{needRays})
+    const {message,transfers}=isRays?builder.buildRays(a,b):builder.build(a,b,activeResident,{needRays,exactSupportOnly})
     if(mode&&!isRays){
       // A speculative window can be discarded. Compare with the packet
       // actually displayed, never with the last request sent to the worker.

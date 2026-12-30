@@ -25,7 +25,9 @@ const BANK_BLEND=24, BRANCH_FADE_END=32
 const clamp=(x,a,b)=>x<a?a:x>b?b:x
 function memo(map,ck,fn){
   const hit=map.get(ck)
-  if(hit!==undefined){map.delete(ck);map.set(ck,hit);return hit}
+  // These pure values are revisited heavily while sampling adjacent terrain.
+  // FIFO bounds memory without rewriting the Map on every cache hit.
+  if(hit!==undefined)return hit
   const v=fn()
   if(map.size>=512)map.delete(map.keys().next().value)
   map.set(ck,v)

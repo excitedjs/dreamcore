@@ -115,22 +115,34 @@ vec3 lampDirect(vec3 p,vec3 N,vec3 V,float rough,vec3 base,out vec2 covered){
 
 // Incident light with a mild forward phase. The caller applies density,
 // extinction and the ray step; viewDir points from the eye toward the sample.
+void cameraLampMediumOne(int i,vec3 p,vec3 viewDir,inout vec3 sum){
+  vec4 source=uPracticalSources[i],optics=uPracticalOptics[i];
+  vec3 delta=p-source.xyz,L;
+  float energy=practicalBeam(delta,source.w,optics,L);
+  if(energy<.00025)return;
+  vec4 tile=uPracticalTiles[i];
+  float invDepth=-1./delta.y;
+  vec2 uv=practicalUV(delta,tile,invDepth);
+  float depth=practicalDepth(-delta.y-.012,tile.w);
+  float visible=testDepth(uPracticalAtlas,vec3(uv,depth));
+  float forward=max(0.,dot(viewDir,L));
+  forward*=forward;
+  sum+=practicalColor(optics.y)*(energy*visible*(.38+.62*forward*forward));
+}
 vec3 lampMedium(vec3 p,vec3 viewDir){
   vec3 sum=vec3(0.);
+#ifdef CAMERA_SCATTERING
+  if(uPracticalCount>0)cameraLampMediumOne(0,p,viewDir,sum);
+  if(uPracticalCount>1)cameraLampMediumOne(1,p,viewDir,sum);
+  if(uPracticalCount>2)cameraLampMediumOne(2,p,viewDir,sum);
+  if(uPracticalCount>3)cameraLampMediumOne(3,p,viewDir,sum);
+  if(uPracticalCount>4)cameraLampMediumOne(4,p,viewDir,sum);
+  if(uPracticalCount>5)cameraLampMediumOne(5,p,viewDir,sum);
+#else
   for(int i=0;i<practicalCapacity;i++){
     if(i>=uPracticalCount)break;
-    vec4 source=uPracticalSources[i],optics=uPracticalOptics[i];
-    vec3 delta=p-source.xyz,L;
-    float energy=practicalBeam(delta,source.w,optics,L);
-    if(energy<.00025)continue;
-    vec4 tile=uPracticalTiles[i];
-    float invDepth=-1./delta.y;
-    vec2 uv=practicalUV(delta,tile,invDepth);
-    float depth=practicalDepth(-delta.y-.012,tile.w);
-    float visible=testDepth(uPracticalAtlas,vec3(uv,depth));
-    float forward=max(0.,dot(viewDir,L));
-    forward*=forward;
-    sum+=practicalColor(optics.y)*(energy*visible*(.38+.62*forward*forward));
+    cameraLampMediumOne(i,p,viewDir,sum);
   }
+#endif
   return sum;
 }

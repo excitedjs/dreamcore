@@ -87,7 +87,7 @@ export class Practicals{
     }
   }
 
-  update(s){
+  update(s,eye=this.view.camera.position){
     const {view,slots,lights,candidates}=this
     const u=view.u
     // View resets tick on context restoration. The old depth contents are lost.
@@ -110,7 +110,6 @@ export class Practicals{
     const now=performance.now()
     const step=this.lastTime===null?1/60:Math.min(.05,Math.max(.008,(now-this.lastTime)*.001))
     this.lastTime=now
-    const eye=view.camera.position
     candidates.length=0
     for(const light of lights){
       const receiverHeight=light.y-(light.pole?2.65:1.45)
@@ -199,6 +198,13 @@ export class Practicals{
       // The override only samples the scene's cutout textures, so this FBO's
       // attached depth texture is never read while its tile is being written.
       r.clear(false,true,false)
+      // Base visibility was last selected for a different camera. Select it
+      // again for this light, then restore every object's prior state below.
+      camera.updateMatrixWorld()
+      if(view.cullBases){
+        view.cullBases(camera)
+        for(const obj of children)if(!staticObjects.has(obj))obj.visible=false
+      }
       r.render(scene,camera)
     }finally{
       scene.overrideMaterial=override

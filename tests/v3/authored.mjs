@@ -9,7 +9,8 @@ import {world} from '../../src/world/v3/seed.js'
 import {baseAt} from '../../src/world/v3/terrain.js'
 import {compileFixtureTile} from '../../src/world/v3/fixture.js'
 
-const EXPECTED_INPUT_HASH='d29f22fea269518cf9e7de8632ceec24706bd3bcbe84a340f433432164090842'
+// Pristine 5cf215d input: d29f22fea269518cf9e7de8632ceec24706bd3bcbe84a340f433432164090842. Corridor door/attachment correction requires a full rebake.
+const EXPECTED_INPUT_HASH='62a7a0691e6b8d5aa447fd4ede8fd7de7b77e758b8f91f95b5d3e0e50f411008'
 
 // 1. Verify bake input hash & all 4 baked output SHA-256 hashes match assets/lighting.json.
 const inputHash=execFileSync(process.execPath,['tools/bake/ensure.mjs','--input-hash'],{encoding:'utf8'}).trim()
@@ -17,6 +18,8 @@ assert.equal(inputHash,EXPECTED_INPUT_HASH,'Frozen bake input hash changed!')
 
 const sidecar=JSON.parse(fs.readFileSync('assets/lighting.json','utf8'))
 assert.equal(sidecar.input,EXPECTED_INPUT_HASH,'assets/lighting.json input hash mismatch')
+const expectedOutputs=['assets/contact.webp','assets/corners.gz','assets/irradiance.gz','assets/sunbounce.gz']
+assert.deepEqual(Object.keys(sidecar.outputs||{}).sort(),expectedOutputs.sort(),'Lighting output names must exactly match the four baked assets')
 for(const [relPath,expectedSha] of Object.entries(sidecar.outputs||{})){
   const buf=fs.readFileSync(relPath)
   const sha=createHash('sha256').update(buf).digest('hex')

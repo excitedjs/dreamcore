@@ -288,7 +288,14 @@ export class GeometryPages {
     // A cut is chosen before any geometry is allocated, with nearby roots and
     // refinements taking priority. Full-budget single pages remain admissible.
     const pageBudget=Math.max(1,Math.floor(limits.pages*0.75)), byteBudget=Math.floor(limits.bytes*0.75)
-    const distance=node=>node.box.distanceToPoint(position)
+    // Bounds and camera position are fixed for this update; the same nodes are
+    // compared many times as the cut is refined and when pages are evicted.
+    const distances=new Map()
+    const distance=node=>{
+      let value=distances.get(node)
+      if(value===undefined) { value=node.box.distanceToPoint(position); distances.set(node,value) }
+      return value
+    }
     const projected=node=>camera.isOrthographicCamera?node.error*scale:node.error*scale/Math.max(0.1,distance(node))
     const roots=this.roots.filter(node=>intersects(node.box)).sort((a,b)=>distance(a)-distance(b))
     const selected=new Set(), branches=new Map()
@@ -300,17 +307,21 @@ export class GeometryPages {
     // One best refinement at a time: far roots cannot consume all page slots
     // before nearby visible detail has a chance to subdivide.
     while(true) {
-      const candidates=[...selected].filter(node=>node.children && projected(node)>limits.error)
-        .sort((a,b)=>distance(a)-distance(b) || projected(b)-projected(a))
-      let changed=false
-      for(const node of candidates) {
+      let best=null, bestChildren=null, bestBytes=0, bestDistance=Infinity, bestProjected=-Infinity
+      for(const node of selected) {
+        if(!node.children) continue
+        const projection=projected(node)
+        if(!(projection>limits.error)) continue
+        const d=distance(node)
+        if(d>bestDistance || d===bestDistance && projection<=bestProjected) continue
         const children=node.children.filter(child=>intersects(child.box))
         const bytes=children.reduce((sum,child)=>sum+child.estimatedBytes,0)
         if(!children.length || selected.size-1+children.length>pageBudget || planBytes-node.estimatedBytes+bytes>byteBudget) continue
-        selected.delete(node); for(const child of children) selected.add(child)
-        planBytes+=bytes-node.estimatedBytes; branches.set(node,children); changed=true; break
+        best=node; bestChildren=children; bestBytes=bytes; bestDistance=d; bestProjected=projection
       }
-      if(!changed) break
+      if(!best) break
+      selected.delete(best); for(const child of bestChildren) selected.add(child)
+      planBytes+=bestBytes-best.estimatedBytes; branches.set(best,bestChildren)
     }
     // Use any space left after nearby refinement for additional distant roots.
     for(const root of roots) {
@@ -350,14 +361,16 @@ export class GeometryPages {
     // First enforce a quality drop, including visible pages if necessary.
     // Other unselected or superseded pages are cheapest to evict.
     const priority=node=>visible.has(node)?3:protectedPages.has(node)?2:selected.has(node)||branches.has(node)?1:0
-    const victims=()=>[...this.resident].sort((a,b)=>priority(a)-priority(b) || b.box.distanceToPoint(position)-a.box.distanceToPoint(position) || a.last-b.last)
-    let candidates=victims()
-    while((stats.bytes>limits.bytes || this.resident.size>limits.pages) && candidates.length) this.evict(candidates.shift())
+    const victims=()=>[...this.resident].sort((a,b)=>priority(a)-priority(b) || distance(b)-distance(a) || a.last-b.last)
+    if(stats.bytes>limits.bytes || this.resident.size>limits.pages) {
+      const candidates=victims()
+      while((stats.bytes>limits.bytes || this.resident.size>limits.pages) && candidates.length) this.evict(candidates.shift())
+    }
     for(const node of requests) {
       if(node.object || stats.uploads>=limits.uploads || node.estimatedBytes>limits.bytes) continue
       // Never construct a page until it has room. Protect displayed fallbacks.
       if(stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) {
-        candidates=victims().filter(n=>!protectedPages.has(n))
+        const candidates=victims().filter(n=>!protectedPages.has(n))
         while((stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) && candidates.length) this.evict(candidates.shift())
       }
       if(stats.bytes+node.estimatedBytes>limits.bytes || this.resident.size>=limits.pages) continue

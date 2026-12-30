@@ -13,6 +13,9 @@ const PALETTES=[
   {wall:0xa8a294,mat:M.plaster,trim:0x858176,frame:0x475651},
   {wall:0xa99f8a,mat:M.plaster,trim:0x858174,frame:0x5b5146},
 ]
+// The block's construction history provides the family of finishes; the
+// section seed still varies the actual shade and household details.
+const CHARACTER_PALETTES={workUnit:[0,2,3],riverside:[0,3,4],oldStreet:[1,2,4],civic:[0,2,3],residential:[0,3,4]}
 const cloths=[0xbfd2d1,0xd9cdb5,0x394f6c,0x963235,0xd39782,0xe0d6c9,0x718981]
 // Warm/cool occupied-room glazing; roughly 30% of rooms are lit around 0.9.
 const litTints=[0xffe0aa,0xffd08a,0xe8efd8,0xbfd7e8,0xf3c98f]
@@ -54,7 +57,8 @@ export function openBlockLayouts(comp,spec,layouts){
   const floors=Math.max(4,Math.min(6,Math.round(rawFloors)))
   const upperFloors=floors-1
   const pitch=2.76+.16*h01(groupSeed,2)
-  const pal=PALETTES[hInt(groupSeed,1,PALETTES.length)]
+  const choices=CHARACTER_PALETTES[comp.composition?.character]
+  const pal=PALETTES[choices?choices[hInt(groupSeed,1,choices.length)]:hInt(groupSeed,1,PALETTES.length)]
   const groupTrim=pal.trim
   // Exposed gable ends: primary-range ends not covered by an adjoining row
   // section. The recessed corner wing does not cover the street-facing gable.
@@ -98,7 +102,9 @@ export function openBlockLayouts(comp,spec,layouts){
         const x=Math.max(-w*.5+bw*.5+.12,Math.min(w*.5-bw*.5-.12,raw))
         balconies.push({
           floor:f,x,w:bw,
-          depth:.26+.14*h01(seed,400+f),
+          // The cantilever is deep enough to read as a balcony from the
+          // pavement, while staying behind the shop awning and plot edge.
+          depth:.62+.16*h01(seed,400+f),
           enclosed:h01(seed,500+f)<.24,
         })
       }
@@ -131,6 +137,8 @@ export function openBlockLayouts(comp,spec,layouts){
       baseY:BASE_Y,floors,upperFloors,pitch,roofY,
       wall,mat:pal.mat,trim,frame:pal.frame,
       bays,span,bayShift,households,
+      // Shared construction family; occupancy remains section/floor specific.
+      facadeRhythm:hInt(groupSeed,41,3), roofProfile:hInt(groupSeed,42,2),
       gables:lay.cornerWing?[]:[-1,1].filter(side=>!covered(lay,side)),
       balconies,bulkhead,ac,laundry,
     }
@@ -304,13 +312,29 @@ export function emitOpenBlockUpper(sec,proxy){
     // the single-storey highStreet roof (ridge, parapet, shed and crown).
     box(0,baseY+height*.5,cz,w,height,depth,wall,mat,FX.wall)
     // Roof slab / cap shared by both LODs.
-    flat(0,roofY+.012,cz,w-.03,depth-.03,0x68675f,M.roof)
+    if(!proxy)flat(0,roofY+.012,cz,w-.03,depth-.03,0x68675f,M.roof)
+    // The same front parapet mass appears at both detail levels. A stepped
+    // family has the original maximum height but a shorter raised centre.
     if(proxy){
-      // Cheap handoff band and roof bulkhead silhouette.
-      panel(0,baseY+.09,front+.006,w,.16,M.stone,trim)
+      // Proxy presents the same roof outline with just the visible face.
+      if(sec.roofProfile){
+        panel(0,roofY+.11,front+.011,w,.22,mat,wall,FX.wall)
+        panel(0,roofY+.28,front+.011,w*.48,.12,mat,wall,FX.wall)
+      }else panel(0,roofY+.17,front+.011,w,.34,mat,wall,FX.wall)
+    }else if(sec.roofProfile){
+      box(0,roofY+.11,front-.09,w,.22,.20,wall,mat,FX.wall)
+      box(0,roofY+.28,front-.09,w*.48,.12,.20,wall,mat,FX.wall)
+    }else box(0,roofY+.17,front-.09,w,.34,.20,wall,mat,FX.wall)
+    if(proxy){
+      // Roof bulkhead silhouette; facade base remains the shop cornice.
       if(sec.bulkhead){
         const b=sec.bulkhead
-        box(b.x,roofY+b.h*.5,b.z,b.w,b.h,b.d,wall,mat,FX.wall)
+        // Three visible faces retain the bulkhead silhouette at street level
+        // without drawing the hidden bottom, back and roof in the proxy.
+        panel(b.x,roofY+b.h*.5,b.z+b.d*.5,b.w,b.h,mat,wall,FX.wall)
+        for(const s of [-1,1])
+          local(b.x+s*b.w*.5,roofY+b.h*.5,b.z,s*Math.PI/2,()=>
+            panel(0,0,0,b.d,b.h,mat,wall,FX.wall))
       }
       // Two dark window columns per floor (no FX.glass in proxy, preserving
       // the ground-shop glazing contract on sh.levels=1).
@@ -323,8 +347,9 @@ export function emitOpenBlockUpper(sec,proxy){
         }
         const bal=sec.balconies.find(b=>b.floor===f)
         if(bal){
-          flat(bal.x,baseY+f*sec.pitch-.02,front+bal.depth*.5,bal.w,bal.depth,trim,M.stone)
-          panel(bal.x,y-.30,front+bal.depth-.03,bal.w,.52,M.plain,bal.enclosed?0x7b817b:0x73766c)
+          const by=baseY+(f-1)*sec.pitch+.10
+          flat(bal.x,by,front+bal.depth*.5,bal.w,bal.depth,trim,M.stone)
+          panel(bal.x,by+.26,front+bal.depth-.03,bal.w,.52,M.plain,bal.enclosed?0x7b817b:0x73766c)
         }
       }
       for(const side of sec.gables??[])
@@ -356,10 +381,19 @@ export function emitOpenBlockUpper(sec,proxy){
     // Floor slab bands and roof parapet.
     for(let f=1;f<sec.upperFloors;f++)
       box(0,baseY+f*sec.pitch,front+.015,w,.12,.10,trim,M.stone)
-    box(0,roofY+.17,front-.09,w,.34,.20,wall,mat,FX.wall)
     box(0,roofY+.15,back+.10,w,.30,.20,wall,mat,FX.wall)
     for(const s of [-1,1])
       box(s*(w*.5-.09),roofY+.13,cz,.18,.28,depth-.24,wall,mat,FX.wall)
+
+    // Projecting pier strips give each construction family a recognisable
+    // bay rhythm. They occupy the window gaps and stop at the roof band.
+    if(sec.facadeRhythm!==0){
+      for(let i=1;i<bays;i++){
+        if(sec.facadeRhythm===2 && i%2===0)continue
+        const x=(i-bays*.5)*span+bayShift
+        box(x,baseY+height*.5,front+.032,.14,height-.34,.10,shade(trim,.94),M.stone)
+      }
+    }
 
     // Residential bays: casements, weathered frames, some cages/curtains.
     seeded(sec.seed^0x2f19,()=>{
@@ -398,7 +432,7 @@ export function emitOpenBlockUpper(sec,proxy){
         }
         // Weathered projecting balconies with parapet, rail and clutter.
         if(bal){
-          const by=baseY+f*sec.pitch-.02
+          const by=baseY+(f-1)*sec.pitch+.10
           box(bal.x,by,front+bal.depth*.5,bal.w,.13,bal.depth,trim,M.stone)
           if(bal.enclosed){
             box(bal.x,by+.55,front+bal.depth-.05,bal.w,1.04,.10,wall,mat,FX.wall)
@@ -408,8 +442,22 @@ export function emitOpenBlockUpper(sec,proxy){
             panel(bal.x,by+.62,front+bal.depth+.018,.05,.74,M.paint,frame)
           }else{
             box(bal.x,by+.23,front+bal.depth-.06,bal.w,.42,.10,wall,mat,FX.wall)
-            box(bal.x,by+.49,front+bal.depth-.06,bal.w,.055,.075,0x4e554f,M.iron)
-            for(let k=-2;k<=2;k++)panel(bal.x+k*bal.w*.2,by+.36,front+bal.depth+.002,.028,.25,M.iron,0x4e554f)
+            // A low solid parapet supports a full-height tubular handrail.
+            const railZ=front+bal.depth-.045,iron=0x4e554f
+            panel(bal.x,by+.94,railZ,bal.w,.045,M.iron,iron)
+            const bars=Math.max(6,Math.round(bal.w/.23))
+            for(let k=0;k<=bars;k++)
+              panel(bal.x-bal.w*.5+bal.w*k/bars,by+.69,railZ+.024,.025,.49,M.iron,iron)
+            for(const s of [-1,1]){
+              local(bal.x+s*(bal.w*.5-.02),by+.94,front+bal.depth*.5,s*Math.PI/2,()=>
+                panel(0,0,0,bal.depth-.08,.045,M.iron,iron))
+            }
+            // A folded towel hangs over a minority of occupied rails.
+            if(hash(sec.seed,1570+f)%4===0){
+              const x=bal.x+bal.w*.18, z=railZ+.028, col=cloths[hash(sec.seed,1580+f)%cloths.length]
+              quad([x-.22,by+.58,z+.016],[x+.22,by+.58,z+.016],[x+.22,by+.95,z],[x-.22,by+.95,z],col,M.plain,FX.fabric)
+              quad([x-.22,by+.95,z],[x+.22,by+.95,z],[x+.22,by+.78,z-.07],[x-.22,by+.78,z-.07],col,M.plain,FX.fabric)
+            }
             for(const s of [-1,1])
               local(bal.x+s*bal.w*.5,by+.36,front+bal.depth*.5,s*Math.PI/2,()=>
                 panel(0,0,0,bal.depth-.08,.40,mat,wall))

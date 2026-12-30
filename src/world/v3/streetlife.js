@@ -23,19 +23,25 @@ import {emitArbor} from './arbor.js'
 import {streetNameForJunction,emitStreetNamePlate} from './street-names.js'
 import {emitGutters} from './gutters.js'
 import {BASIN_PITCH} from './limits.js'
+import {streetTreeStyle} from './street-tree-style.js'
 
 const P=BASIN_PITCH
 
 // v3-isolated 1990s grounded cantilever traffic signal with embedded plinth (-0.35 m) & double-sided framed street blade.
 // Kept isolated in v3/streetlife.js so legacy districts/civic.js stays 100% bit-identical!
-function v3TrafficLight(){
+export function v3TrafficLight(){
   const post=0x484e4a, housing=0x2a2d2b
   // Concrete plinth embedded 0.35 m below local ground so sloped curbs NEVER expose a floating base!
   box(0,-0.02,0,0.46,0.66,0.46,0x7d7a72,M.stone)
   column(0,0.26,0,0.10,4.85,post,M.iron,8,0.085)
   solid(0,1.5,0,0.44,3.0,0.44)
-  rod([0,4.82,0],[2.85,4.82,0],0.068,post,M.iron,6,0.056)
-  rod([0,4.28,0],[0.78,4.82,0],0.036,post,M.iron,5,0.036)
+  // Carry the arm above the sign; a drop strap fixes the light housing.
+  rod([0,5.12,0],[2.85,5.12,0],0.068,post,M.iron,4,0.056,0,0,false)
+  rod([2.55,5.12,0],[2.55,4.93,0],0.036,post,M.iron,4,0.036,0,0,false)
+  rod([0,4.28,0],[0.78,5.12,0],0.036,post,M.iron,5,0.036)
+  // Two flat steel straps meet the blade and the underside of the arm.
+  for(const x of [.82,1.54])
+    quad([x-.024,4.985,0],[x+.024,4.985,0],[x+.024,5.075,0],[x-.024,5.075,0],post,M.iron)
   // Double-sided framed street-name blade with crisp white border & painted cross-arrow marks.
   box(1.18,4.82,0,1.16,0.34,0.04,0x274d84,M.paint)
   for(const faceZ of [-0.024,0.024]){
@@ -43,35 +49,53 @@ function v3TrafficLight(){
     box(1.18,4.67,faceZ,1.10,0.025,0.008,0xe6e1d3,M.paint)
     box(0.64,4.82,faceZ,0.025,0.32,0.008,0xe6e1d3,M.paint)
     box(1.72,4.82,faceZ,0.025,0.32,0.008,0xe6e1d3,M.paint)
-    box(1.18,4.85,faceZ,0.72,0.055,0.008,0xe6e1d3,M.paint)
-    box(1.18,4.76,faceZ,0.46,0.032,0.008,0xd4cfc0,M.paint)
+    // A symmetric direction arrow serves unnamed or not-yet-paged blades.
+    // Named plates cover it on both sides, with a stable depth separation.
+    const side=Math.sign(faceZ)
+    local(1.18,4.82,side*.028,side<0?Math.PI:0,()=>{
+      const white=0xe6e1d3
+      quad([-.27,-.018,0],[.27,-.018,0],[.27,.018,0],[-.27,.018,0],white,M.paint)
+      triangle([-.37,0,0],[-.27,-.06,0],[-.27,.06,0],white,M.paint)
+      triangle([.37,0,0],[.27,.06,0],[.27,-.06,0],white,M.paint)
+    })
   }
   box(2.55,4.38,0,0.42,1.12,0.32,housing,M.iron)
-  // Double-sided red/amber/green lenses & visors so oncoming traffic sees lit signals from BOTH directions!
-  for(const faceS of [-1,1]){
-    for(const [dy,col,glow] of [[0.32,0x7a1b16,0],[0,0x7a5c14,0],[-0.32,0x46e078,3.2]]){
-      box(2.55,4.38+dy,faceS*0.17,0.22,0.22,0.04,col,M.plain,glow>0?FX.lamp:0,glow)
-      box(2.55,4.38+dy+0.11,faceS*0.24,0.26,0.03,0.14,housing,M.iron)
+  // Each direction has a pressed bezel, round lens and a curved rain hood.
+  // The housing and the existing phase/light coordinates remain unchanged.
+  // The hood stays inside the original projecting visor envelope.
+  function lens(axis,side,y,col,glow){
+    const base=axis==='z'?.16:.21, tip=axis==='z'?.30:.34
+    const point=(u,v,d)=>axis==='z'?[2.55+u,y+v,side*d]:[2.55+side*d,y+v,u]
+    rod(point(0,0,base+.002),point(0,0,base+.025),.128,0x454945,M.iron,10,.128,0,0,true)
+    rod(point(0,0,base+.027),point(0,0,base+.033),.103,col,M.plain,12,.103,glow?FX.lamp:0,glow,true)
+    const radius=.135, segments=8
+    for(let i=0;i<segments;i++){
+      const a=Math.PI*i/segments,b=Math.PI*(i+1)/segments
+      const p=(t,d)=>point(radius*Math.cos(t),radius*Math.sin(t),d)
+      quad(p(a,base+.018),p(a,tip),p(b,tip),p(b,base+.018),housing,M.iron)
     }
-    light(2.55,4.06,faceS*0.32,0.42,1)
+    // Small retaining screws sit proud of the face plate.
+    for(const u of [-.151,.151])box(...point(u,-.12,base+.009),.018,.018,.018,0x8b8e83,M.iron)
   }
-  // Cross-street traffic sees the two end faces of the same housing. Keep
-  // the cross phase red while the main-street faces display green.
   for(const faceS of [-1,1]){
-    for(const [dy,col,glow] of [[0.32,0xe04431,3.2],[0,0x7a5c14,0],[-0.32,0x1d5a2b,0]]){
-      box(2.55+faceS*0.22,4.38+dy,0,0.04,0.22,0.22,col,M.plain,glow>0?FX.lamp:0,glow)
-      box(2.55+faceS*0.28,4.38+dy+0.11,0,0.14,0.03,0.26,housing,M.iron)
-    }
-    light(2.55+faceS*0.32,4.70,0,0.42,1)
+    for(const [dy,col,glow] of [[.32,0x7a1b16,0],[0,0x7a5c14,0],[-.32,0x46e078,3.2]])
+      lens('z',faceS,4.38+dy,col,glow)
+    light(2.55,4.06,faceS*.32,.42,1)
+  }
+  // Cross-street traffic sees red while the main-street faces show green.
+  for(const faceS of [-1,1]){
+    for(const [dy,col,glow] of [[.32,0xe04431,3.2],[0,0x7a5c14,0],[-.32,0x1d5a2b,0]])
+      lens('x',faceS,4.38+dy,col,glow)
+    light(2.55+faceS*.32,4.70,0,.42,1)
   }
 }
 
 // Same grounded post and cantilever as the near signal, without lights or
 // collision. Two uncapped triangular rods cost twelve triangles per signal.
-function v3TrafficLightProxy(){
+export function v3TrafficLightProxy(){
   const post=0x484e4a
   rod([0,-0.06,0],[0,5.11,0],0.10,post,M.iron,3,0.085,0,0,false)
-  rod([0,4.82,0],[2.85,4.82,0],0.068,post,M.iron,3,0.056,0,0,false)
+  rod([0,5.12,0],[2.85,5.12,0],0.068,post,M.iron,3,0.056,0,0,false)
 }
 
 // A parked, kickstand-supported roadster. Its compact footprint shares the
@@ -159,26 +183,28 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
     if(!full){
       column(0,-0.35,0,Math.max(0.14,h*0.023),trunkTop+0.35,bark,M.wood,4,Math.max(0.09,h*0.015))
       if(whitewash)column(0,0.05,0,Math.max(0.15,h*0.024),1.15,0xd4d0c4,M.paint,4,Math.max(0.13,h*0.021))
-      // Three low boughs plus one overlapping upper crown. Every bough
-      // reaches the trunk even in the sparser silhouette seen across water.
-      for(let f=0;f<4;f++){
-        const az=f*TAU/3+rand(-.25,.25), upper=f===3
-        const cr=r*(upper?.08:rand(.40,.55)), radius=r*rand(.56,.72)
+      // Three connected boughs carry overlapping, irregular crossed foliage
+      // profiles. The bough ends sit inside their profiles, so neither the
+      // foliage nor the high centre can appear detached at bridge range.
+      for(let f=0;f<3;f++){
+        const az=f*TAU/3+rand(-.25,.25)
+        const cr=r*rand(.32,.48), radius=r*rand(.56,.69)
         const x=Math.cos(az)*cr,z=Math.sin(az)*cr
-        const cy=upper?h*.87:h*rand(.64,.76)
-        const top=[x+radius*rand(-.22,.22),cy+h*(upper?.13:.16),z]
-        const base=[x,Math.max(2.7,cy-h*(isWillow?.29:.19)),z]
-        if(!upper)rod([0,trunkTop*.90,0],[x,cy,z],.082,bark,M.wood,3,.031,0,0,false)
-        const rim=[]
-        const n=upper?6:4
-        for(let i=0;i<n;i++){
-          const a=az+TAU*i/n, reach=radius*rand(.87,1.13)
-          rim.push([x+Math.cos(a)*reach,cy+rand(-.33,.33),z+Math.sin(a)*reach])
-        }
-        for(let i=0;i<n;i++){
-          const a=rim[i],b=rim[(i+1)%n]
-          triangle(top,b,a,vary(sp.tint,rand(.9,1.19)),M.moss,FX.leaf)
-          triangle(base,a,b,vary(sp.tint,rand(.66,.88)),M.moss,FX.leaf)
+        const cy=h*(f===0?rand(.84,.91):rand(.62,.73))
+        rod([0,trunkTop*.90,0],[x,cy,z],.082,bark,M.wood,3,.031,0,0,false)
+        for(let plane=0;plane<3;plane++){
+          const angle=az+plane*Math.PI/3,dx=Math.cos(angle),dz=Math.sin(angle)
+          const width=radius*rand(.85,1.0),rise=radius*rand(.68,.80)
+          const low=Math.max(2.85,cy-rise),high=cy+rise
+          const color=vary(sp.tint,rand(.78,1.08))
+          // Mirroring the same coverage gives neighbouring boughs different
+          // silhouettes without a new texture or divergent shader path.
+          const uv=rand(0,1)<.5?[0,0,1,1]:[1,0,0,1]
+          // FX 26 is a proxy-only clumped cutout, shared by scene and depth.
+          // Each card surrounds the supporting bough endpoint at its centre.
+          quad([x-dx*width,low,z-dz*width],[x+dx*width,low,z+dz*width],
+            [x+dx*width,high,z+dz*width],[x-dx*width,high,z-dz*width],
+            color,M.plain,26,0,uv)
         }
       }
       return
@@ -250,7 +276,9 @@ export function emitOrganicTree(lx,y,lz,seed,full,{whitewash=false,species='plan
             const orig=path[k].map((v,i)=>v+(path[k+1][i]-v)*f)
             const la=shootAz+(j%2?-1:1)*rand(0.55,1.85)
             const dir=vunit([Math.cos(la),rand(-0.68,0.62)+(isWillow?-1.10:0.06),Math.sin(la)])
-            const len=sp.size*rand(0.75,1.16)*(1.08-0.16*t)*(whitewash?.78:1)
+            // Avenue foliage must read as a continuous crown at street
+            // distance, without adding more branches or geometry batches.
+            const len=sp.size*rand(0.75,1.16)*(1.08-0.16*t)*(whitewash?1.07:1)
             const tip=vadd(orig,vmul(dir,len))
             tip[1]=Math.max(2.65,tip[1])
             const across=vunit(cross(UP,dir))
@@ -461,8 +489,8 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
         const o=ownsPt(tu,tv)
         if(!o||!tryReserve(tu,tv,1.35,{tx:ef.tx,tz:ef.tz,along:PIT_WIDTH/2,across:PIT_WIDTH/2}))continue
         const pitYaw=Math.atan2(...frame.vecToDisplay(ef.tx,ef.tz))
-        const species=['plane','camphor','pagoda'][bits(node,'species',0)%3]
-        emitOrganicTree(o.lx,finishedHeightAt(root,tu,tv)-0.02,o.lz,node.a,full,{whitewash:true,species,pitYaw})
+        const style=streetTreeStyle(streetNode,node,tu,tv,v,side,rib.id,nearCompounds)
+        emitOrganicTree(o.lx,finishedHeightAt(root,tu,tv)-0.02,o.lz,node.a,full,{whitewash:true,...style,pitYaw})
       }
       if(full&&options.curbLife!==false)for(let n=Math.ceil((lo-3)/36);n*36+9<hi-6;n++){
         const station=n*36+9, ef=crossFrame(rib,station)
@@ -499,28 +527,33 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
     // 1. Globally deduplicated 30 m Concrete Utility Poles + Single-Owner Overhead Power Wires!
     // Deterministically shifts any pole that falls inside a compound entrance / landmark sightline corridor!
     if(isEW){
+      // Include the neighboring support for spans owned by this tile.
       const p0=Math.floor((uMinRib-30)/30), p1=Math.ceil((uMaxRib+30)/30)
       const poleVs=rib.pts.map(pt=>pt.v)
       poleVs.push(streetV(root,rowJ,p0*30-28,SHELF_V),streetV(root,rowJ,p1*30+28,SHELF_V))
+      // Road ribbons carry junctions from the surrounding basins, even
+      // though their point geometry is clipped to the requested tile.
+      const poleJuncs=rib.juncs??[]
+      const nearPoleJunc=u=>poleJuncs.some(jn=>(jn.side===0||jn.side===-1)&&Math.abs(u-jn.u)<6.5)
       // Query compounds ONCE for the entire pole span (deterministically identical across adjacent tiles!)
       const poleCompounds=compoundsInBounds(root,p0*30-28,p1*30+28,Math.min(...poleVs)-48,Math.max(...poleVs)+48)
       const poles=[]
       for(let pIdx=p0;pIdx<=p1;pIdx++){
-        let u=pIdx*30
-        if(!isUrbanAt(u)||nearJunc(u,-1))continue
-        let ef=ewFrame(rowJ,u,SHELF_V)
-        let pu=ef.u-ef.nx*(4.2+1.02), pv=ef.v-ef.nv*(4.2+1.02)
-        if(blocksSightlineIn(pu,pv,poleCompounds)||!clearOfPads(pu,pv,poleCompounds,.20)){
-          let shifted=false
-          for(const off of [5.8,-5.8,8.5,-8.5]){
-            const u2=u+off
-            if(!isUrbanAt(u2)||nearJunc(u2,-1))continue
-            const ef2=ewFrame(rowJ,u2,SHELF_V)
-            const pu2=ef2.u-ef2.nx*(4.2+1.02), pv2=ef2.v-ef2.nv*(4.2+1.02)
-            if(!blocksSightlineIn(pu2,pv2,poleCompounds)&&clearOfPads(pu2,pv2,poleCompounds,.20)){u=u2;ef=ef2;pu=pu2;pv=pv2;shifted=true;break}
-          }
-          if(!shifted)continue
+        // A junction station has no support; shifting it can consume a curb
+        // scene and block the avenue trees on the approach.
+        if(!isUrbanAt(pIdx*30)||nearPoleJunc(pIdx*30))continue
+        let ef,pu,pv,placed=false
+        for(const off of [0,5.8,-5.8,8.5,-8.5]){
+          const u=pIdx*30+off
+          if(!isUrbanAt(u)||nearPoleJunc(u))continue
+          const f=ewFrame(rowJ,u,SHELF_V)
+          const x=f.u-f.nx*(4.2+1.02),z=f.v-f.nv*(4.2+1.02)
+          const rd=roadAt(root,x,z)
+          if(rd.kind!=='none'&&rd.dist<rd.halfW+.75)continue
+          if(blocksSightlineIn(x,z,poleCompounds)||!clearOfPads(x,z,poleCompounds,.20))continue
+          ef=f;pu=x;pv=z;placed=true;break
         }
+        if(!placed)continue
         const [pxQ,pzQ]=frame.pointToDisplay(toQ(pu),toQ(pv))
         const lx=fromQ(pxQ-cx), lz=fromQ(pzQ-cz)
         const py=finishedHeightAt(root,pu,pv)
@@ -528,8 +561,9 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
         const owned=pxQ>=x0&&pxQ<x1&&pzQ>=z0&&pzQ<z1
         const [txD,tzD]=frame.vecToDisplay(ef.tx,ef.tz)
         const yawRoad=Math.atan2(txD,tzD)
+        options.onUtilityPole?.({station:pIdx,u:pu,v:pv,owned})
         reserved.push([pu,pv,1.8])
-        poles.push({pIdx,lx,ly:py,lz,topH,owned,yawRoad})
+        poles.push({pIdx,lx,ly:py,lz,topH,owned,yawRoad,pu,pv})
         if(owned){
           if(full){
             const pNode=child(streetNode,'pole',rowJ,pIdx)
@@ -557,6 +591,7 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
         for(let k=1;k<poles.length;k++){
           const a=poles[k-1], b=poles[k]
           if(!a.owned||b.pIdx!==a.pIdx+1)continue
+          options.onUtilitySpan?.({from:[a.pu,a.pv,a.ly],to:[b.pu,b.pv,b.ly],stations:[a.pIdx,b.pIdx]})
           for(const xL of [-0.52,0.52]){
             wire(poleSocket(a,xL,a.topH-0.04),poleSocket(b,xL,b.topH-0.04),0.56,0.015)
           }
@@ -664,8 +699,11 @@ export function emitUrbanStreetlife(survey,bounds,ribbons,full,nearCompounds=[],
         if(!o||!tryReserve(tu,tv,1.35,{tx:ef.tx,tz:ef.tz,along:PIT_WIDTH/2,across:PIT_WIDTH/2}))continue
         const ty=finishedHeightAt(root,tu,tv)
         const tNode=child(streetNode,'stree',rowJ,tIdx,side>0?1:0,isEW?0:Math.round(offsetV*1024))
-        const species=['plane','camphor','pagoda'][bits(tNode,'species',0)%3]
-        emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,species,pitYaw})
+        // The main avenue's conductors run over the negative-side curb.
+        // Prune those crowns lower than the cable while the opposite side
+        // can form a taller street-edge canopy.
+        const style=streetTreeStyle(streetNode,tNode,tu,tv,u,side,rib.id,nearCompounds,isEW&&side<0?7.5:9.3)
+        emitOrganicTree(o.lx,ty-0.02,o.lz,tNode.a,full,{whitewash:true,...style,pitYaw})
       }
     }
 

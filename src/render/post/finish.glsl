@@ -1,6 +1,7 @@
 in vec2 vUV;
 out vec4 frag;
 uniform sampler2D uImage;
+uniform float uStereo;
 float luma(vec3 c){return dot(c,vec3(.299,.587,.114));}
 vec3 sampleColor(vec2 uv){return texture(uImage,uv).rgb;}
 vec3 aa(vec2 uv){
@@ -27,7 +28,9 @@ vec3 aa(vec2 uv){
 }
 void main(){
   vec3 col=aa(vUV);
-  float grain=hash(gl_FragCoord.xy+floor(uTime*17.));
-  col+=(grain-.5)*.016;
+  if(uStereo<.5){
+    float grain=hash(gl_FragCoord.xy+floor(uTime*17.));
+    col+=(grain-.5)*.016;
+  }
   frag=vec4(col,1.);
 }
